@@ -1,0 +1,381 @@
+/**
+ * ErcChecker — Electrical Rules Check.
+ *
+ * Runs after the MNA solve and reports real electrical problems with bilingual
+ * messages (Turkish + English).
+ *
+ *   ERC001  short circuit (V+ to GND < 1 ohm / > 1.2 A)
+ *   ERC002  LED without current limiting resistor / overcurrent
+ *   ERC003  voltage domain mismatch (5 V on a 3.3 V pin)
+ *   ERC004  floating input pin on an active MCU / logic IC
+ *   ERC005  missing common ground between MCU and external supply
+ *   ERC006  two outputs driving the same net with opposite levels
+ *   ERC007  reversed polarized capacitor / reversed LED
+ */
+
+import type { ComponentDefinition } from '../../types/catalog';
+import type { ErcDiagnostic, PlacedComponent } from '../../types/simulator';
+import type { CircuitSolveResult } from './CircuitSolver';
+import {
+  attrBool,
+  findPin,
+  getCatalogDef,
+  getPartPins,
+  isBreadboardType,
+  pinKey,
+  type ComponentCatalog,
+  type NetlistResult,
+  type ResolvedPin,
+} from './NetlistBuilder';
+
+const POWER_TYPE = /^(vcc-|battery|bench-psu|power-supply|vcc$)/i;
+const MCU_TYPE = /^(arduino|raspberry-pi|pico|esp32|esp8266|stm32|teensy|atmega|attiny|pic|mcs51|8051|mcu)/i;
+const LOGIC_TYPE = /^(ic-|74hc|74ls|cd40)/i;
+const LED_TYPE = /^(led|led-rgb|led-)/i;
+
+interface Ctx {
+  netlist: NetlistResult;
+  result: CircuitSolveResult;
+  parts: PlacedComponent[];
+  catalogMap: ComponentCatalog;
+  out: ErcDiagnostic[];
+  seq: number;
+}
+
+function emit(
+  ctx: Ctx,
+  code: string,
+  severity: ErcDiagnostic['severity'],
+  messageTr: string,
+  messageEn: string,
+  partIds: string[],
+  netId?: string,
+): void {
+  ctx.seq += 1;
+  const diagnostic: ErcDiagnostic = {
+    id: `${code}_${ctx.seq}`,
+    severity,
+    code,
+    messageTr,
+    messageEn,
+    partIds,
+  };
+  if (netId) diagnostic.netId = netId;
+  ctx.out.push(diagnostic);
+}
+
+export function runErcCheck(
+  netlist: NetlistResult,
+  solveResult: CircuitSolveResult,
+  parts: PlacedComponent[],
+  catalogMap: ComponentCatalog,
+): ErcDiagnostic[] {
+  const ctx: Ctx = { netlist, result: solveResult, parts, catalogMap, out: [], seq: 0 };
+  const partMap = new Map(parts.map((p) => [p.id, p]));
+
+  checkShorts(ctx);
+  checkLeds(ctx, partMap);
+  checkVoltageDomains(ctx);
+  checkFloatingInputs(ctx);
+  checkCommonGround(ctx, partMap);
+  checkOutputConflicts(ctx);
+  checkPolarity(ctx, partMap);
+
+  return ctx.out;
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC001 — short circuit                                                     */
+/* -------------------------------------------------------------------------- */
+
+function checkShorts(ctx: Ctx): void {
+  for (const [netId, node] of ctx.result.nodes) {
+    if (!node.hasShortCircuit) continue;
+    const label = node.name || netId;
+    emit(
+      ctx,
+      'ERC001',
+      'error',
+      `Kısa devre: "${label}" düğümünde güç ile GND arasında 1 Ω altı yol veya 1200 mA üzeri akım var.`,
+      `Short circuit: net "${label}" has a sub-1 Ω path from supply to GND or more than 1200 mA.`,
+      node.pins.map((p) => p.partId),
+      netId,
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC002 — LED current limiting                                             */
+/* -------------------------------------------------------------------------- */
+
+function checkLeds(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
+  for (const part of ctx.parts) {
+    if (!LED_TYPE.test(part.type)) continue;
+    const branch = ctx.result.branches.get(part.id);
+    if (!branch) continue;
+
+    const over = branch.currentMa > 30;
+    if (!over && !branch.burnedOut) continue;
+
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+    const anode = findPin(pins, 'a', 'anode', '+') ?? pins[0];
+    const cathode = findPin(pins, 'k', 'cathode', '-') ?? pins[1];
+    const anodeNet = anode ? ctx.netlist.pinToNet.get(pinKey(part.id, anode.id)) : undefined;
+    const cathodeNet = cathode ? ctx.netlist.pinToNet.get(pinKey(part.id, cathode.id)) : undefined;
+    const seriesR = hasSeriesResistor(ctx, anodeNet, cathodeNet);
+
+    const ma = branch.currentMa.toFixed(1);
+    if (!seriesR) {
+      emit(
+        ctx,
+        'ERC002',
+        'error',
+        `LED "${part.label ?? part.id}" seri akım sınırlama direnci olmadan bağlı (${ma} mA). LED yanabilir.`,
+        `LED "${part.label ?? part.id}" is connected without a series current-limiting resistor (${ma} mA). The LED may burn out.`,
+        [part.id],
+        anodeNet,
+      );
+    } else {
+      emit(
+        ctx,
+        'ERC002',
+        'warning',
+        `LED "${part.label ?? part.id}" aşırı akım çekiyor (${ma} mA). Direnç değerini artırın.`,
+        `LED "${part.label ?? part.id}" is drawing too much current (${ma} mA). Increase the resistor value.`,
+        [part.id],
+        anodeNet,
+      );
+    }
+    void partMap;
+  }
+}
+
+/** Is there any resistor electrically between the two LED terminals? */
+function hasSeriesResistor(ctx: Ctx, anodeNet?: string, cathodeNet?: string): boolean {
+  if (!anodeNet || !cathodeNet) return false;
+  for (const [partId, part] of ctx.netlist.parts) {
+    if (!/^resistor/.test(part.type) && part.type !== 'potentiometer' && part.type !== 'slide-pot') continue;
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+    for (let i = 0; i < pins.length; i++) {
+      for (let j = i + 1; j < pins.length; j++) {
+        const a = ctx.netlist.pinToNet.get(pinKey(partId, pins[i].id));
+        const b = ctx.netlist.pinToNet.get(pinKey(partId, pins[j].id));
+        if (!a || !b) continue;
+        if ((a === anodeNet && b === cathodeNet) || (a === cathodeNet && b === anodeNet)) return true;
+        // Resistor between the driven rail and the LED terminal also limits current.
+        if (a === anodeNet || b === anodeNet) {
+          const other = a === anodeNet ? b : a;
+          const node = ctx.result.nodes.get(other);
+          if (node && node.drivenBy.length > 0) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC003 — voltage domain mismatch                                          */
+/* -------------------------------------------------------------------------- */
+
+function checkVoltageDomains(ctx: Ctx): void {
+  for (const part of ctx.parts) {
+    if (isBreadboardType(part.type)) continue;
+    const def = getCatalogDef(ctx.catalogMap, part.type);
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+    const mcuLimit = def?.mcu ? def.mcu.ioVoltage * 1.1 : undefined;
+
+    for (const pin of pins) {
+      const voltage = ctx.result.pinVoltages.get(pinKey(part.id, pin.id));
+      if (voltage === undefined) continue;
+      const limit = pin.maxVoltage ?? mcuLimit;
+      if (limit === undefined) continue;
+      if (voltage <= limit + 0.2) continue;
+      const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
+      emit(
+        ctx,
+        'ERC003',
+        'error',
+        `${part.label ?? part.id} / ${pin.id}: ${voltage.toFixed(2)} V uygulanmış, izin verilen maksimum ${limit.toFixed(2)} V. Gerilim seviyesi uyumsuz.`,
+        `${part.label ?? part.id} / ${pin.id}: ${voltage.toFixed(2)} V applied but the maximum rating is ${limit.toFixed(2)} V. Voltage domain mismatch.`,
+        [part.id],
+        netId,
+      );
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC004 — floating inputs                                                  */
+/* -------------------------------------------------------------------------- */
+
+function checkFloatingInputs(ctx: Ctx): void {
+  for (const part of ctx.parts) {
+    if (!MCU_TYPE.test(part.type) && !LOGIC_TYPE.test(part.type)) continue;
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+    for (const pin of pins) {
+      if (pin.type !== 'gpio' && pin.type !== 'analog') continue;
+      if (/^(vcc|gnd|reset)$/i.test(pin.id)) continue;
+      const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
+      if (!netId) continue;
+      const node = ctx.result.nodes.get(netId);
+      if (!node || !node.isFloating) continue;
+      if (node.pins.length > 1) continue;
+      emit(
+        ctx,
+        'ERC004',
+        'warning',
+        `${part.label ?? part.id} / ${pin.id} girişi boşta (floating). Gürültüye açık, pull-up/pull-down veya sürücü bağlayın.`,
+        `${part.label ?? part.id} / ${pin.id} input is floating. It is noise sensitive; add a pull-up/pull-down or a driver.`,
+        [part.id],
+        netId,
+      );
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC005 — common ground                                                    */
+/* -------------------------------------------------------------------------- */
+
+function checkCommonGround(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
+  const mcuGndNets = new Set<string>();
+  const mcuParts: PlacedComponent[] = [];
+
+  for (const part of ctx.parts) {
+    if (!MCU_TYPE.test(part.type)) continue;
+    mcuParts.push(part);
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+    for (const pin of pins) {
+      if (pin.type !== 'gnd' && !/gnd|vss/i.test(pin.id)) continue;
+      const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
+      if (netId) mcuGndNets.add(netId);
+    }
+  }
+  if (mcuParts.length === 0) return;
+
+  for (const part of ctx.parts) {
+    const def = getCatalogDef(ctx.catalogMap, part.type);
+    const isPower = POWER_TYPE.test(part.type) || def?.category === 'power';
+    if (!isPower) continue;
+    if (mcuParts.some((m) => m.id === part.id)) continue;
+
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+    const minus =
+      findPin(pins, '-', 'gnd', 'v-', 'vss', 'negative', 'neg') ?? pins[1];
+    if (!minus) continue;
+    const gndNet = ctx.netlist.pinToNet.get(pinKey(part.id, minus.id));
+    if (!gndNet) continue;
+
+    if (mcuGndNets.has(gndNet)) continue;
+
+    // Any MCU ground pin on the same net as the supply return?
+    const node = ctx.result.nodes.get(gndNet);
+    const shared = node?.pins.some(
+      (ep) => mcuGndNets.has(ctx.netlist.pinToNet.get(pinKey(ep.partId, ep.pinId)) ?? ''),
+    );
+    if (shared) continue;
+
+    emit(
+      ctx,
+      'ERC005',
+      'error',
+      `"${part.label ?? part.id}" güç kaynağının GND hattı ile MCU GND hattı ortak değil. Ortak toprak bağlantısı kurun.`,
+      `The GND of "${part.label ?? part.id}" is not shared with the MCU ground. Connect a common ground.`,
+      [part.id, ...mcuParts.map((m) => m.id)],
+      gndNet,
+    );
+  }
+  void partMap;
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC006 — output conflict                                                  */
+/* -------------------------------------------------------------------------- */
+
+function checkOutputConflicts(ctx: Ctx): void {
+  for (const [netId, node] of ctx.result.nodes) {
+    if (!node.hasVoltageConflict) continue;
+    const drivers = node.drivenBy.length > 0 ? node.drivenBy : node.pins.map((p) => `${p.partId}:${p.pinId}`);
+    emit(
+      ctx,
+      'ERC006',
+      'error',
+      `"${node.name}" hattında çakışan çıkışlar var: ${drivers.join(', ')}. İki sürücü farklı seviyeye çekiyor.`,
+      `Conflicting outputs on net "${node.name}": ${drivers.join(', ')}. Two drivers force different levels.`,
+      node.pins.map((p) => p.partId),
+      netId,
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC007 — polarity                                                         */
+/* -------------------------------------------------------------------------- */
+
+function checkPolarity(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
+  for (const part of ctx.parts) {
+    const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
+
+    if (part.type === 'capacitor-electrolytic') {
+      const plus = findPin(pins, '+', '1', 'anode') ?? pins[0];
+      const minus = findPin(pins, '-', '2', 'cathode') ?? pins[1];
+      if (!plus || !minus) continue;
+      const vPlus = ctx.result.pinVoltages.get(pinKey(part.id, plus.id)) ?? 0;
+      const vMinus = ctx.result.pinVoltages.get(pinKey(part.id, minus.id)) ?? 0;
+      if (vPlus - vMinus < -0.3) {
+        const netId = ctx.netlist.pinToNet.get(pinKey(part.id, plus.id));
+        emit(
+          ctx,
+          'ERC007',
+          'error',
+          `Polarize elektrolitik kapasitör "${part.label ?? part.id}" ters bağlı (${(vPlus - vMinus).toFixed(2)} V). Patlayabilir.`,
+          `Polarized electrolytic capacitor "${part.label ?? part.id}" is reversed (${(vPlus - vMinus).toFixed(2)} V). It may explode.`,
+          [part.id],
+          netId,
+        );
+      }
+      continue;
+    }
+
+    if (part.type === 'led' || part.type === 'led-rgb') {
+      if (attrBool(part.attrs, 'reverse', false)) {
+        const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pins[0]?.id ?? 'A'));
+        emit(
+          ctx,
+          'ERC007',
+          'warning',
+          `LED "${part.label ?? part.id}" ters bağlanmış işaretli.`,
+          `LED "${part.label ?? part.id}" is marked as reversed.`,
+          [part.id],
+          netId,
+        );
+        continue;
+      }
+      const anode = findPin(pins, 'a', 'anode', '+') ?? pins[0];
+      const cathode = findPin(pins, 'k', 'cathode', '-') ?? pins[1];
+      if (!anode || !cathode) continue;
+      const vA = ctx.result.pinVoltages.get(pinKey(part.id, anode.id)) ?? 0;
+      const vK = ctx.result.pinVoltages.get(pinKey(part.id, cathode.id)) ?? 0;
+      if (vA - vK < -5) {
+        const netId = ctx.netlist.pinToNet.get(pinKey(part.id, anode.id));
+        emit(
+          ctx,
+          'ERC007',
+          'warning',
+          `LED "${part.label ?? part.id}" üzerinde ${(vA - vK).toFixed(1)} V ters gerilim var; LED ters bağlı olabilir.`,
+          `LED "${part.label ?? part.id}" sees ${(vA - vK).toFixed(1)} V reverse voltage; it may be connected backwards.`,
+          [part.id],
+          netId,
+        );
+      }
+    }
+  }
+  void partMap;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Re-export for convenience                                                  */
+/* -------------------------------------------------------------------------- */
+
+export type { ResolvedPin };

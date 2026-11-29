@@ -1,0 +1,265 @@
+import type { ComponentDefinition } from '../types/catalog';
+
+type Pin = ComponentDefinition['pins'][number];
+function pin(id: string, name: string, x: number, y: number, type: Pin['type'], extra: Partial<Pin> = {}): Pin {
+  return { id, name, label: name, x, y, type, ...extra };
+}
+const mk = (type: string, name: string, shortName: string, category: ComponentDefinition['category'], width: number, height: number, pins: Pin[], controls: ComponentDefinition['controls'], tags: string[], electrical?: ComponentDefinition['electrical'], svgKind?: string, sponsor?: ComponentDefinition['sponsor']): ComponentDefinition => ({
+  type, name, shortName, category,
+  descriptionTr: `${name}`,
+  descriptionEn: `${name}`,
+  width, height, pins, controls, defaultAttrs: {}, tags, svgKind: svgKind || type, electrical, sponsor,
+});
+
+const sevSegPins = (prefix = ''): Pin[] => [
+  pin('A','A', 0, 0, 'gpio'), pin('B','B', 20, 0, 'gpio'), pin('C','C', 40, 0, 'gpio'), pin('D','D', 60, 0, 'gpio'),
+  pin('E','E', 80, 0, 'gpio'), pin('F','F', 100, 0, 'gpio'), pin('G','G', 120, 0, 'gpio'), pin('DP','DP', 140, 0, 'gpio'),
+  pin('COM','COM', 70, 60, 'power'),
+];
+
+export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
+  // LEDs
+  mk('led', 'LED (Red)', 'LED', 'display', 60, 40, [pin('A','A', 10, 0, 'passive'), pin('K','K', 50, 0, 'passive')], [
+    { key: 'color', labelTr: 'Renk', labelEn: 'Color', kind: 'select', defaultValue: 'red', options: [{value:'red',label:'Red'},{value:'green',label:'Green'},{value:'blue',label:'Blue'},{value:'yellow',label:'Yellow'},{value:'white',label:'White'}] },
+  ], ['led', 'display'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 20, forwardVoltage: 1.85 }),
+
+  mk('led-rgb', 'RGB LED (Common Cathode)', 'RGB LED', 'display', 80, 50, [pin('R','R', 10, 0, 'passive'), pin('G','G', 30, 0, 'passive'), pin('B','B', 50, 0, 'passive'), pin('COM','COM', 70, 0, 'gnd')], [
+    { key: 'color', labelTr: 'Renk', labelEn: 'Color', kind: 'color', defaultValue: '#ff0000' },
+  ], ['led', 'rgb'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 60 }),
+
+  mk('led-bargraph', 'LED Bargraph 10', 'Bargraph', 'display', 160, 40, [...Array.from({length:10},(_,i)=>pin(`A${i+1}`, `A${i+1}`, 10 + i*14, 0, 'passive')), pin('COM','COM', 80, 40, 'gnd')], [], ['led', 'bargraph'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 200 }),
+
+  mk('seven-seg-1', '7-Segment (1 digit)', '7-Seg', 'display', 80, 80, sevSegPins(), [], ['display', '7seg'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 20 }),
+
+  mk('seven-seg-4', '7-Segment 4-digit', '7-Seg 4', 'display', 160, 80, [...Array.from({length:4},(_,i)=>pin(`D${i+1}`, `D${i+1}`, 10 + i*30, 0, 'gpio')), pin('A','A', 130, 0, 'gpio'), pin('B','B', 150, 0, 'gpio'), pin('C','C', 170, 0, 'gpio'), pin('D','D', 190, 0, 'gpio'), pin('E','E', 210, 0, 'gpio'), pin('F','F', 230, 0, 'gpio'), pin('G','G', 250, 0, 'gpio'), pin('DP','DP', 270, 0, 'gpio'), pin('COM','COM', 140, 80, 'power')], [], ['display', '7seg'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 80 }),
+
+  mk('tm1637', 'TM1637 4-Digit Module', 'TM1637', 'display', 140, 60, [pin('CLK','CLK', 20, 0, 'gpio'), pin('DIO','DIO', 50, 0, 'gpio'), pin('VCC','VCC', 80, 0, 'power'), pin('GND','GND', 110, 0, 'gnd')], [], ['display', 'tm1637'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 80 }),
+
+  mk('neopixel-single', 'NeoPixel Single', 'NeoPixel', 'display', 60, 40, [pin('DIN','DIN', 10, 0, 'gpio'), pin('VCC','VCC', 30, 0, 'power'), pin('GND','GND', 50, 0, 'gnd')], [
+    { key: 'color', labelTr: 'Renk', labelEn: 'Color', kind: 'color', defaultValue: '#00ff00' },
+  ], ['led', 'neopixel'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 60 }),
+
+  mk('neopixel-strip8', 'NeoPixel Strip x8', 'NeoPixel x8', 'display', 160, 40, [pin('DIN','DIN', 10, 0, 'gpio'), pin('VCC','VCC', 30, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('DOUT','DOUT', 150, 0, 'gpio')], [], ['led', 'neopixel'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 480 }),
+
+  mk('neopixel-ring16', 'NeoPixel Ring 16', 'NeoPixel Ring', 'display', 120, 120, [pin('DIN','DIN', 10, 0, 'gpio'), pin('VCC','VCC', 40, 0, 'power'), pin('GND','GND', 70, 0, 'gnd')], [], ['led', 'neopixel'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 960 }),
+
+  mk('neopixel-matrix8x8', 'NeoPixel Matrix 8x8', 'NeoPixel 8x8', 'display', 120, 120, [pin('DIN','DIN', 10, 0, 'gpio'), pin('VCC','VCC', 40, 0, 'power'), pin('GND','GND', 70, 0, 'gnd')], [], ['led', 'neopixel'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 1920 }),
+
+  mk('lcd-1602-i2c', 'LCD 16x2 I2C', 'LCD 1602', 'display', 180, 60, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['display', 'lcd', 'i2c'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 25, i2cDefaultAddr: 0x27 }),
+
+  mk('lcd-2004-i2c', 'LCD 20x4 I2C', 'LCD 2004', 'display', 220, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['display', 'lcd', 'i2c'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 30, i2cDefaultAddr: 0x27 }),
+
+  mk('oled-ssd1306', 'OLED SSD1306 128x64', 'OLED', 'display', 140, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['display', 'oled', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 20, i2cDefaultAddr: 0x3C }),
+
+  mk('tft-ili9341', 'TFT ILI9341 2.4"', 'TFT', 'display', 200, 160, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('RESET','RESET', 110, 0, 'gpio'), pin('DC','DC', 140, 0, 'gpio'), pin('MOSI','MOSI', 170, 0, 'spi_mosi'), pin('SCK','SCK', 200, 0, 'spi_sck'), pin('MISO','MISO', 230, 0, 'spi_miso'), pin('LED','LED', 260, 0, 'gpio')], [], ['display', 'tft', 'spi'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 80 }),
+
+  mk('max7219-matrix', 'MAX7219 Matrix 8x8', 'MAX7219', 'display', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('DIN','DIN', 80, 0, 'spi_mosi'), pin('CS','CS', 110, 0, 'spi_cs'), pin('CLK','CLK', 140, 0, 'spi_sck')], [], ['display', 'matrix', 'spi'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 300 }),
+
+  mk('epaper-29', 'E-Paper 2.9"', 'E-Paper', 'display', 180, 120, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('DC','DC', 110, 0, 'gpio'), pin('RESET','RESET', 140, 0, 'gpio'), pin('BUSY','BUSY', 170, 0, 'gpio'), pin('SCK','SCK', 200, 0, 'spi_sck'), pin('MOSI','MOSI', 230, 0, 'spi_mosi')], [], ['display', 'epaper', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.6, typicalCurrentMa: 8 }),
+
+  // Inputs
+  mk('pushbutton', 'Push Button', 'Button', 'input', 60, 40, [pin('A','A', 10, 0, 'passive'), pin('B','B', 50, 0, 'passive')], [], ['input', 'button'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0 }),
+
+  mk('slide-switch', 'Slide Switch', 'Switch', 'input', 60, 30, [pin('COM','COM', 10, 0, 'passive'), pin('NO','NO', 30, 0, 'passive'), pin('NC','NC', 50, 0, 'passive')], [], ['input', 'switch'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0 }),
+
+  mk('dip-switch-4', 'DIP Switch 4', 'DIP 4', 'input', 80, 40, [...Array.from({length:4},(_,i)=>pin(`S${i+1}A`, `S${i+1}A`, 10 + i*18, 0, 'passive')), ...Array.from({length:4},(_,i)=>pin(`S${i+1}B`, `S${i+1}B`, 10 + i*18, 40, 'passive'))], [], ['input', 'dip'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0 }),
+
+  mk('potentiometer', 'Potentiometer 10k', 'Pot 10k', 'input', 80, 60, [pin('VCC','VCC', 10, 0, 'power'), pin('OUT','OUT', 40, 0, 'analog'), pin('GND','GND', 70, 0, 'gnd')], [
+    { key: 'position', labelTr: 'Pozisyon', labelEn: 'Position', kind: 'slider', min: 0, max: 100, step: 0.1, unit: '%', defaultValue: 50 },
+  ], ['input', 'pot'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0.5, resistanceOhm: 10000 }),
+
+  mk('slide-pot', 'Slide Potentiometer', 'Slide Pot', 'input', 120, 40, [pin('VCC','VCC', 20, 0, 'power'), pin('OUT','OUT', 60, 0, 'analog'), pin('GND','GND', 100, 0, 'gnd')], [
+    { key: 'position', labelTr: 'Pozisyon', labelEn: 'Position', kind: 'slider', min: 0, max: 100, step: 0.1, unit: '%', defaultValue: 50 },
+  ], ['input', 'pot'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0.5 }),
+
+  mk('joystick-2axis', 'Joystick 2-Axis', 'Joystick', 'input', 100, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('VRX','VRX', 50, 0, 'analog'), pin('VRY','VRY', 70, 0, 'analog'), pin('SW','SW', 90, 0, 'gpio')], [
+    { key: 'x', labelTr: 'X', labelEn: 'X', kind: 'slider', min: 0, max: 1023, step: 1, defaultValue: 512 },
+    { key: 'y', labelTr: 'Y', labelEn: 'Y', kind: 'slider', min: 0, max: 1023, step: 1, defaultValue: 512 },
+    { key: 'pressed', labelTr: 'Basılı', labelEn: 'Pressed', kind: 'toggle', defaultValue: false },
+  ], ['input', 'joystick'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 10 }),
+
+  mk('keypad-4x4', 'Keypad 4x4', 'Keypad', 'input', 120, 100, [...Array.from({length:4},(_,i)=>pin(`R${i+1}`, `R${i+1}`, 10 + i*25, 0, 'gpio')), ...Array.from({length:4},(_,i)=>pin(`C${i+1}`, `C${i+1}`, 10 + i*25, 100, 'gpio'))], [
+    { key: 'key', labelTr: 'Tuş', labelEn: 'Key', kind: 'text', defaultValue: '' },
+  ], ['input', 'keypad'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0 }),
+
+  mk('ir-receiver', 'IR Receiver (VS1838B)', 'IR Rx', 'input', 80, 60, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('OUT','OUT', 50, 0, 'gpio')], [], ['input', 'ir'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0.4 }),
+
+  mk('ir-remote', 'IR Remote Control', 'IR Remote', 'input', 100, 60, [], [
+    { key: 'code', labelTr: 'Kod', labelEn: 'Code', kind: 'text', defaultValue: '0xFFA25D' },
+  ], ['input', 'ir'], { nominalVoltage: 3, maxVoltage: 3, typicalCurrentMa: 1 }),
+
+  mk('ttp223-touch', 'TTP223 Touch Sensor', 'Touch', 'input', 80, 60, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('OUT','OUT', 50, 0, 'gpio')], [
+    { key: 'touched', labelTr: 'Temas', labelEn: 'Touched', kind: 'toggle', defaultValue: false },
+  ], ['input', 'touch'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 2 }),
+
+  mk('ds3231-rtc', 'DS3231 RTC', 'DS3231', 'input', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['input', 'rtc', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.2, i2cDefaultAddr: 0x68 }),
+
+  // Actuators
+  mk('servo-sg90', 'Servo SG90', 'SG90', 'actuator', 80, 60, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('SIG','SIG', 50, 0, 'pwm')], [
+    { key: 'angle', labelTr: 'Açı', labelEn: 'Angle', kind: 'slider', min: 0, max: 180, step: 1, unit: '°', defaultValue: 90 },
+  ], ['actuator', 'servo'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 180 }),
+
+  mk('servo-mg996r', 'Servo MG996R', 'MG996R', 'actuator', 100, 70, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('SIG','SIG', 70, 0, 'pwm')], [
+    { key: 'angle', labelTr: 'Açı', labelEn: 'Angle', kind: 'slider', min: 0, max: 180, step: 1, unit: '°', defaultValue: 90 },
+  ], ['actuator', 'servo'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 500 }),
+
+  mk('stepper-28byj', 'Stepper 28BYJ-48 (ULN2003)', '28BYJ-48', 'actuator', 120, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 90, 0, 'gpio'), pin('IN3','IN3', 110, 0, 'gpio'), pin('IN4','IN4', 130, 0, 'gpio')], [], ['actuator', 'stepper'], { nominalVoltage: 5, maxVoltage: 12, typicalCurrentMa: 240 }),
+
+  mk('stepper-nema17-a4988', 'NEMA17 + A4988', 'NEMA17', 'actuator', 140, 100, [pin('VMOT','VMOT', 10, 0, 'power'), pin('GNDM','GNDM', 40, 0, 'gnd'), pin('VDD','VDD', 70, 0, 'power'), pin('GND','GND', 100, 0, 'gnd'), pin('STEP','STEP', 10, 100, 'gpio'), pin('DIR','DIR', 40, 100, 'gpio'), pin('ENABLE','ENABLE', 70, 100, 'gpio'), pin('MS1','MS1', 100, 100, 'gpio'), pin('MS2','MS2', 130, 100, 'gpio')], [
+    { key: 'microstep', labelTr: 'Mikro adım', labelEn: 'Microstep', kind: 'select', defaultValue: '1', options: [{value:'1',label:'1'},{value:'2',label:'1/2'},{value:'4',label:'1/4'},{value:'8',label:'1/8'},{value:'16',label:'1/16'}] },
+  ], ['actuator', 'stepper'], { nominalVoltage: 12, maxVoltage: 35, typicalCurrentMa: 1000 }),
+
+  mk('dc-motor-l298n', 'DC Motor (L298N)', 'DC Motor', 'actuator', 140, 100, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 100, 0, 'gpio'), pin('ENA','ENA', 130, 0, 'pwm')], [
+    { key: 'speed', labelTr: 'Hız', labelEn: 'Speed', kind: 'slider', min: 0, max: 255, step: 1, defaultValue: 0 },
+    { key: 'direction', labelTr: 'Yön', labelEn: 'Direction', kind: 'select', defaultValue: 'fwd', options: [{value:'fwd',label:'Forward'},{value:'rev',label:'Reverse'}] },
+  ], ['actuator', 'motor'], { nominalVoltage: 12, maxVoltage: 46, typicalCurrentMa: 2000 }),
+
+  mk('buzzer-piezo', 'Piezo Buzzer', 'Buzzer', 'actuator', 60, 60, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('SIG','SIG', 50, 0, 'gpio')], [
+    { key: 'freqHz', labelTr: 'Frekans', labelEn: 'Freq', kind: 'slider', min: 0, max: 4000, step: 1, unit: 'Hz', defaultValue: 1000 },
+  ], ['actuator', 'buzzer'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 30 }),
+
+  mk('relay-1ch', 'Relay 1-Channel', 'Relay 1ch', 'actuator', 100, 70, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('IN','IN', 50, 0, 'gpio'), pin('COM','COM', 70, 70, 'passive'), pin('NO','NO', 90, 70, 'passive'), pin('NC','NC', 110, 70, 'passive')], [
+    { key: 'closed', labelTr: 'Kapalı', labelEn: 'Closed', kind: 'toggle', defaultValue: false },
+  ], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 70 }),
+
+  mk('relay-4ch', 'Relay 4-Channel', 'Relay 4ch', 'actuator', 160, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 90, 0, 'gpio'), pin('IN3','IN3', 110, 0, 'gpio'), pin('IN4','IN4', 130, 0, 'gpio')], [], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 280 }),
+
+  // Comms
+  mk('gps-neo6m', 'NEO-6M GPS', 'GPS', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TX','TX', 80, 0, 'uart_tx'), pin('RX','RX', 110, 0, 'uart_rx'), pin('PPS','PPS', 20, 80, 'gpio')], [], ['comm', 'gps', 'uart'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 45, baudRate: 9600 }),
+
+  mk('hc05-bluetooth', 'HC-05 Bluetooth', 'HC-05', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('STATE','STATE', 20, 80, 'gpio'), pin('EN','EN', 50, 80, 'gpio')], [], ['comm', 'bluetooth', 'uart'], { nominalVoltage: 3.3, maxVoltage: 6, typicalCurrentMa: 40, baudRate: 9600 }),
+
+  mk('sim800l', 'SIM800L GSM', 'SIM800L', 'comm', 120, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('RST','RST', 20, 90, 'gpio')], [], ['comm', 'gsm', 'uart'], { nominalVoltage: 4.0, maxVoltage: 4.4, typicalCurrentMa: 2000, baudRate: 9600 }),
+
+  mk('mfrc522-rfid', 'MFRC522 RFID', 'MFRC522', 'comm', 140, 100, [pin('3V3','3V3', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('RST','RST', 80, 0, 'gpio'), pin('SDA','SDA', 110, 0, 'spi_cs'), pin('SCK','SCK', 20, 100, 'spi_sck'), pin('MOSI','MOSI', 50, 100, 'spi_mosi'), pin('MISO','MISO', 80, 100, 'spi_miso'), pin('IRQ','IRQ', 110, 100, 'gpio')], [], ['comm', 'rfid', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.3, typicalCurrentMa: 26, spiMode: 0 }),
+
+  mk('microsd-card', 'MicroSD Card Module', 'MicroSD', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('SCK','SCK', 110, 0, 'spi_sck'), pin('MOSI','MOSI', 20, 80, 'spi_mosi'), pin('MISO','MISO', 50, 80, 'spi_miso')], [], ['comm', 'sd', 'spi'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 100, spiMode: 0 }),
+
+  mk('nrf24l01', 'NRF24L01+ (2.4GHz)', 'NRF24', 'comm', 100, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('CE','CE', 50, 0, 'gpio'), pin('CSN','CSN', 70, 0, 'spi_cs'), pin('SCK','SCK', 90, 0, 'spi_sck'), pin('MOSI','MOSI', 10, 80, 'spi_mosi'), pin('MISO','MISO', 30, 80, 'spi_miso'), pin('IRQ','IRQ', 50, 80, 'gpio')], [], ['comm', 'radio', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.6, typicalCurrentMa: 14 }),
+
+  mk('at24c256-eeprom', 'AT24C256 EEPROM', 'EEPROM', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('WP','WP', 20, 80, 'gpio'), pin('A0','A0', 50, 80, 'gpio'), pin('A1','A1', 80, 80, 'gpio'), pin('A2','A2', 110, 80, 'gpio')], [], ['comm', 'eeprom', 'i2c'], { nominalVoltage: 5, maxVoltage: 5.5, typicalCurrentMa: 3, i2cDefaultAddr: 0x50 }),
+
+  mk('ads1115', 'ADS1115 16-bit ADC', 'ADS1115', 'comm', 120, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('ADDR','ADDR', 20, 90, 'gpio'), pin('ALRT','ALRT', 50, 90, 'gpio'), pin('A0','A0', 80, 90, 'analog'), pin('A1','A1', 110, 90, 'analog'), pin('A2','A2', 140, 90, 'analog'), pin('A3','A3', 170, 90, 'analog')], [], ['comm', 'adc', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.2, i2cDefaultAddr: 0x48 }),
+
+  mk('mcp4725', 'MCP4725 DAC', 'MCP4725', 'comm', 100, 70, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['comm', 'dac', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.4, i2cDefaultAddr: 0x62 }),
+
+  mk('pca9685', 'PCA9685 16-ch PWM', 'PCA9685', 'comm', 140, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('V+','V+', 20, 80, 'power'), pin('OE','OE', 50, 80, 'gpio')], [], ['comm', 'pwm', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 10, i2cDefaultAddr: 0x40 }),
+
+  // Logic / Passives / Power
+  mk('breadboard-400', 'Breadboard 400', 'Breadboard 400', 'passive', 320, 120, [], [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
+
+  mk('breadboard-830', 'Breadboard 830', 'Breadboard 830', 'passive', 560, 120, [], [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
+
+  mk('resistor', 'Resistor', 'Resistor', 'passive', 80, 30, [pin('P1','P1', 10, 15, 'passive'), pin('P2','P2', 70, 15, 'passive')], [
+    { key: 'resistanceOhm', labelTr: 'Direnc', labelEn: 'Resistance', kind: 'slider', min: 1, max: 1000000, step: 1, unit: 'Ω', defaultValue: 1000 },
+  ], ['passive', 'resistor'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0, resistanceOhm: 1000 }),
+
+  mk('capacitor', 'Capacitor (Ceramic)', 'Capacitor', 'passive', 60, 40, [pin('P1','P1', 10, 20, 'passive'), pin('P2','P2', 50, 20, 'passive')], [
+    { key: 'capacitanceF', labelTr: 'Kapasitans', labelEn: 'Capacitance', kind: 'slider', min: 1e-12, max: 1e-3, step: 1e-12, unit: 'F', defaultValue: 1e-7 },
+  ], ['passive', 'capacitor'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0, capacitanceF: 1e-7 }),
+
+  mk('capacitor-electrolytic', 'Electrolytic Capacitor', 'E-Cap', 'passive', 60, 60, [pin('P1','+', 10, 30, 'passive'), pin('P2','-', 50, 30, 'passive')], [
+    { key: 'capacitanceF', labelTr: 'Kapasitans', labelEn: 'Capacitance', kind: 'slider', min: 1e-6, max: 1e-2, step: 1e-6, unit: 'F', defaultValue: 1e-4 },
+  ], ['passive', 'capacitor'], { nominalVoltage: 16, maxVoltage: 25, typicalCurrentMa: 0, capacitanceF: 1e-4 }),
+
+  mk('diode-1n4148', 'Diode 1N4148', '1N4148', 'passive', 60, 30, [pin('A','A', 10, 15, 'passive'), pin('K','K', 50, 15, 'passive')], [], ['passive', 'diode'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0, forwardVoltage: 0.7 }),
+
+  mk('npn-2n2222', 'NPN 2N2222', '2N2222', 'passive', 60, 60, [pin('B','B', 10, 10, 'passive'), pin('C','C', 30, 50, 'passive'), pin('E','E', 50, 10, 'passive')], [], ['passive', 'transistor'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 0 }),
+
+  mk('nmos-irf540n', 'N-MOSFET IRF540N', 'IRF540N', 'passive', 60, 60, [pin('G','G', 10, 10, 'passive'), pin('D','D', 30, 50, 'passive'), pin('S','S', 50, 10, 'passive')], [], ['passive', 'mosfet'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0 }),
+
+  mk('ic-555', '555 Timer IC', '555', 'logic', 100, 120, [pin('GND','GND', 0, 20, 'gnd'), pin('TRIG','TRIG', 0, 40, 'gpio'), pin('OUT','OUT', 0, 60, 'gpio'), pin('RESET','RESET', 0, 80, 'gpio'), pin('VCC','VCC', 100, 20, 'power'), pin('DIS','DIS', 100, 40, 'passive'), pin('THR','THR', 100, 60, 'passive'), pin('CV','CV', 100, 80, 'passive')], [], ['logic', 'timer', '555'], { nominalVoltage: 5, maxVoltage: 18, typicalCurrentMa: 10 }),
+
+  mk('ic-74hc595', '74HC595 Shift Register', '74HC595', 'logic', 120, 140, [pin('VCC','VCC', 0, 20, 'power'), pin('GND','GND', 0, 40, 'gnd'), pin('DS','DS', 0, 60, 'gpio'), pin('SHCP','SHCP', 0, 80, 'gpio'), pin('STCP','STCP', 0, 100, 'gpio'), pin('OE','OE', 0, 120, 'gpio'), pin('MR','MR', 0, 140, 'gpio'), ...Array.from({length:8},(_,i)=>pin(`Q${i}`, `Q${i}`, 120, 20 + i*16, 'gpio'))], [], ['logic', 'shift'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 8 }),
+
+  mk('ic-74hc08', '74HC08 Quad AND', '74HC08', 'logic', 120, 140, [pin('1A','1A', 0, 20, 'gpio'), pin('1B','1B', 0, 40, 'gpio'), pin('1Y','1Y', 0, 60, 'gpio'), pin('2A','2A', 0, 80, 'gpio'), pin('2B','2B', 0, 100, 'gpio'), pin('2Y','2Y', 0, 120, 'gpio'), pin('GND','GND', 0, 140, 'gnd'), pin('3Y','3Y', 120, 20, 'gpio'), pin('3A','3A', 120, 40, 'gpio'), pin('3B','3B', 120, 60, 'gpio'), pin('4Y','4Y', 120, 80, 'gpio'), pin('4A','4A', 120, 100, 'gpio'), pin('4B','4B', 120, 120, 'gpio'), pin('VCC','VCC', 120, 140, 'power')], [], ['logic', 'gate'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 4 }),
+
+  mk('ic-74hc04', '74HC04 Hex Inverter', '74HC04', 'logic', 120, 140, [...Array.from({length:6},(_,i)=>pin(`A${i+1}`, `A${i+1}`, 0, 20 + i*20, 'gpio')), pin('GND','GND', 0, 140, 'gnd'), ...Array.from({length:6},(_,i)=>pin(`Y${i+1}`, `Y${i+1}`, 120, 20 + i*20, 'gpio')), pin('VCC','VCC', 120, 140, 'power')], [], ['logic', 'inverter'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 4 }),
+
+  mk('level-shifter-4ch', 'Level Shifter 4-ch', 'Level Shift', 'logic', 100, 80, [pin('LV','LV', 10, 0, 'power'), pin('HV','HV', 30, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('A1','A1', 10, 80, 'gpio'), pin('A2','A2', 30, 80, 'gpio'), pin('A3','A3', 50, 80, 'gpio'), pin('A4','A4', 70, 80, 'gpio'), pin('B1','B1', 10, 40, 'gpio'), pin('B2','B2', 30, 40, 'gpio'), pin('B3','B3', 50, 40, 'gpio'), pin('B4','B4', 70, 40, 'gpio')], [], ['logic', 'level'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 1 }),
+
+  mk('bench-psu', 'Bench Power Supply', 'Bench PSU', 'power', 120, 80, [pin('V+','V+', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd')], [
+    { key: 'voltage', labelTr: 'Gerilim', labelEn: 'Voltage', kind: 'slider', min: 0, max: 24, step: 0.1, unit: 'V', defaultValue: 5 },
+    { key: 'currentLimit', labelTr: 'Akım Limiti', labelEn: 'Current Limit', kind: 'slider', min: 0, max: 3000, step: 10, unit: 'mA', defaultValue: 500 },
+  ], ['power', 'psu'], { nominalVoltage: 5, maxVoltage: 24, typicalCurrentMa: 0 }),
+
+  mk('battery-9v', '9V Battery', '9V', 'power', 80, 60, [pin('+','+', 20, 0, 'power'), pin('-','-', 60, 0, 'gnd')], [], ['power', 'battery'], { nominalVoltage: 9, maxVoltage: 9, typicalCurrentMa: 500 }),
+
+  mk('battery-18650', '18650 Li-ion', '18650', 'power', 80, 60, [pin('+','+', 20, 0, 'power'), pin('-','-', 60, 0, 'gnd')], [], ['power', 'battery'], { nominalVoltage: 3.7, maxVoltage: 4.2, typicalCurrentMa: 2000 }),
+
+  mk('usb-5v-rail', 'USB 5V Rail', 'USB 5V', 'power', 80, 40, [pin('5V','5V', 20, 0, 'power'), pin('GND','GND', 60, 0, 'gnd')], [], ['power', 'usb'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 500 }),
+
+  // Comms modules
+  mk('lora-sx1276', 'LoRa SX1276 / RFM95 Transceiver', 'LoRa SX1276', 'comm', 120, 80, [
+    pin('VCC','VCC', 10, 0, 'power'),
+    pin('GND','GND', 30, 0, 'gnd'),
+    pin('SCK','SCK', 50, 0, 'spi_sck'),
+    pin('MISO','MISO', 70, 0, 'spi_miso'),
+    pin('MOSI','MOSI', 90, 0, 'spi_mosi'),
+    pin('NSS','NSS', 110, 0, 'spi_cs'),
+    pin('RST','RST', 30, 80, 'gpio'),
+    pin('DIO0','DIO0', 60, 80, 'gpio'),
+  ], [
+    { key: 'frequencyMhz', labelTr: 'Frekans', labelEn: 'Frequency', kind: 'select', defaultValue: '868', options: [{value:'433',label:'433 MHz'},{value:'868',label:'868 MHz'},{value:'915',label:'915 MHz'}] },
+    { key: 'sf', labelTr: 'Spreading Factor', labelEn: 'SF', kind: 'select', defaultValue: '9', options: [{value:'7',label:'SF7'},{value:'8',label:'SF8'},{value:'9',label:'SF9'},{value:'10',label:'SF10'},{value:'11',label:'SF11'},{value:'12',label:'SF12'}] },
+    { key: 'bwKhz', labelTr: 'Bant Genişliği', labelEn: 'Bandwidth', kind: 'select', defaultValue: '125', options: [{value:'125',label:'125 kHz'},{value:'250',label:'250 kHz'},{value:'500',label:'500 kHz'}] },
+    { key: 'txPowerDbm', labelTr: 'TX Gücü', labelEn: 'TX Power', kind: 'slider', min: 2, max: 20, step: 1, unit: 'dBm', defaultValue: 14 },
+  ], ['comm', 'lora', 'radio', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.6, typicalCurrentMa: 120 }, undefined, { vendor: 'Semtech', partNumber: 'SX1276', datasheetUrl: 'https://www.semtech.com/products/wireless-rf/lora-connect/sx1276', noteTr: 'LoRa transceiver 137-1020 MHz.', noteEn: 'LoRa transceiver 137-1020 MHz.' }),
+
+  mk('can-mcp2515', 'MCP2515 + TJA1050 CAN-Bus Module', 'CAN MCP2515', 'comm', 140, 90, [
+    pin('VCC','VCC', 10, 0, 'power'),
+    pin('GND','GND', 30, 0, 'gnd'),
+    pin('CS','CS', 50, 0, 'spi_cs'),
+    pin('SO','SO', 70, 0, 'spi_miso'),
+    pin('SI','SI', 90, 0, 'spi_mosi'),
+    pin('SCK','SCK', 110, 0, 'spi_sck'),
+    pin('INT','INT', 130, 0, 'gpio'),
+    pin('CANH','CANH', 40, 90, 'passive'),
+    pin('CANL','CANL', 80, 90, 'passive'),
+  ], [
+    { key: 'baudKbps', labelTr: 'Baud', labelEn: 'Baud', kind: 'select', defaultValue: '500', options: [{value:'125',label:'125 kbps'},{value:'250',label:'250 kbps'},{value:'500',label:'500 kbps'},{value:'1000',label:'1000 kbps'}] },
+    { key: 'filterIdHex', labelTr: 'Filtre ID', labelEn: 'Filter ID', kind: 'text', defaultValue: '0x000' },
+  ], ['comm', 'can', 'spi'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 75 }, undefined, { vendor: 'Microchip', partNumber: 'MCP2515', datasheetUrl: 'https://www.microchip.com/en-us/product/mcp2515', noteTr: 'Stand-alone CAN 2.0B controller.', noteEn: 'Stand-alone CAN 2.0B controller.' }),
+
+  mk('rs485-max485', 'MAX485 RS-485 Transceiver', 'RS485 MAX485', 'comm', 120, 80, [
+    pin('VCC','VCC', 10, 0, 'power'),
+    pin('GND','GND', 30, 0, 'gnd'),
+    pin('RO','RO', 50, 0, 'uart_rx'),
+    pin('RE','RE', 70, 0, 'gpio'),
+    pin('DE','DE', 90, 0, 'gpio'),
+    pin('DI','DI', 110, 0, 'uart_tx'),
+    pin('A','A', 40, 80, 'passive'),
+    pin('B','B', 80, 80, 'passive'),
+  ], [
+    { key: 'modbusAddr', labelTr: 'Modbus Adres', labelEn: 'Modbus Addr', kind: 'slider', min: 1, max: 247, step: 1, defaultValue: 1 },
+    { key: 'baudRate', labelTr: 'Baud', labelEn: 'Baud', kind: 'select', defaultValue: '9600', options: [{value:'9600',label:'9600'},{value:'19200',label:'19200'},{value:'38400',label:'38400'},{value:'57600',label:'57600'},{value:'115200',label:'115200'}] },
+  ], ['comm', 'rs485', 'modbus', 'uart'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0.5 }, undefined, { vendor: 'Maxim Integrated', partNumber: 'MAX485', datasheetUrl: 'https://www.analog.com/en/products/max485.html', noteTr: 'Low-power RS-485 transceiver.', noteEn: 'Low-power RS-485 transceiver.' }),
+
+  mk('pnp-2n2907', 'PNP Transistor 2N2907', '2N2907', 'passive', 60, 60, [
+    pin('E','E', 10, 10, 'passive'),
+    pin('B','B', 30, 50, 'passive'),
+    pin('C','C', 50, 10, 'passive'),
+  ], [], ['passive', 'transistor', 'pnp'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 0 }),
+
+  mk('pmos-irf9540', 'P-Channel MOSFET IRF9540', 'IRF9540', 'passive', 60, 60, [
+    pin('G','G', 10, 10, 'passive'),
+    pin('D','D', 30, 50, 'passive'),
+    pin('S','S', 50, 10, 'passive'),
+  ], [], ['passive', 'mosfet', 'pmos'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0 }),
+];
+
+const DISPLAY_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {
+  led: { vendor: 'Kingbright', partNumber: 'WP7113ID', datasheetUrl: 'https://www.kingbright.com/attachments/file/psearch/00000000000000000000000000000000/WP7113ID.pdf', noteTr: 'Standart 5mm kırmızı LED, 20mA.', noteEn: 'Standard 5mm red LED, 20mA.' },
+  'lcd-1602-i2c': { vendor: 'HD44780-compatible', partNumber: 'LCD1602-I2C', datasheetUrl: 'https://www.sparkfun.com/datasheets/LCD/HD44780.pdf', noteTr: '16x2 karakter LCD, PCF8574 I2C arka plan.', noteEn: '16x2 character LCD with PCF8574 I2C backpack.' },
+  'oled-ssd1306': { vendor: 'Solomon Systech', partNumber: 'SSD1306', datasheetUrl: 'https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf', noteTr: '128x64 OLED, I2C/SPI.', noteEn: '128x64 OLED, I2C/SPI.' },
+  'servo-sg90': { vendor: 'TowerPro', partNumber: 'SG90', datasheetUrl: 'https://www.electronicoscaldas.com/datasheet/MG90S_Tower-Pro.pdf', noteTr: '9g mikro servo, 4.8-6V.', noteEn: '9g micro servo, 4.8-6V.' },
+  'lora-sx1276': { vendor: 'Semtech', partNumber: 'SX1276', datasheetUrl: 'https://www.semtech.com/products/wireless-rf/lora-connect/sx1276', noteTr: 'LoRa transceiver 137-1020 MHz.', noteEn: 'LoRa transceiver 137-1020 MHz.' },
+  'can-mcp2515': { vendor: 'Microchip', partNumber: 'MCP2515', datasheetUrl: 'https://www.microchip.com/en-us/product/mcp2515', noteTr: 'Stand-alone CAN 2.0B controller.', noteEn: 'Stand-alone CAN 2.0B controller.' },
+  'rs485-max485': { vendor: 'Maxim Integrated', partNumber: 'MAX485', datasheetUrl: 'https://www.analog.com/en/products/max485.html', noteTr: 'Low-power RS-485 transceiver.', noteEn: 'Low-power RS-485 transceiver.' },
+};
+for (const c of DISPLAYS_AND_ACTUATORS) {
+  const s = DISPLAY_SPONSORS[c.type];
+  if (s) c.sponsor = s;
+}
+
+export default DISPLAYS_AND_ACTUATORS;

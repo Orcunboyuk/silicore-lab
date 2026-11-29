@@ -107,6 +107,15 @@ export interface ElectricalSpecs {
   baudRate?: number;
 }
 
+export interface ComponentSponsorInfo {
+  vendor: string;
+  partNumber: string;
+  datasheetUrl?: string;
+  purchaseUrl?: string;
+  noteTr?: string;
+  noteEn?: string;
+}
+
 export interface ComponentDefinition {
   type: string;
   name: string;
@@ -121,6 +130,7 @@ export interface ComponentDefinition {
   defaultAttrs: Record<string, string | number | boolean>;
   mcu?: McuSpecs;
   electrical?: ElectricalSpecs;
+  sponsor?: ComponentSponsorInfo;
   tags: string[];
   svgKind: string;
   datasheetSummary?: string;

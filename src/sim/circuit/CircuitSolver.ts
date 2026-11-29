@@ -1,0 +1,1412 @@
+/**
+ * CircuitSolver — Modified Nodal Analysis (MNA) DC solver with Newton-Raphson
+ * iterations for non-linear elements (LEDs, diodes, Zener breakdown).
+ *
+ *   G * V = I      (partial-pivot Gaussian elimination)
+ *
+ * Every element is reduced to a two-terminal companion model:
+ *   resistor     -> conductance
+ *   Thevenin src -> conductance + current source (Norton equivalent)
+ *   capacitor    -> backward-Euler companion (G = C/dt, I = G * V_prev)
+ *   diode / LED  -> piecewise-linear companion (Vf + Rd) re-linearised each
+ *                   Newton iteration from the previous node voltages.
+ *
+ * The solver also performs floating-net detection, deterministic 50 Hz noise
+ * injection on floating inputs, short-circuit detection and thermal tracking.
+ */
+
+import type { ComponentDefinition } from '../../types/catalog';
+import type {
+  BranchTelemetry,
+  ElectricalNode,
+  PlacedComponent,
+  WireEndpoint,
+} from '../../types/simulator';
+import {
+  attrBool,
+  attrNumber,
+  attrString,
+  clamp,
+  findPin,
+  getCatalogDef,
+  getPartPins,
+  pinKey,
+  pickPin,
+  type ComponentCatalog,
+  type NetlistResult,
+  type ResolvedPin,
+} from './NetlistBuilder';
+
+/* -------------------------------------------------------------------------- */
+/* Public contracts                                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface PinDriveSource {
+  voltage: number;
+  resistanceOhm: number;
+  mode: 'voltage' | 'pullup' | 'pulldown' | 'highz' | 'pwm';
+  duty?: number;
+  freqHz?: number;
+  label?: string;
+}
+
+export interface SolverPersistentState {
+  capVoltages: Map<string, number>;
+  capCurrents: Map<string, number>;
+  partTempsC: Map<string, number>;
+  burnedParts: Set<string>;
+  logicStates: Map<string, unknown>;
+}
+
+export interface CircuitSolveResult {
+  nodes: Map<string, ElectricalNode>;
+  branches: Map<string, BranchTelemetry>;
+  pinVoltages: Map<string, number>;
+  state: SolverPersistentState;
+  totalCurrentMa: number;
+  totalPowerMw: number;
+}
+
+export interface CircuitSolveOptions {
+  ambientTempC?: number;
+  strictPhysics?: boolean;
+  dtSec?: number;
+  simTimeNs?: number;
+  pinDrives?: Map<string, PinDriveSource>;
+  state?: SolverPersistentState;
+  maxIterations?: number;
+}
+
+export function createSolverState(): SolverPersistentState {
+  return {
+    capVoltages: new Map<string, number>(),
+    capCurrents: new Map<string, number>(),
+    partTempsC: new Map<string, number>(),
+    burnedParts: new Set<string>(),
+    logicStates: new Map<string, unknown>(),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Constants                                                                  */
+/* -------------------------------------------------------------------------- */
+
+const NODE_V_KEY = '__nodeVoltages';
+const GMIN = 1e-9;
+const MIN_RESISTANCE = 1e-3;
+const SHORT_OHM = 1.0;
+const SHORT_CURRENT_MA = 1200;
+
+const LED_FORWARD_VOLTAGE: Record<string, number> = {
+  red: 1.85,
+  green: 2.15,
+  yellow: 2.05,
+  amber: 2.0,
+  orange: 2.0,
+  blue: 3.1,
+  white: 3.1,
+  ir: 1.25,
+  infrared: 1.25,
+  uv: 3.4,
+  purple: 3.0,
+};
+
+const LED_DYNAMIC_RESISTANCE = 12;
+const LED_STRESS_MA = 30;
+const LED_BURN_MA = 50;
+const LED_THERMAL_K_PER_MW = 0.14;
+
+const POWER_DEFAULT_VOLTAGE: Record<string, number> = {
+  'vcc-5v': 5,
+  'vcc-3v3': 3.3,
+  'battery-9v': 9,
+  'battery-18650': 3.7,
+  'battery-aa': 1.5,
+  battery: 9,
+  'bench-psu': 5,
+  'power-supply': 5,
+  vcc: 5,
+};
+
+const MCU_PATTERN =
+  /^(arduino|raspberry-pi|pico|esp32|esp8266|stm32|teensy|atmega|attiny|pic|mcs51|8051|mcu)/i;
+
+const IC_PATTERN = /^ic-|^74hc|^74ls|^cd40/i;
+
+const RELAY_COIL_OHM = 70;
+const BUZZER_OHM = 40;
+const MOTOR_OHM = 16;
+
+/* -------------------------------------------------------------------------- */
+/* MNA matrix                                                                 */
+/* -------------------------------------------------------------------------- */
+
+class MnaSystem {
+  private readonly index = new Map<string, number>();
+  private readonly size: number;
+  private readonly g: Float64Array;
+  private readonly b: Float64Array;
+
+  constructor(netIds: string[], private readonly ref: string) {
+    let n = 0;
+    for (const id of netIds) {
+      if (id !== ref) this.index.set(id, n++);
+    }
+    this.size = n;
+    this.g = new Float64Array(n * n);
+    this.b = new Float64Array(n);
+  }
+
+  private idx(net: string): number {
+    if (net === this.ref) return -1;
+    return this.index.get(net) ?? -1;
+  }
+
+  addConductance(a: string, k: string, value: number): void {
+    if (!Number.isFinite(value) || value <= 0) return;
+    const ia = this.idx(a);
+    const ik = this.idx(k);
+    const n = this.size;
+    if (ia >= 0) this.g[ia * n + ia] += value;
+    if (ik >= 0) this.g[ik * n + ik] += value;
+    if (ia >= 0 && ik >= 0) {
+      this.g[ia * n + ik] -= value;
+      this.g[ik * n + ia] -= value;
+    }
+  }
+
+  /** Current `value` flows from node a to node k (leaves a, enters k). */
+  addCurrent(a: string, k: string, value: number): void {
+    if (!Number.isFinite(value) || value === 0) return;
+    const ia = this.idx(a);
+    const ik = this.idx(k);
+    if (ia >= 0) this.b[ia] -= value;
+    if (ik >= 0) this.b[ik] += value;
+  }
+
+  /** Voltage-controlled current source: current leaving outA toward outK = gm * (VinA - VinK). */
+  addVCCS(outA: string, outK: string, inA: string, inK: string, gm: number): void {
+    if (!Number.isFinite(gm) || gm === 0) return;
+    const io = this.idx(outA);
+    const ik = this.idx(outK);
+    const ii = this.idx(inA);
+    const ikk = this.idx(inK);
+    const n = this.size;
+    if (io >= 0) {
+      if (ii >= 0) this.g[io * n + ii] += gm;
+      if (ikk >= 0) this.g[io * n + ikk] -= gm;
+    }
+    if (ik >= 0) {
+      if (ii >= 0) this.g[ik * n + ii] -= gm;
+      if (ikk >= 0) this.g[ik * n + ikk] += gm;
+    }
+  }
+
+  solve(): Map<string, number> {
+    const n = this.size;
+    const out = new Map<string, number>();
+    out.set(this.ref, 0);
+    if (n === 0) return out;
+
+    const stride = n + 1;
+    const A = new Float64Array(n * stride);
+    for (let r = 0; r < n; r++) {
+      A[r * stride + n] = this.b[r];
+      for (let c = 0; c < n; c++) A[r * stride + c] = this.g[r * n + c];
+    }
+
+    for (let col = 0; col < n; col++) {
+      let pivot = col;
+      let best = Math.abs(A[col * stride + col]);
+      for (let r = col + 1; r < n; r++) {
+        const v = Math.abs(A[r * stride + col]);
+        if (v > best) {
+          best = v;
+          pivot = r;
+        }
+      }
+      if (best < 1e-18) continue;
+      if (pivot !== col) {
+        for (let c = col; c <= n; c++) {
+          const t = A[col * stride + c];
+          A[col * stride + c] = A[pivot * stride + c];
+          A[pivot * stride + c] = t;
+        }
+      }
+      const p = A[col * stride + col];
+      for (let r = col + 1; r < n; r++) {
+        const f = A[r * stride + col] / p;
+        if (f === 0) continue;
+        for (let c = col; c <= n; c++) A[r * stride + c] -= f * A[col * stride + c];
+      }
+    }
+
+    const x = new Float64Array(n);
+    for (let r = n - 1; r >= 0; r--) {
+      const d = A[r * stride + r];
+      let s = A[r * stride + n];
+      for (let c = r + 1; c < n; c++) s -= A[r * stride + c] * x[c];
+      x[r] = Math.abs(d) > 1e-18 ? s / d : 0;
+    }
+
+    for (const [net, i] of this.index) out.set(net, x[i]);
+    return out;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Elements                                                                   */
+/* -------------------------------------------------------------------------- */
+
+interface ResistorEl {
+  kind: 'resistor';
+  partId: string;
+  a: string;
+  k: string;
+  r: number;
+  label?: string;
+}
+
+interface SourceEl {
+  kind: 'source';
+  partId: string;
+  a: string;
+  k: string;
+  v: number;
+  r: number;
+  label: string;
+  mode: PinDriveSource['mode'];
+}
+
+type DiodeKind = 'led' | 'diode' | 'zener-forward' | 'zener-reverse' | 'be' | 'body';
+
+interface DiodeEl {
+  kind: 'diode';
+  partId: string;
+  a: string;
+  k: string;
+  vf: number;
+  rd: number;
+  diodeKind: DiodeKind;
+  color?: string;
+}
+
+interface CapEl {
+  kind: 'cap';
+  partId: string;
+  a: string;
+  k: string;
+  c: number;
+}
+
+interface BjtEl {
+  kind: 'bjt';
+  partId: string;
+  baseNet: string;
+  collectorNet: string;
+  emitterNet: string;
+  type: 'npn' | 'pnp';
+}
+
+interface MosfetEl {
+  kind: 'mosfet';
+  partId: string;
+  gateNet: string;
+  drainNet: string;
+  sourceNet: string;
+  type: 'nmos' | 'pmos';
+}
+
+type Element = ResistorEl | SourceEl | DiodeEl | CapEl;
+
+interface BuiltElements {
+  resistors: ResistorEl[];
+  sources: SourceEl[];
+  diodes: DiodeEl[];
+  capacitors: CapEl[];
+  bjts: BjtEl[];
+  mosfets: MosfetEl[];
+  all: Element[];
+  sourcePins: Set<string>;
+}
+
+function isDiodeOn(el: DiodeEl, va: number, vk: number): boolean {
+  const v = va - vk;
+  if (el.diodeKind === 'zener-reverse') return v > el.vf;
+  if (el.diodeKind === 'body') return v > el.vf;
+  return v > el.vf;
+}
+
+function elementCurrent(el: Element, va: number, vk: number, capVoltage: number, dt: number): number {
+  const v = va - vk;
+  switch (el.kind) {
+    case 'resistor':
+      return v / Math.max(el.r, MIN_RESISTANCE);
+    case 'source':
+      return (el.v - v) / Math.max(el.r, MIN_RESISTANCE);
+    case 'diode':
+      return isDiodeOn(el, va, vk) ? (v - el.vf) / Math.max(el.rd, MIN_RESISTANCE) : 0;
+    case 'cap':
+      return ((v - capVoltage) * el.c) / dt;
+    default:
+      return 0;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Reference / net helpers                                                    */
+/* -------------------------------------------------------------------------- */
+
+function netOfPin(netlist: NetlistResult, partId: string, pin: ResolvedPin | undefined): string | undefined {
+  if (!pin) return undefined;
+  return netlist.pinToNet.get(pinKey(partId, pin.id));
+}
+
+function pickReferenceNet(
+  netlist: NetlistResult,
+  parts: PlacedComponent[],
+  catalogMap: ComponentCatalog,
+): string {
+  const sortedParts = [...parts].sort((a, b) => a.id.localeCompare(b.id));
+  for (const part of sortedParts) {
+    const pins = getPartPins(part, netlist, catalogMap);
+    for (const p of pins) {
+      if (p.type !== 'gnd') continue;
+      const net = netOfPin(netlist, part.id, p);
+      if (net) return net;
+    }
+  }
+  let bestNet = '';
+  let bestCount = -1;
+  for (const [net, pins] of netlist.nets) {
+    if (pins.length > bestCount) {
+      bestCount = pins.length;
+      bestNet = net;
+    }
+  }
+  return bestNet;
+}
+
+function findPowerPin(pins: ResolvedPin[], positive: boolean): ResolvedPin | undefined {
+  if (positive) {
+    return pickPin(pins, ['+', 'vcc', 'v+', 'vin', 'vbus', 'pwr', 'power', 'vdd', '5v', '3v3', 'out', 'pos', 'positive'], 0);
+  }
+  return pickPin(pins, ['-', 'gnd', 'v-', 'vss', 'ground', 'neg', 'negative', '0v'], 1);
+}
+
+function diodeAnodeCathode(
+  pins: ResolvedPin[],
+): { anode: ResolvedPin | undefined; cathode: ResolvedPin | undefined } {
+  const anode = findPin(pins, 'a', 'anode', '+', 'an');
+  const cathode = findPin(pins, 'k', 'cathode', '-', 'cat');
+  return {
+    anode: anode ?? pins[0],
+    cathode: cathode ?? pins[1],
+  };
+}
+
+function isMcu(part: PlacedComponent, def?: ComponentDefinition): boolean {
+  return Boolean(def?.mcu) || MCU_PATTERN.test(part.type);
+}
+
+function mcuIoVoltage(part: PlacedComponent, def?: ComponentDefinition): number {
+  if (def?.mcu) return def.mcu.ioVoltage;
+  if (/pico|esp32|stm32|teensy|3v3/i.test(part.type)) return 3.3;
+  return 5;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Solver                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export class CircuitSolver {
+  state: SolverPersistentState;
+
+  constructor(state?: SolverPersistentState) {
+    this.state = state ?? createSolverState();
+  }
+
+  solve(
+    parts: PlacedComponent[],
+    netlist: NetlistResult,
+    catalogMap: ComponentCatalog,
+    options: CircuitSolveOptions = {},
+  ): CircuitSolveResult {
+    if (options.state) this.state = options.state;
+    const state = this.state;
+
+    const dt = Math.min(Math.max(options.dtSec ?? 1e-3, 1e-7), 0.1);
+    const ambient = options.ambientTempC ?? 25;
+    const strict = options.strictPhysics ?? true;
+    const simTimeNs = options.simTimeNs ?? 0;
+    const drives = options.pinDrives ?? new Map<string, PinDriveSource>();
+    const maxIterations = clamp(options.maxIterations ?? 16, 1, 30);
+
+    if (!state.capCurrents) state.capCurrents = new Map<string, number>();
+
+    const netIds = Array.from(netlist.nets.keys());
+    if (netIds.length === 0) {
+      return {
+        nodes: new Map(),
+        branches: new Map(),
+        pinVoltages: new Map(),
+        state,
+        totalCurrentMa: 0,
+        totalPowerMw: 0,
+      };
+    }
+
+    const refNet = pickReferenceNet(netlist, parts, catalogMap);
+    const lastVoltages =
+      (state.logicStates.get(NODE_V_KEY) as Map<string, number> | undefined) ?? new Map<string, number>();
+
+    const built = this.buildElements(parts, netlist, catalogMap, drives, lastVoltages, dt);
+
+    /* ----------------------------- Newton loop ---------------------------- */
+    let nodeVoltages = new Map<string, number>(lastVoltages);
+    for (let iter = 0; iter < maxIterations; iter++) {
+      const prevVoltages = new Map<string, number>(nodeVoltages);
+      const sys = new MnaSystem(netIds, refNet);
+
+      for (const net of netIds) {
+        if (net !== refNet) sys.addConductance(net, refNet, GMIN);
+      }
+
+      for (const r of built.resistors) {
+        sys.addConductance(r.a, r.k, 1 / Math.max(r.r, MIN_RESISTANCE));
+      }
+
+      for (const s of built.sources) {
+        const g = 1 / Math.max(s.r, MIN_RESISTANCE);
+        sys.addConductance(s.a, s.k, g);
+        sys.addCurrent(s.a, s.k, -s.v * g);
+      }
+
+      for (const c of built.capacitors) {
+        const dtSafe = Math.max(dt, 1e-7);
+        const G_eq = (2 * c.c) / dtSafe;
+        const vPrev = state.capVoltages.get(c.partId) ?? 0;
+        const iPrev = (state.capCurrents ?? new Map<string, number>()).get(c.partId) ?? 0;
+        const I_hist = G_eq * vPrev + iPrev;
+        sys.addConductance(c.a, c.k, G_eq);
+        sys.addCurrent(c.a, c.k, -I_hist);
+      }
+
+      for (const d of built.diodes) {
+        const va = nodeVoltages.get(d.a) ?? 0;
+        const vk = nodeVoltages.get(d.k) ?? 0;
+        if (!isDiodeOn(d, va, vk)) continue;
+        const g = 1 / Math.max(d.rd, MIN_RESISTANCE);
+        sys.addConductance(d.a, d.k, g);
+        sys.addCurrent(d.a, d.k, -g * d.vf);
+      }
+
+      // BJT companion models (NPN / PNP)
+      for (const bjt of built.bjts) {
+        const vb = nodeVoltages.get(bjt.baseNet) ?? 0;
+        const vc = nodeVoltages.get(bjt.collectorNet) ?? 0;
+        const ve = nodeVoltages.get(bjt.emitterNet) ?? 0;
+        if (bjt.type === 'npn') {
+          if (vb - ve > 0.68) {
+            const ib = (vb - ve - 0.68) / 25;
+            const ic = 120 * ib;
+            const vce = vc - ve;
+            if (vce < 0.2) {
+              sys.addConductance(bjt.collectorNet, bjt.emitterNet, 1 / 2.5);
+            } else {
+              const gce = GMIN;
+              const value = ic - gce * (vc - ve);
+              sys.addConductance(bjt.collectorNet, bjt.emitterNet, gce);
+              sys.addCurrent(bjt.collectorNet, bjt.emitterNet, value);
+            }
+          }
+        } else {
+          if (ve - vb > 0.68) {
+            const ib = (ve - vb - 0.68) / 25;
+            const ic = 120 * ib;
+            if (ve - vc < 0.2) {
+              sys.addConductance(bjt.emitterNet, bjt.collectorNet, 1 / 2.5);
+            } else {
+              const gce = GMIN;
+              const value = ic - gce * (ve - vc);
+              sys.addConductance(bjt.emitterNet, bjt.collectorNet, gce);
+              sys.addCurrent(bjt.emitterNet, bjt.collectorNet, value);
+            }
+          }
+        }
+      }
+
+      // MOSFET companion models (NMOS / PMOS)
+      for (const m of built.mosfets) {
+        const vg = nodeVoltages.get(m.gateNet) ?? 0;
+        const vd = nodeVoltages.get(m.drainNet) ?? 0;
+        const vs = nodeVoltages.get(m.sourceNet) ?? 0;
+        if (m.type === 'nmos') {
+          const vgs = vg - vs;
+          const vds = vd - vs;
+          if (vgs <= 2.2) {
+            sys.addConductance(m.drainNet, m.sourceNet, 1 / 1e8);
+          } else {
+            const vov = vgs - 2.2;
+            if (vds < vov) {
+              const g = 0.8 * vov;
+              if (g > 0) sys.addConductance(m.drainNet, m.sourceNet, g);
+            } else {
+              const gm = 0.8 * vov;
+              const gds = 0.02;
+              const id0 = 0.5 * 0.8 * vov * vov;
+              sys.addVCCS(m.drainNet, m.sourceNet, m.gateNet, m.sourceNet, gm);
+              sys.addConductance(m.drainNet, m.sourceNet, gds);
+              const value = id0 - gm * vgs;
+              sys.addCurrent(m.drainNet, m.sourceNet, value);
+            }
+          }
+        } else {
+          const vsg = vs - vg;
+          const vsd = vs - vd;
+          if (vsg <= 2.2) {
+            sys.addConductance(m.sourceNet, m.drainNet, 1 / 1e8);
+          } else {
+            const vov = vsg - 2.2;
+            if (vsd < vov) {
+              const g = 0.8 * vov;
+              if (g > 0) sys.addConductance(m.sourceNet, m.drainNet, g);
+            } else {
+              const gm = 0.8 * vov;
+              const gds = 0.02;
+              const id0 = 0.5 * 0.8 * vov * vov;
+              sys.addVCCS(m.sourceNet, m.drainNet, m.gateNet, m.sourceNet, -gm);
+              sys.addConductance(m.sourceNet, m.drainNet, gds);
+              const value = id0 - gm * vsg;
+              sys.addCurrent(m.sourceNet, m.drainNet, value);
+            }
+          }
+        }
+      }
+
+      const solution = sys.solve();
+      let maxDelta = 0;
+      for (const net of netIds) {
+        const sol = solution.get(net) ?? 0;
+        const prev = prevVoltages.get(net) ?? 0;
+        maxDelta = Math.max(maxDelta, Math.abs(sol - prev));
+      }
+      const alpha = maxDelta > 0.7 ? 0.7 / maxDelta : 1;
+      const damped = new Map<string, number>();
+      let maxDampedDelta = 0;
+      for (const net of netIds) {
+        const sol = solution.get(net) ?? 0;
+        const prev = prevVoltages.get(net) ?? 0;
+        const newVal = prev + alpha * (sol - prev);
+        damped.set(net, newVal);
+        maxDampedDelta = Math.max(maxDampedDelta, Math.abs(newVal - prev));
+      }
+      nodeVoltages = damped;
+      if (maxDampedDelta < 1e-4) break;
+    }
+
+    // Persist the solved node voltages so the next Newton pass starts warm.
+    state.logicStates.set(NODE_V_KEY, new Map(nodeVoltages));
+
+    /* --------------------------- Connectivity ---------------------------- */
+    const connectivity = buildConnectivity(built, refNet);
+    const floatingNets = new Set<string>();
+    const railVoltage = Math.max(5, ...built.sources.map((s) => s.v), 0);
+    const timeSec = simTimeNs / 1e9;
+
+    for (const net of netIds) {
+      if (net === refNet) continue;
+      if (!connectivity.has(net)) floatingNets.add(net);
+    }
+
+    for (const net of floatingNets) {
+      nodeVoltages.set(net, floatingNoise(timeSec, railVoltage));
+    }
+
+    /* ----------------------------- Shorts -------------------------------- */
+    const shortNets = detectShorts(built, refNet, nodeVoltages, dt, state);
+
+    /* ---------------------------- Currents -------------------------------- */
+    const currents: number[] = built.all.map((el) => {
+      if (el.kind === 'diode' && (floatingNets.has(el.a) || floatingNets.has(el.k))) {
+        return 0;
+      }
+      if (el.kind === 'resistor' && (floatingNets.has(el.a) || floatingNets.has(el.k))) {
+        return 0;
+      }
+      const va = nodeVoltages.get(el.a) ?? 0;
+      const vk = nodeVoltages.get(el.k) ?? 0;
+      if (el.kind === 'cap') {
+        const vNew = clamp(va - vk, -1000, 1000);
+        const vPrev = state.capVoltages.get(el.partId) ?? 0;
+        const iPrev = (state.capCurrents ?? new Map<string, number>()).get(el.partId) ?? 0;
+        const dtSafe = Math.max(dt, 1e-7);
+        const G_eq = (2 * el.c) / dtSafe;
+        return G_eq * (vNew - vPrev) - iPrev;
+      }
+      const capV = 0;
+      return elementCurrent(el, va, vk, capV, dt);
+    });
+
+    /* ------------------------ Capacitor integration ----------------------- */
+    for (const cap of built.capacitors) {
+      const va = nodeVoltages.get(cap.a) ?? 0;
+      const vk = nodeVoltages.get(cap.k) ?? 0;
+      const vNew = clamp(va - vk, -1000, 1000);
+      const vPrev = state.capVoltages.get(cap.partId) ?? 0;
+      const iPrev = (state.capCurrents ?? new Map<string, number>()).get(cap.partId) ?? 0;
+      const dtSafe = Math.max(dt, 1e-7);
+      const G_eq = (2 * cap.c) / dtSafe;
+      const iNew = G_eq * (vNew - vPrev) - iPrev;
+      state.capVoltages.set(cap.partId, vNew);
+      state.capCurrents.set(cap.partId, iNew);
+    }
+
+    /* --------------------------- Telemetry -------------------------------- */
+    const partStats = new Map<string, { currentMa: number; powerMw: number; maxCurrentMa: number; ledMa: number }>();
+    let totalCurrentMa = 0;
+    let totalPowerMw = 0;
+
+    built.all.forEach((el, i) => {
+      const va = nodeVoltages.get(el.a) ?? 0;
+      const vk = nodeVoltages.get(el.k) ?? 0;
+      const current = currents[i];
+      const powerMw = Math.abs((va - vk) * current) * 1000;
+
+      let stat = partStats.get(el.partId);
+      if (!stat) {
+        stat = { currentMa: 0, powerMw: 0, maxCurrentMa: 0, ledMa: 0 };
+        partStats.set(el.partId, stat);
+      }
+      const ma = Math.abs(current) * 1000;
+      stat.currentMa += ma;
+      stat.maxCurrentMa = Math.max(stat.maxCurrentMa, ma);
+      stat.powerMw += powerMw;
+      if (el.kind === 'diode' && el.diodeKind === 'led') stat.ledMa += ma;
+
+      if (el.kind === 'source' && current > 0) {
+        totalCurrentMa += ma;
+        totalPowerMw += el.v * current * 1000;
+      }
+    });
+
+    /* --------------------------- Thermal / burn --------------------------- */
+    const branchMap = new Map<string, BranchTelemetry>();
+    const inertia = clamp(dt / 0.4, 0.02, 1);
+
+    for (const part of parts) {
+      const stat = partStats.get(part.id);
+      const prevTemp = state.partTempsC.get(part.id) ?? ambient;
+      let temp = prevTemp;
+      let currentMa = 0;
+      let powerMw = 0;
+      let maxMa = 0;
+      let ledMa = 0;
+
+      if (stat) {
+        currentMa = stat.currentMa;
+        powerMw = stat.powerMw;
+        maxMa = stat.maxCurrentMa;
+        ledMa = stat.ledMa;
+        const target = ambient + powerMw * (ledMa > 0 ? LED_THERMAL_K_PER_MW : 0.05);
+        temp = prevTemp + (target - prevTemp) * inertia;
+      }
+
+      state.partTempsC.set(part.id, temp);
+
+      if (strict && ledMa > LED_BURN_MA && !state.burnedParts.has(part.id)) {
+        state.burnedParts.add(part.id);
+      }
+
+      const burned = state.burnedParts.has(part.id);
+      const stressed = !burned && (ledMa > LED_STRESS_MA || temp > 85 || (part.type === 'resistor' && powerMw > 250));
+
+      if (!stat && !burned) continue;
+
+      let reason: string | undefined;
+      if (burned) reason = `burned out: ${ledMa.toFixed(1)} mA > ${LED_BURN_MA} mA`;
+      else if (ledMa > LED_STRESS_MA) reason = `overcurrent: ${ledMa.toFixed(1)} mA`;
+      else if (part.type === 'resistor' && powerMw > 250) reason = `power: ${powerMw.toFixed(0)} mW`;
+      else if (temp > 85) reason = `temperature: ${temp.toFixed(0)} C`;
+
+      branchMap.set(part.id, {
+        partId: part.id,
+        currentMa,
+        powerMw,
+        tempC: temp,
+        stressed,
+        burnedOut: burned,
+        reason,
+      });
+      void maxMa;
+    }
+
+    /* ----------------------------- Nodes ---------------------------------- */
+    const netElements = new Map<string, number[]>();
+    built.all.forEach((el, i) => {
+      for (const net of [el.a, el.k]) {
+        let list = netElements.get(net);
+        if (!list) {
+          list = [];
+          netElements.set(net, list);
+        }
+        list.push(i);
+      }
+    });
+
+    const sourceLabels = new Map<string, string[]>();
+    const terminalVoltages = new Map<string, number[]>();
+    const pairVoltages = new Map<string, number[]>();
+    const addTo = (map: Map<string, number[]>, key: string, value: number) => {
+      let list = map.get(key);
+      if (!list) {
+        list = [];
+        map.set(key, list);
+      }
+      list.push(value);
+    };
+
+    for (const s of built.sources) {
+      for (const net of [s.a, s.k]) {
+        let labels = sourceLabels.get(net);
+        if (!labels) {
+          labels = [];
+          sourceLabels.set(net, labels);
+        }
+        if (!labels.includes(s.label)) labels.push(s.label);
+      }
+      // Only ground-referenced sources can be compared in absolute terms.
+      if (s.k === refNet) addTo(terminalVoltages, s.a, s.v);
+      if (s.a === refNet) addTo(terminalVoltages, s.k, 0);
+      const pair = s.a < s.k ? `${s.a}|${s.k}` : `${s.k}|${s.a}`;
+      addTo(pairVoltages, pair, s.v);
+    }
+
+    const nodes = new Map<string, ElectricalNode>();
+    for (const net of netIds) {
+      const pins = netlist.nets.get(net) ?? [];
+      const indices = netElements.get(net) ?? [];
+      let nodeCurrent = 0;
+      for (const i of indices) nodeCurrent = Math.max(nodeCurrent, Math.abs(currents[i]) * 1000);
+
+      const volts = terminalVoltages.get(net) ?? [];
+      let conflict = false;
+      if (volts.length > 1) {
+        conflict = Math.max(...volts) - Math.min(...volts) > 0.2;
+      }
+      if (!conflict) {
+        for (const [pair, values] of pairVoltages) {
+          const [pa, pk] = pair.split('|');
+          if (pa !== net && pk !== net) continue;
+          if (values.length > 1 && Math.max(...values) - Math.min(...values) > 0.2) {
+            conflict = true;
+            break;
+          }
+        }
+      }
+
+      nodes.set(net, {
+        netId: net,
+        name: netlist.netNames.get(net) ?? net,
+        voltage: nodeVoltages.get(net) ?? 0,
+        drivenBy: sourceLabels.get(net) ?? [],
+        totalCurrentMa: nodeCurrent,
+        isFloating: floatingNets.has(net),
+        hasShortCircuit: shortNets.has(net) || nodeCurrent > SHORT_CURRENT_MA,
+        hasVoltageConflict: conflict,
+        pins,
+      });
+    }
+
+    /* --------------------------- Pin voltages ----------------------------- */
+    const pinVoltages = new Map<string, number>();
+    for (const [key, net] of netlist.pinToNet) {
+      pinVoltages.set(key, nodeVoltages.get(net) ?? 0);
+    }
+
+    return {
+      nodes,
+      branches: branchMap,
+      pinVoltages,
+      state,
+      totalCurrentMa,
+      totalPowerMw,
+    };
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Element extraction                                                     */
+  /* ---------------------------------------------------------------------- */
+
+  private buildElements(
+    parts: PlacedComponent[],
+    netlist: NetlistResult,
+    catalogMap: ComponentCatalog,
+    drives: Map<string, PinDriveSource>,
+    lastVoltages: Map<string, number>,
+    dt: number,
+  ): BuiltElements {
+    const resistors: ResistorEl[] = [];
+    const sources: SourceEl[] = [];
+    const diodes: DiodeEl[] = [];
+    const capacitors: CapEl[] = [];
+    const bjts: BjtEl[] = [];
+    const mosfets: MosfetEl[] = [];
+    const sourcePins = new Set<string>();
+    const state = this.state;
+
+    const pushResistor = (partId: string, a: string | undefined, k: string | undefined, r: number): void => {
+      if (!a || !k || a === k) return;
+      if (!Number.isFinite(r) || r <= 0) return;
+      resistors.push({ kind: 'resistor', partId, a, k, r: Math.max(r, MIN_RESISTANCE) });
+    };
+
+    const pushSource = (
+      partId: string,
+      a: string | undefined,
+      k: string | undefined,
+      v: number,
+      r: number,
+      label: string,
+      mode: PinDriveSource['mode'] = 'voltage',
+    ): void => {
+      if (!a || !k || a === k) return;
+      sources.push({
+        kind: 'source',
+        partId,
+        a,
+        k,
+        v,
+        r: Math.max(r, MIN_RESISTANCE),
+        label,
+        mode,
+      });
+    };
+
+    const pushDiode = (
+      partId: string,
+      a: string | undefined,
+      k: string | undefined,
+      vf: number,
+      rd: number,
+      diodeKind: DiodeKind,
+      color?: string,
+    ): void => {
+      if (!a || !k || a === k) return;
+      diodes.push({ kind: 'diode', partId, a, k, vf, rd: Math.max(rd, MIN_RESISTANCE), diodeKind, color });
+    };
+
+    const pushCap = (partId: string, a: string | undefined, k: string | undefined, c: number): void => {
+      if (!a || !k || a === k) return;
+      if (!Number.isFinite(c) || c <= 0) return;
+      capacitors.push({ kind: 'cap', partId, a, k, c });
+    };
+
+    for (const part of parts) {
+      if (state.burnedParts.has(part.id)) continue;
+
+      const def = getCatalogDef(catalogMap, part.type);
+      const pins = getPartPins(part, netlist, catalogMap);
+      const type = part.type.toLowerCase();
+      const attrs = part.attrs ?? {};
+      const n = (pin: ResolvedPin | undefined) => netOfPin(netlist, part.id, pin);
+
+      /* ----------------------------- power ------------------------------- */
+      const powerVoltage = POWER_DEFAULT_VOLTAGE[type];
+      if (powerVoltage !== undefined) {
+        const v = attrNumber(attrs, 'voltage', powerVoltage);
+        const plus = findPowerPin(pins, true);
+        const minus = findPowerPin(pins, false);
+        const rInt = attrNumber(attrs, 'internalResistance', /battery/i.test(type) ? 0.3 : 0.05);
+        pushSource(part.id, n(plus), n(minus), v, rInt, `${part.id}.${plus?.id ?? '+'}`);
+        continue;
+      }
+
+      /* ------------------------------- MCU -------------------------------- */
+      if (isMcu(part, def)) {
+        const io = mcuIoVoltage(part, def);
+        let vccNet: string | undefined;
+        let gndNet: string | undefined;
+
+        for (const p of pins) {
+          const net = n(p);
+          if (!net) continue;
+          const name = `${p.id} ${p.name}`.toLowerCase().replace(/\s+/g, '');
+          if (p.type === 'gnd' || /gnd|vss/.test(name)) {
+            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), 0, 0.05, `${part.id}.${p.id}`);
+            if (!gndNet) gndNet = net;
+            continue;
+          }
+          if (p.type !== 'power') continue;
+          if (/5v|vbus/.test(name)) {
+            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), 5, 0.05, `${part.id}.${p.id}`);
+          } else if (/3v3|3\.3/.test(name)) {
+            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), 3.3, 0.05, `${part.id}.${p.id}`);
+          } else if (/vin|vsys/.test(name)) {
+            const vin = attrNumber(attrs, 'vinVoltage', 5);
+            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), vin, 0.05, `${part.id}.${p.id}`);
+          } else if (/vcc|vdd|pwr|power/.test(name)) {
+            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), io, 0.05, `${part.id}.${p.id}`);
+          }
+          if (!vccNet) vccNet = net;
+        }
+
+        const activeMa = def?.mcu?.activeCurrentMa ?? 15;
+        if (vccNet && gndNet && activeMa > 0) {
+          pushResistor(part.id, vccNet, gndNet, Math.max(10, io / (activeMa / 1000)));
+        }
+        continue;
+      }
+
+      /* ------------------------------ ICs -------------------------------- */
+      if (IC_PATTERN.test(type)) {
+        const vcc = n(findPin(pins, 'vcc', 'vdd', '8', '16', '14'));
+        const gnd = n(findPin(pins, 'gnd', 'vss', '1', '8', '7'));
+        pushResistor(part.id, vcc, gnd, 5000);
+        continue;
+      }
+
+      /* ---------------------------- passives ----------------------------- */
+      switch (type) {
+        case 'resistor':
+        case 'resistor-array': {
+          const r = attrNumber(attrs, 'resistanceOhm', attrNumber(attrs, 'resistance', 220));
+          if (type === 'resistor-array') {
+            for (let i = 0; i + 1 < pins.length; i += 2) {
+              pushResistor(part.id, n(pins[i]), n(pins[i + 1]), r);
+            }
+          } else {
+            const a = findPin(pins, '1', 'a', 'in');
+            const k = findPin(pins, '2', 'b', 'out');
+            pushResistor(part.id, n(a ?? pins[0]), n(k ?? pins[1]), r);
+          }
+          continue;
+        }
+
+        case 'potentiometer':
+        case 'slide-pot': {
+          const total = attrNumber(attrs, 'resistance', 10000);
+          const alpha = clamp(attrNumber(attrs, 'value', 0.5), 0.001, 0.999);
+          const p1 = pickPin(pins, ['1', 'vcc', '+', 'top', 'a'], 0);
+          const wiper = pickPin(pins, ['2', 'sig', 'wiper', 'w', 'out', 's'], 1);
+          const p3 = pickPin(pins, ['3', 'gnd', '-', 'bot', 'b'], 2);
+          pushResistor(part.id, n(p1), n(wiper), Math.max(0.01, alpha * total));
+          pushResistor(part.id, n(wiper), n(p3), Math.max(0.01, (1 - alpha) * total));
+          continue;
+        }
+
+        case 'ldr':
+        case 'photoresistor': {
+          const lux = attrNumber(attrs, 'lux', 300);
+          const r = clamp(12000 * Math.pow(10 / Math.max(0.1, lux), 0.75), 10, 1e7);
+          pushResistor(part.id, n(pins[0]), n(pins[1]), r);
+          continue;
+        }
+
+        case 'ntc-thermistor':
+        case 'thermistor': {
+          const tempC = attrNumber(attrs, 'temperature', 25);
+          const r = clamp(
+            10000 * Math.exp(3950 * (1 / (tempC + 273.15) - 1 / 298.15)),
+            10,
+            1e7,
+          );
+          pushResistor(part.id, n(pins[0]), n(pins[1]), r);
+          continue;
+        }
+
+        case 'led': {
+          const color = attrString(attrs, 'color', 'red').toLowerCase();
+          const vf = attrNumber(attrs, 'vf', LED_FORWARD_VOLTAGE[color] ?? 1.85);
+          const { anode, cathode } = diodeAnodeCathode(pins);
+          pushDiode(part.id, n(anode), n(cathode), vf, LED_DYNAMIC_RESISTANCE, 'led', color);
+          continue;
+        }
+
+        case 'led-rgb': {
+          const commonAnode = attrBool(attrs, 'commonAnode', false);
+          const common =
+            findPin(pins, 'k', 'cathode', 'common', 'com', '-') ?? pins[pins.length - 1];
+          const colors: Array<[string, string]> = [
+            ['r', 'red'],
+            ['g', 'green'],
+            ['b', 'blue'],
+          ];
+          for (const [id, color] of colors) {
+            const p = findPin(pins, id, color);
+            if (!p) continue;
+            const vf = LED_FORWARD_VOLTAGE[color] ?? 3.1;
+            if (commonAnode) pushDiode(part.id, n(common), n(p), vf, LED_DYNAMIC_RESISTANCE, 'led', color);
+            else pushDiode(part.id, n(p), n(common), vf, LED_DYNAMIC_RESISTANCE, 'led', color);
+          }
+          continue;
+        }
+
+        case 'diode-1n4148':
+        case 'diode': {
+          const { anode, cathode } = diodeAnodeCathode(pins);
+          pushDiode(part.id, n(anode), n(cathode), attrNumber(attrs, 'vf', 0.7), 1.5, 'diode');
+          continue;
+        }
+
+        case 'zener-diode': {
+          const { anode, cathode } = diodeAnodeCathode(pins);
+          pushDiode(part.id, n(anode), n(cathode), 0.75, 1.5, 'zener-forward');
+          pushDiode(part.id, n(cathode), n(anode), attrNumber(attrs, 'vz', 5.1), 10, 'zener-reverse');
+          continue;
+        }
+
+        case 'pushbutton':
+        case 'slide-switch':
+        case 'dip-switch': {
+          const closed =
+            attrBool(attrs, 'pressed', false) ||
+            attrBool(attrs, 'closed', false) ||
+            attrBool(attrs, 'on', false);
+          if (type === 'slide-switch') {
+            const position = attrNumber(attrs, 'position', closed ? 0 : 1);
+            const common = findPin(pins, '2', 'com') ?? pins[1];
+            const first = findPin(pins, '1') ?? pins[0];
+            const third = findPin(pins, '3') ?? pins[2];
+            const target = position === 0 ? first : third;
+            pushResistor(part.id, n(common), n(target), 0.05);
+            pushResistor(part.id, n(common), n(position === 0 ? third : first), 1e9);
+          } else if (type === 'dip-switch') {
+            for (let i = 0; i + 1 < pins.length; i += 2) {
+              pushResistor(part.id, n(pins[i]), n(pins[i + 1]), closed ? 0.05 : 1e9);
+            }
+          } else {
+            pushResistor(part.id, n(pins[0]), n(pins[1]), closed ? 0.05 : 1e9);
+          }
+          continue;
+        }
+
+        case 'capacitor':
+        case 'capacitor-electrolytic': {
+          let c = attrNumber(attrs, 'capacitance', NaN);
+          if (!Number.isFinite(c)) c = attrNumber(attrs, 'capacitanceF', NaN);
+          if (!Number.isFinite(c)) c = attrNumber(attrs, 'capacitanceUf', NaN) * 1e-6;
+          if (!Number.isFinite(c)) c = attrNumber(attrs, 'capacitanceNf', NaN) * 1e-9;
+          if (!Number.isFinite(c) || c <= 0) c = 1e-6;
+          const plus = findPin(pins, '+', '1', 'anode') ?? pins[0];
+          const minus = findPin(pins, '-', '2', 'cathode') ?? pins[1];
+          pushCap(part.id, n(plus), n(minus), c);
+          continue;
+        }
+
+        case 'piezo-buzzer':
+        case 'buzzer': {
+          pushResistor(part.id, n(pins[0]), n(pins[1]), BUZZER_OHM);
+          continue;
+        }
+
+        case 'dc-motor':
+        case 'motor': {
+          pushResistor(part.id, n(pins[0]), n(pins[1]), MOTOR_OHM);
+          continue;
+        }
+
+        case 'relay-1ch':
+        case 'relay-4ch': {
+          const vcc = n(findPin(pins, 'vcc', '+'));
+          const gnd = n(findPin(pins, 'gnd', '-'));
+          pushResistor(part.id, vcc, gnd, RELAY_COIL_OHM);
+
+          const channels = type === 'relay-4ch' ? [1, 2, 3, 4] : [1];
+          for (const ch of channels) {
+            const suffix = type === 'relay-4ch' ? String(ch) : '';
+            const com = n(findPin(pins, `com${suffix}`, 'com', 'common'));
+            const no = n(findPin(pins, `no${suffix}`, 'no', 'normallyopen'));
+            const nc = n(findPin(pins, `nc${suffix}`, 'nc', 'normallyclosed'));
+            const inPin = n(findPin(pins, `in${suffix}`, 'in', 'sig'));
+            const inVoltage = inPin ? lastVoltages.get(inPin) ?? 0 : 0;
+            const stored = state.logicStates.get(`${part.id}:relayClosed${suffix}`);
+            const energized =
+              typeof stored === 'boolean'
+                ? stored
+                : attrBool(attrs, 'activeLow', false)
+                  ? inVoltage < 1.0
+                  : inVoltage > 2.0;
+            pushResistor(part.id, com, energized ? no : nc, 0.05);
+            pushResistor(part.id, com, energized ? nc : no, 1e9);
+          }
+          continue;
+        }
+
+        case 'npn-2n2222':
+        case 'npn-transistor': {
+          const b = n(findPin(pins, 'b', 'base') ?? pins[0]);
+          const c = n(findPin(pins, 'c', 'collector') ?? pins[1]);
+          const e = n(findPin(pins, 'e', 'emitter') ?? pins[2]);
+          pushDiode(part.id, b, e, 0.68, 25, 'be');
+          if (b && c && e) bjts.push({ kind: 'bjt', partId: part.id, baseNet: b, collectorNet: c, emitterNet: e, type: 'npn' });
+          continue;
+        }
+
+        case 'pnp-2n2907':
+        case 'pnp-transistor': {
+          const b = n(findPin(pins, 'b', 'base') ?? pins[0]);
+          const c = n(findPin(pins, 'c', 'collector') ?? pins[1]);
+          const e = n(findPin(pins, 'e', 'emitter') ?? pins[2]);
+          pushDiode(part.id, e, b, 0.68, 25, 'be');
+          if (b && c && e) bjts.push({ kind: 'bjt', partId: part.id, baseNet: b, collectorNet: c, emitterNet: e, type: 'pnp' });
+          continue;
+        }
+
+        case 'nmos-irf540n':
+        case 'nmos-transistor': {
+          const g = n(findPin(pins, 'g', 'gate') ?? pins[0]);
+          const d = n(findPin(pins, 'd', 'drain') ?? pins[1]);
+          const s = n(findPin(pins, 's', 'source') ?? pins[2]);
+          pushDiode(part.id, s, d, 0.8, 2, 'body');
+          if (g && d && s) mosfets.push({ kind: 'mosfet', partId: part.id, gateNet: g, drainNet: d, sourceNet: s, type: 'nmos' });
+          continue;
+        }
+
+        case 'pmos-irf9540':
+        case 'pmos-transistor': {
+          const g = n(findPin(pins, 'g', 'gate') ?? pins[0]);
+          const d = n(findPin(pins, 'd', 'drain') ?? pins[1]);
+          const s = n(findPin(pins, 's', 'source') ?? pins[2]);
+          pushDiode(part.id, d, s, 0.8, 2, 'body');
+          if (g && d && s) mosfets.push({ kind: 'mosfet', partId: part.id, gateNet: g, drainNet: d, sourceNet: s, type: 'pmos' });
+          continue;
+        }
+
+        case 'level-shifter-4ch': {
+          for (const ch of [1, 2, 3, 4]) {
+            const lv = n(findPin(pins, `lv${ch}`, `a${ch}`));
+            const hv = n(findPin(pins, `hv${ch}`, `b${ch}`));
+            pushResistor(part.id, lv, hv, 100);
+          }
+          continue;
+        }
+
+        case 'servo': {
+          pushResistor(part.id, n(findPin(pins, 'vcc', '+')), n(findPin(pins, 'gnd', '-')), 625);
+          continue;
+        }
+
+        default:
+          break;
+      }
+
+      /* -------------------- generic device quiescent load ---------------- */
+      if (def?.electrical && (def.electrical.typicalCurrentMa ?? 0) > 0) {
+        const category = def.category;
+        if (category === 'sensor' || category === 'display' || category === 'comm' || category === 'actuator') {
+          const plus = findPowerPin(pins, true);
+          const minus = findPowerPin(pins, false);
+          const v = def.electrical.nominalVoltage || 5;
+          pushResistor(
+            part.id,
+            n(plus),
+            n(minus),
+            Math.max(10, v / ((def.electrical.typicalCurrentMa ?? 1) / 1000)),
+          );
+        }
+      }
+    }
+
+    /* --------------------------- explicit drives -------------------------- */
+    for (const [key, drive] of drives) {
+      const i = key.indexOf(':');
+      if (i < 0) continue;
+      const partId = key.slice(0, i);
+      const pinId = key.slice(i + 1);
+      const net = netlist.pinToNet.get(key);
+      if (!net) continue;
+      if (drive.mode === 'highz') continue;
+
+      const ref = this.refFor(net, netlist, parts, catalogMap);
+      let voltage = drive.voltage;
+      if (drive.mode === 'pwm' && typeof drive.duty === 'number') {
+        voltage = drive.voltage * clamp(drive.duty, 0, 1);
+      }
+      pushSource(
+        partId,
+        net,
+        ref,
+        voltage,
+        Math.max(drive.resistanceOhm, MIN_RESISTANCE),
+        drive.label ?? `${partId}.${pinId}`,
+        drive.mode,
+      );
+      sourcePins.add(key);
+    }
+
+    return {
+      resistors,
+      sources,
+      diodes,
+      capacitors,
+      bjts,
+      mosfets,
+      all: [...resistors, ...sources, ...diodes, ...capacitors],
+      sourcePins,
+    };
+  }
+
+  /** Ground reference used for sources that are referenced to 0 V. */
+  private refFor(
+    _net: string,
+    netlist: NetlistResult,
+    parts: PlacedComponent[],
+    catalogMap: ComponentCatalog,
+  ): string {
+    const cached = this.state.logicStates.get('__refNet') as string | undefined;
+    if (cached && netlist.nets.has(cached)) return cached;
+    const ref = pickReferenceNet(netlist, parts, catalogMap);
+    this.state.logicStates.set('__refNet', ref);
+    return ref;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Connectivity, floating nets, shorts                                        */
+/* -------------------------------------------------------------------------- */
+
+function buildConnectivity(built: BuiltElements, refNet: string): Set<string> {
+  const adjacency = new Map<string, string[]>();
+  const link = (a: string, b: string) => {
+    let la = adjacency.get(a);
+    if (!la) {
+      la = [];
+      adjacency.set(a, la);
+    }
+    la.push(b);
+    let lb = adjacency.get(b);
+    if (!lb) {
+      lb = [];
+      adjacency.set(b, lb);
+    }
+    lb.push(a);
+  };
+
+  for (const r of built.resistors) if (r.r < 1e8) link(r.a, r.k);
+  for (const s of built.sources) link(s.a, s.k);
+  for (const c of built.capacitors) link(c.a, c.k);
+
+  const seen = new Set<string>([refNet]);
+  const queue = [refNet];
+  while (queue.length > 0) {
+    const net = queue.pop()!;
+    for (const next of adjacency.get(net) ?? []) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return seen;
+}
+
+function floatingNoise(timeSec: number, railVoltage: number): number {
+  const centre = railVoltage * 0.5;
+  const value =
+    centre +
+    0.9 * Math.sin(2 * Math.PI * 50 * timeSec) +
+    0.25 * Math.sin(2 * Math.PI * 173 * timeSec + 1.1) +
+    0.05 * Math.sin(2 * Math.PI * 997 * timeSec + 0.3);
+  return clamp(value, 0, railVoltage);
+}
+
+function detectShorts(
+  built: BuiltElements,
+  refNet: string,
+  nodeVoltages: Map<string, number>,
+  dt: number,
+  state: SolverPersistentState,
+): Set<string> {
+  const adjacency = new Map<string, Array<[string, number]>>();
+  const link = (a: string, b: string, r: number) => {
+    let la = adjacency.get(a);
+    if (!la) {
+      la = [];
+      adjacency.set(a, la);
+    }
+    la.push([b, r]);
+    let lb = adjacency.get(b);
+    if (!lb) {
+      lb = [];
+      adjacency.set(b, lb);
+    }
+    lb.push([a, r]);
+  };
+  for (const r of built.resistors) if (r.r <= 100) link(r.a, r.k, r.r);
+
+  const result = new Set<string>();
+
+  for (const source of built.sources) {
+    if (source.v < 0.5) continue;
+    if (source.a === refNet || source.k === refNet) {
+      if (source.a === source.k) continue;
+    }
+    const va = nodeVoltages.get(source.a) ?? 0;
+    const vk = nodeVoltages.get(source.k) ?? 0;
+    const current = ((source.v - (va - vk)) / Math.max(source.r, MIN_RESISTANCE)) * 1000;
+
+    if (current > SHORT_CURRENT_MA) {
+      result.add(source.a);
+      result.add(source.k);
+      continue;
+    }
+
+    if (source.k === refNet || source.a === refNet) {
+      const start = source.a === refNet ? source.k : source.a;
+      const path = shortestResistance(start, refNet, adjacency);
+      if (path < SHORT_OHM) {
+        result.add(source.a);
+        result.add(refNet);
+      }
+    }
+  }
+
+  void dt;
+  void state;
+  return result;
+}
+
+function shortestResistance(
+  start: string,
+  target: string,
+  adjacency: Map<string, Array<[string, number]>>,
+): number {
+  if (start === target) return 0;
+  const dist = new Map<string, number>([[start, 0]]);
+  const visited = new Set<string>();
+
+  for (;;) {
+    let best: string | undefined;
+    let bestDist = Infinity;
+    for (const [net, d] of dist) {
+      if (!visited.has(net) && d < bestDist) {
+        best = net;
+        bestDist = d;
+      }
+    }
+    if (!best) break;
+    if (best === target) return bestDist;
+    visited.add(best);
+    for (const [next, r] of adjacency.get(best) ?? []) {
+      if (visited.has(next)) continue;
+      const candidate = bestDist + r;
+      if (candidate < (dist.get(next) ?? Infinity)) dist.set(next, candidate);
+    }
+  }
+  return Infinity;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Convenience API                                                            */
+/* -------------------------------------------------------------------------- */
+
+export function solveCircuit(
+  parts: PlacedComponent[],
+  netlist: NetlistResult,
+  catalogMap: ComponentCatalog,
+  options: CircuitSolveOptions = {},
+): CircuitSolveResult {
+  const solver = new CircuitSolver(options.state);
+  return solver.solve(parts, netlist, catalogMap, options);
+}

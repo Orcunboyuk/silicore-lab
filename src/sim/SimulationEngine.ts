@@ -1,0 +1,585 @@
+import { CATALOG_BY_TYPE } from '../catalog';
+import type { ComponentDefinition, McuSpecs } from '../types/catalog';
+import type {
+  BranchTelemetry,
+  CompileDiagnostic,
+  ComponentRuntimeVisual,
+  DecodedProtocolFrame,
+  ElectricalNode,
+  ErcDiagnostic,
+  LogicSample,
+  McuTelemetry,
+  OscilloscopeSample,
+  PlacedComponent,
+  ProjectFile,
+  SerialEntry,
+  SimStateSnapshot,
+  VirtualPacketEvent,
+  WireConnection,
+} from '../types/simulator';
+import { ProtocolRecorder } from './bus/ProtocolRecorder';
+import {
+  CircuitSolver,
+  buildNetlist,
+  createSolverState,
+  pinKey,
+  runErcCheck,
+  stepDiscreteLogicAndTimers,
+  type NetlistResult,
+  type PinDriveSource,
+  type SolverPersistentState,
+} from './circuit';
+import { McuRuntimeManager } from './cpu';
+import { PeripheralCoordinator } from './peripherals';
+
+export interface ProbePinRef {
+  partId: string;
+  pinId: string;
+}
+
+export interface SimulationLoadInput {
+  parts: PlacedComponent[];
+  wires: WireConnection[];
+  files: ProjectFile[];
+  filesByMcu?: Record<string, ProjectFile[]>;
+}
+
+const DEFAULT_SCOPE_PROBES: ProbePinRef[] = [];
+const DEFAULT_LOGIC_PROBES: ProbePinRef[] = [];
+
+export class SimulationEngine {
+  private parts: PlacedComponent[] = [];
+  private wires: WireConnection[] = [];
+  private files: ProjectFile[] = [];
+  private filesByMcu: Record<string, ProjectFile[]> = {};
+
+  private readonly mcus = new Map<string, McuRuntimeManager>();
+  private readonly recorder = new ProtocolRecorder({
+    logicCapacity: 4000,
+    scopeCapacity: 2000,
+    frameCapacity: 500,
+  });
+  private solverState: SolverPersistentState = createSolverState();
+  private readonly solver = new CircuitSolver(this.solverState);
+  private netlist: NetlistResult = buildNetlist([], [], CATALOG_BY_TYPE);
+  private peripherals: PeripheralCoordinator | null = null;
+
+  private lastNodes = new Map<string, ElectricalNode>();
+  private lastBranches = new Map<string, BranchTelemetry>();
+  private lastPinVoltages = new Map<string, number>();
+  private lastErc: ErcDiagnostic[] = [];
+  private compileDiagnostics: CompileDiagnostic[] = [];
+  private serialLines: SerialEntry[] = [];
+  private serialSeq = 0;
+
+  private logicProbes: ProbePinRef[] = [...DEFAULT_LOGIC_PROBES];
+  private scopeProbes: ProbePinRef[] = [...DEFAULT_SCOPE_PROBES];
+
+  public running = false;
+  public paused = false;
+  public speedMultiplier = 1;
+  public simTimeNs = 0;
+  public ambientTempC = 25;
+  public strictPhysics = true;
+  private totalPowerMw = 0;
+  private totalCurrentMa = 0;
+  private sampleCounter = 0;
+
+  public load(input: SimulationLoadInput): CompileDiagnostic[] {
+    this.parts = input.parts.map((p) => ({ ...p, attrs: { ...p.attrs } }));
+    this.wires = input.wires.map((w) => ({ ...w }));
+    this.files = input.files.map((f) => ({ ...f }));
+    this.filesByMcu = input.filesByMcu ? { ...input.filesByMcu } : {};
+
+    this.resetInternalState();
+    this.rebuildTopologyAndMcus();
+    return this.compileDiagnostics;
+  }
+
+  public updateCircuit(parts: PlacedComponent[], wires: WireConnection[]): void {
+    this.parts = parts.map((p) => ({ ...p, attrs: { ...p.attrs } }));
+    this.wires = wires.map((w) => ({ ...w }));
+    this.netlist = buildNetlist(this.parts, this.wires, CATALOG_BY_TYPE);
+    this.syncMcuRoster();
+    this.rebuildPeripherals();
+    this.solveOneElectricalSlice(1e-3);
+  }
+
+  public setPartAttrs(partId: string, attrs: Record<string, string | number | boolean>): void {
+    const idx = this.parts.findIndex((p) => p.id === partId);
+    if (idx < 0) return;
+    this.parts[idx] = {
+      ...this.parts[idx],
+      attrs: { ...this.parts[idx].attrs, ...attrs },
+    };
+    if (this.peripherals) {
+      const comp = this.peripherals.env.components.find((c) => c.id === partId);
+      if (comp) {
+        comp.attrs = { ...this.parts[idx].attrs };
+      }
+      this.peripherals.rebuild();
+    }
+    this.solveOneElectricalSlice(1e-4);
+  }
+
+  public setProbes(logicProbes: ProbePinRef[], scopeProbes: ProbePinRef[]): void {
+    this.logicProbes = logicProbes.slice(0, 16);
+    this.scopeProbes = scopeProbes.slice(0, 4);
+  }
+
+  public pushSerialRx(partId: string, text: string): void {
+    const target = partId ? this.mcus.get(partId) : this.mcus.values().next().value;
+    if (!target) return;
+    target.pushSerialRx(text);
+    this.pushSerialEntry(target.partId, 'rx', text);
+  }
+
+  public start(): void {
+    this.running = true;
+    this.paused = false;
+  }
+
+  public pause(): void {
+    this.paused = true;
+  }
+
+  public stop(): void {
+    this.running = false;
+    this.paused = false;
+    this.reset();
+  }
+
+  public reset(): void {
+    this.simTimeNs = 0;
+    this.sampleCounter = 0;
+    this.serialLines = [];
+    this.recorder.clear();
+    this.solverState = createSolverState();
+    this.solver.state = this.solverState;
+    for (const mcu of this.mcus.values()) {
+      mcu.reset();
+    }
+    this.peripherals?.rebuild();
+    this.solveOneElectricalSlice(1e-3);
+  }
+
+  public step(dtNs: number): void {
+    const totalNs = Math.max(1000, Math.round(dtNs));
+    const maxSliceNs = 1_000_000; // 1 ms max deterministic sub-slice
+    let remaining = totalNs;
+
+    while (remaining > 0) {
+      const sliceNs = Math.min(remaining, maxSliceNs);
+      const sliceSec = sliceNs / 1e9;
+      this.simTimeNs += sliceNs;
+
+      const logicDrives = stepDiscreteLogicAndTimers(
+        this.parts,
+        this.netlist,
+        this.lastPinVoltages,
+        sliceSec,
+        this.solverState,
+        this.simTimeNs,
+        CATALOG_BY_TYPE
+      );
+
+      for (const [mcuId, mcu] of this.mcus) {
+        const externalPins = this.collectExternalPinsForMcu(mcuId, mcu.specs);
+        const hooks = this.peripherals
+          ? this.peripherals.hooksFor(mcuId)
+          : this.createFallbackHooks(mcuId);
+        const wrappedHooks = {
+          ...hooks,
+          onSerialTx: (text: string) => {
+            hooks.onSerialTx(text);
+            this.pushSerialEntry(mcuId, 'tx', text);
+          },
+        };
+        mcu.stepTimeNs(sliceNs, externalPins, wrappedHooks);
+      }
+
+      const mcuDrives = this.collectMcuPinDrives();
+      const combinedDrives = new Map<string, PinDriveSource>(logicDrives);
+      for (const [k, v] of mcuDrives) {
+        combinedDrives.set(k, v);
+      }
+
+      const solved = this.solver.solve(this.parts, this.netlist, CATALOG_BY_TYPE, {
+        dtSec: sliceSec,
+        ambientTempC: this.ambientTempC,
+        strictPhysics: this.strictPhysics,
+        simTimeNs: this.simTimeNs,
+        pinDrives: combinedDrives,
+        state: this.solverState,
+      });
+
+      this.lastNodes = solved.nodes;
+      this.lastBranches = solved.branches;
+      this.lastPinVoltages = solved.pinVoltages;
+      this.totalCurrentMa = solved.totalCurrentMa;
+      this.totalPowerMw = solved.totalPowerMw;
+
+      if (this.peripherals) {
+        this.peripherals.env.netlist.nodes.clear();
+        for (const [nid, node] of solved.nodes) {
+          this.peripherals.env.netlist.nodes.set(nid, node);
+        }
+        this.peripherals.tick(sliceNs);
+      }
+
+      this.captureWaveforms();
+      this.sampleCounter += 1;
+      remaining -= sliceNs;
+    }
+
+    this.lastErc = runErcCheck(
+      this.netlist,
+      {
+        nodes: this.lastNodes,
+        branches: this.lastBranches,
+        pinVoltages: this.lastPinVoltages,
+        state: this.solverState,
+        totalCurrentMa: this.totalCurrentMa,
+        totalPowerMw: this.totalPowerMw,
+      },
+      this.parts,
+      CATALOG_BY_TYPE
+    );
+  }
+
+  public getSnapshot(): SimStateSnapshot {
+    const mcuTelemetry = new Map<string, McuTelemetry>();
+    for (const [id, mcu] of this.mcus) {
+      const tel = mcu.getTelemetry();
+      if (this.peripherals) {
+        const i2c = this.peripherals.i2c(id);
+        if (i2c) tel.i2cScanAddrs = i2c.scan();
+      }
+      mcuTelemetry.set(id, tel);
+    }
+
+    const visuals = this.buildMergedVisuals();
+    return {
+      running: this.running,
+      paused: this.paused,
+      speedMultiplier: this.speedMultiplier,
+      simTimeNs: this.simTimeNs,
+      ambientTempC: this.ambientTempC,
+      strictPhysics: this.strictPhysics,
+      nodes: this.lastNodes,
+      branches: this.lastBranches,
+      erc: this.lastErc,
+      mcuTelemetry,
+      visuals,
+      serialLines: [...this.serialLines],
+      protocolFrames: this.recorder.protocolFrames,
+      virtualPackets: this.peripherals ? this.peripherals.packets() : [],
+      logicSamples: this.recorder.logicSamples,
+      scopeSamples: this.recorder.scopeSamples,
+      totalPowerMw: this.totalPowerMw,
+      totalCurrentMa: this.totalCurrentMa,
+      compileDiagnostics: [...this.compileDiagnostics],
+    };
+  }
+
+  private resetInternalState(): void {
+    this.simTimeNs = 0;
+    this.sampleCounter = 0;
+    this.serialLines = [];
+    this.serialSeq = 0;
+    this.compileDiagnostics = [];
+    this.recorder.clear();
+    this.solverState = createSolverState();
+    this.solver.state = this.solverState;
+    this.mcus.clear();
+  }
+
+  private rebuildTopologyAndMcus(): void {
+    this.netlist = buildNetlist(this.parts, this.wires, CATALOG_BY_TYPE);
+    this.syncMcuRoster();
+    this.compileDiagnostics = [];
+
+    for (const [mcuId, mcu] of this.mcus) {
+      const mcuFiles = this.resolveFilesForMcu(mcuId);
+      const diags = mcu.load(mcuFiles, mcu.specs);
+      this.compileDiagnostics.push(...diags);
+    }
+
+    this.autoAssignDefaultProbes();
+    this.rebuildPeripherals();
+    this.solveOneElectricalSlice(1e-3);
+  }
+
+  private syncMcuRoster(): void {
+    const activeIds = new Set<string>();
+    for (const part of this.parts) {
+      const def = CATALOG_BY_TYPE.get(part.type);
+      if (!def?.mcu) continue;
+      activeIds.add(part.id);
+      if (!this.mcus.has(part.id)) {
+        const mgr = new McuRuntimeManager(part.id, def.mcu);
+        const diags = mgr.load(this.resolveFilesForMcu(part.id), def.mcu);
+        this.compileDiagnostics.push(...diags);
+        this.mcus.set(part.id, mgr);
+      }
+    }
+    for (const id of Array.from(this.mcus.keys())) {
+      if (!activeIds.has(id)) this.mcus.delete(id);
+    }
+  }
+
+  private resolveFilesForMcu(mcuId: string): ProjectFile[] {
+    if (this.filesByMcu[mcuId]?.length) return this.filesByMcu[mcuId];
+    const perBoardFile = this.files.filter(
+      (f) => f.name.startsWith(`${mcuId}/`) || f.name.startsWith(`${mcuId}_`)
+    );
+    if (perBoardFile.length) return perBoardFile;
+    return this.files.filter((f) => f.language !== 'json');
+  }
+
+  private rebuildPeripherals(): void {
+    const firstMcu = this.mcus.values().next().value as McuRuntimeManager | undefined;
+    const ioVoltage = firstMcu?.specs.ioVoltage ?? 5;
+    const runtimes = new Map<string, { pushSerialRx(text: string): void }>();
+    for (const [id, mgr] of this.mcus) {
+      runtimes.set(id, { pushSerialRx: (text) => mgr.pushSerialRx(text) });
+    }
+    this.peripherals = new PeripheralCoordinator({
+      components: this.parts,
+      nodes: this.lastNodes,
+      recorder: this.recorder,
+      nowNs: () => this.simTimeNs,
+      ambientTempC: () => this.ambientTempC,
+      ioVoltage,
+      mcuPartIds: Array.from(this.mcus.keys()),
+      runtimes,
+    });
+    this.peripherals.rebuild();
+  }
+
+  private solveOneElectricalSlice(dtSec: number): void {
+    const logicDrives = stepDiscreteLogicAndTimers(
+      this.parts,
+      this.netlist,
+      this.lastPinVoltages,
+      dtSec,
+      this.solverState,
+      this.simTimeNs,
+      CATALOG_BY_TYPE
+    );
+    const mcuDrives = this.collectMcuPinDrives();
+    for (const [k, v] of mcuDrives) logicDrives.set(k, v);
+
+    const solved = this.solver.solve(this.parts, this.netlist, CATALOG_BY_TYPE, {
+      dtSec,
+      ambientTempC: this.ambientTempC,
+      strictPhysics: this.strictPhysics,
+      simTimeNs: this.simTimeNs,
+      pinDrives: logicDrives,
+      state: this.solverState,
+    });
+    this.lastNodes = solved.nodes;
+    this.lastBranches = solved.branches;
+    this.lastPinVoltages = solved.pinVoltages;
+    this.totalCurrentMa = solved.totalCurrentMa;
+    this.totalPowerMw = solved.totalPowerMw;
+    this.lastErc = runErcCheck(this.netlist, solved, this.parts, CATALOG_BY_TYPE);
+  }
+
+  private collectExternalPinsForMcu(mcuId: string, specs: McuSpecs): Map<string, number> {
+    const map = new Map<string, number>();
+    const def = this.findDefForPart(mcuId);
+    if (!def) return map;
+    for (const pin of def.pins) {
+      const v = this.lastPinVoltages.get(pinKey(mcuId, pin.id));
+      if (v !== undefined) map.set(pin.id, v);
+    }
+    for (const [alias, canonical] of Object.entries(specs.pinAliases)) {
+      const v = map.get(canonical);
+      if (v !== undefined) map.set(alias, v);
+    }
+    return map;
+  }
+
+  private collectMcuPinDrives(): Map<string, PinDriveSource> {
+    const drives = new Map<string, PinDriveSource>();
+    for (const [mcuId, mcu] of this.mcus) {
+      const outputs = mcu.getPinOutputs();
+      for (const [pinId, state] of outputs) {
+        const canonical = mcu.specs.pinAliases[pinId] ?? pinId;
+        const key = pinKey(mcuId, canonical);
+        if (state.mode === 'INPUT') {
+          drives.set(key, { voltage: 0, resistanceOhm: 1e8, mode: 'highz' });
+        } else if (state.mode === 'INPUT_PULLUP') {
+          drives.set(key, {
+            voltage: mcu.specs.ioVoltage,
+            resistanceOhm: 35_000,
+            mode: 'pullup',
+            label: `${mcuId}.${canonical}`,
+          });
+        } else if (state.mode === 'PWM') {
+          drives.set(key, {
+            voltage: mcu.specs.ioVoltage,
+            resistanceOhm: 25,
+            mode: 'pwm',
+            duty: state.pwmDuty,
+            freqHz: state.pwmFreqHz,
+            label: `${mcuId}.${canonical}`,
+          });
+        } else {
+          drives.set(key, {
+            voltage: state.voltage,
+            resistanceOhm: 25,
+            mode: 'voltage',
+            label: `${mcuId}.${canonical}`,
+          });
+        }
+      }
+    }
+    return drives;
+  }
+
+  private autoAssignDefaultProbes(): void {
+    if (this.logicProbes.length > 0 && this.scopeProbes.length > 0) return;
+    const firstMcu = this.parts.find((p) => CATALOG_BY_TYPE.get(p.type)?.mcu);
+    if (firstMcu) {
+      const def = CATALOG_BY_TYPE.get(firstMcu.type);
+      if (def) {
+        const digitalPins = def.pins.filter(
+          (pin) => pin.type !== 'power' && pin.type !== 'gnd' && pin.type !== 'nc'
+        );
+        if (this.logicProbes.length === 0) {
+          this.logicProbes = digitalPins.slice(0, 8).map((pin) => ({
+            partId: firstMcu.id,
+            pinId: pin.id,
+          }));
+        }
+        if (this.scopeProbes.length === 0) {
+          const analogOrPwm = digitalPins.filter(
+            (pin) => pin.type === 'analog' || pin.pwmCapable || pin.type === 'pwm'
+          );
+          const pick = analogOrPwm.length ? analogOrPwm : digitalPins;
+          this.scopeProbes = pick.slice(0, 4).map((pin) => ({
+            partId: firstMcu.id,
+            pinId: pin.id,
+          }));
+        }
+        return;
+      }
+    }
+    // Pure analog / 555 fallback probes
+    const timer = this.parts.find((p) => p.type === 'ic-555');
+    if (timer && this.scopeProbes.length === 0) {
+      this.scopeProbes = [
+        { partId: timer.id, pinId: 'OUT' },
+        { partId: timer.id, pinId: 'THRES' },
+        { partId: timer.id, pinId: 'TRIG' },
+        { partId: timer.id, pinId: 'VCC' },
+      ];
+    }
+  }
+
+  private captureWaveforms(): void {
+    if (this.logicProbes.length > 0) {
+      let mask = 0;
+      for (let i = 0; i < Math.min(16, this.logicProbes.length); i++) {
+        const probe = this.logicProbes[i];
+        const v = this.lastPinVoltages.get(pinKey(probe.partId, probe.pinId)) ?? 0;
+        if (v >= 2.0) mask |= 1 << i;
+      }
+      this.recorder.recordLogic(this.simTimeNs, mask);
+    }
+
+    if (this.scopeProbes.length > 0) {
+      const ch: [number, number, number, number] = [0, 0, 0, 0];
+      for (let i = 0; i < Math.min(4, this.scopeProbes.length); i++) {
+        const probe = this.scopeProbes[i];
+        ch[i] = this.lastPinVoltages.get(pinKey(probe.partId, probe.pinId)) ?? 0;
+      }
+      this.recorder.recordScope(this.simTimeNs, ch);
+    }
+  }
+
+  private buildMergedVisuals(): Map<string, ComponentRuntimeVisual> {
+    const visuals = this.peripherals ? this.peripherals.visuals() : new Map<string, ComponentRuntimeVisual>();
+
+    for (const part of this.parts) {
+      const branch = this.lastBranches.get(part.id);
+      if (part.type === 'led' || part.type === 'led-rgb') {
+        const color = String(part.attrs.color ?? 'red');
+        const currentMa = branch?.currentMa ?? 0;
+        const burned = branch?.burnedOut ?? false;
+        const brightness = burned ? 0 : Math.min(1, Math.max(0, currentMa / 18));
+        visuals.set(part.id, {
+          partId: part.id,
+          leds: [{ color, brightness, burned }],
+          tempC: branch?.tempC ?? this.ambientTempC,
+          smoke: burned || (branch?.stressed ?? false),
+        });
+      } else if (part.type === 'buzzer-piezo') {
+        const existing = visuals.get(part.id);
+        if (!existing?.buzzerActive) {
+          const va = this.lastPinVoltages.get(pinKey(part.id, '+')) ?? this.lastPinVoltages.get(pinKey(part.id, '1')) ?? 0;
+          const vk = this.lastPinVoltages.get(pinKey(part.id, '-')) ?? this.lastPinVoltages.get(pinKey(part.id, '2')) ?? 0;
+          const diff = Math.abs(va - vk);
+          if (diff > 2.2) {
+            visuals.set(part.id, {
+              partId: part.id,
+              buzzerActive: true,
+              buzzerFreqHz: existing?.buzzerFreqHz || 2000,
+            });
+          }
+        }
+      } else if (branch?.burnedOut || branch?.stressed) {
+        const cur = visuals.get(part.id) ?? { partId: part.id };
+        visuals.set(part.id, {
+          ...cur,
+          tempC: branch.tempC,
+          smoke: branch.burnedOut || branch.stressed,
+        });
+      }
+    }
+
+    return visuals;
+  }
+
+  private findDefForPart(partId: string): ComponentDefinition | undefined {
+    const part = this.parts.find((p) => p.id === partId);
+    return part ? CATALOG_BY_TYPE.get(part.type) : undefined;
+  }
+
+  private pushSerialEntry(partId: string, dir: 'tx' | 'rx', text: string): void {
+    this.serialSeq += 1;
+    this.serialLines.push({
+      id: this.serialSeq,
+      timeMs: Math.round((this.simTimeNs / 1e6) * 100) / 100,
+      partId,
+      dir,
+      text,
+    });
+    if (this.serialLines.length > 600) {
+      this.serialLines.splice(0, this.serialLines.length - 600);
+    }
+  }
+
+  private createFallbackHooks(mcuId: string) {
+    return {
+      onSerialTx: (text: string) => this.pushSerialEntry(mcuId, 'tx', text),
+      i2cBeginTransmission: () => false,
+      i2cWriteByte: () => false,
+      i2cEndTransmission: () => false,
+      i2cRequestFrom: () => [],
+      i2cScan: () => [],
+      spiTransfer: () => 0,
+      oneWireReset: () => false,
+      oneWireTransfer: (_p: string, _tx: number[], rxLen: number) => new Array<number>(rxLen).fill(0),
+      dhtRead: () => ({ tempC: 0, humidity: 0, ok: false }),
+      ultrasonicTrigger: () => 0,
+      hx711Read: () => 0,
+      irReceive: () => null,
+      neoPixelShow: () => {},
+      toneChange: () => {},
+      servoWrite: () => {},
+    };
+  }
+}

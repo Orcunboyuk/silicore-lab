@@ -1,0 +1,1930 @@
+/**
+ * SILICORE LAB — Browser-native Arduino C/C++ AST VM
+ *
+ * Recursive-descent parser + cooperative generator-based interpreter.
+ * Implements IMcuRuntime.  Non-blocking: delay()/delayMicroseconds()/
+ * vTaskDelay() yield simulated time via generator suspension.
+ */
+import type { CompileDiagnostic, McuTelemetry, PinElectricalState, ProjectFile } from '../../types/simulator';
+import type { McuSpecs } from '../../types/catalog';
+import type { IMcuRuntime, McuBusHooks, McuPinOutput } from './McuRuntimeManager';
+
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
+interface Token { type: string; value: string; line: number; col: number; }
+
+function nowMs(): number { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+
+const TYPE_KW = new Set(['int','long','short','unsigned','signed','uint8_t','int8_t','uint16_t','int16_t','uint32_t','int32_t','float','double','bool','boolean','byte','char','String','void','size_t','auto','const','static','volatile','struct','class','enum','template','typename']);
+const CONTROL_KW = new Set(['return','if','else','for','while','do','switch','case','default','break','continue','sizeof','new','delete','true','false','NULL','nullptr']);
+
+function isTypeStart(tok: Token | undefined): boolean {
+  if (!tok || tok.type !== 'id') return false;
+  if (TYPE_KW.has(tok.value)) return true;
+  // struct/class name followed by identifier
+  return false;
+}
+
+function parseNum(s: string): number {
+  s = s.trim();
+  if (/^0[xX]/.test(s)) return parseInt(s, 16);
+  if (/^0[bB]/.test(s)) return parseInt(s.slice(2), 2);
+  if (/^0[0-7]+$/.test(s)) return parseInt(s, 8);
+  const n = parseFloat(s);
+  return isNaN(n) ? 0 : n;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Preprocess                                                         */
+/* ------------------------------------------------------------------ */
+function preprocess(src: string): string {
+  const macros = new Map<string, string>();
+  const out: string[] = [];
+  for (const raw of src.split(/\r?\n/)) {
+    const t = raw.trim();
+    const m = t.match(/^#define\s+(\w+)(?:\s+(.*))?$/);
+    if (m) { macros.set(m[1], (m[2] ?? '').trim()); continue; }
+    if (/^#include/.test(t)) continue;
+    if (/^#pragma/.test(t)) continue;
+    if (/^#ifndef|^#ifdef|^#endif|^#if|^#else/.test(t)) continue;
+    out.push(raw);
+  }
+  let code = out.join('\n');
+  // macro replacement (longest first)
+  const keys = [...macros.keys()].sort((a,b)=>b.length-a.length);
+  for (const k of keys) {
+    const v = macros.get(k) ?? '';
+    code = code.replace(new RegExp(`\\b${k}\\b`, 'g'), v);
+  }
+  return code;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Tokenizer                                                          */
+/* ------------------------------------------------------------------ */
+function tokenize(src: string): Token[] {
+  const toks: Token[] = [];
+  let i = 0; let line = 1; let col = 1;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\n') { i++; line++; col = 1; continue; }
+    if (/\s/.test(c)) { i++; col++; continue; }
+    if (c === '/' && src[i+1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && src[i+1] === '*') {
+      i += 2; col += 2;
+      while (i < src.length - 1 && !(src[i] === '*' && src[i+1] === '/')) {
+        if (src[i] === '\n') { line++; col = 1; } else col++;
+        i++;
+      }
+      i += 2; col += 2; continue;
+    }
+    if (c === '"') {
+      let j = i + 1; let s = '';
+      while (j < src.length && src[j] !== '"') {
+        if (src[j] === '\\') { s += src[j+1]; j += 2; } else { s += src[j]; j++; }
+      }
+      toks.push({ type: 'str', value: s, line, col });
+      i = j + 1; continue;
+    }
+    if (c === "'") {
+      let j = i + 1; let s = '';
+      while (j < src.length && src[j] !== "'") {
+        if (src[j] === '\\') { s += src[j+1]; j += 2; } else { s += src[j]; j++; }
+      }
+      const ch = s.length ? s.charCodeAt(0) : 0;
+      toks.push({ type: 'num', value: String(ch), line, col });
+      i = j + 1; continue;
+    }
+    if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i+1] || ''))) {
+      let j = i;
+      while (j < src.length && /[0-9a-fA-FxX.oOeE+\-]/.test(src[j])) j++;
+      toks.push({ type: 'num', value: src.slice(i, j), line, col });
+      i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      let j = i;
+      while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
+      toks.push({ type: 'id', value: src.slice(i, j), line, col });
+      i = j; continue;
+    }
+    const three = src.slice(i, i + 3);
+    const two = src.slice(i, i + 2);
+    const ops3 = ['<<=', '>>='];
+    const ops2 = ['==','!=','<=','>=','&&','||','++','--','+=','-=','*=','/=','%=','&=','|=','^=','<<','>>','->','::'];
+    if (ops3.includes(three)) { toks.push({ type: 'op', value: three, line, col }); i += 3; continue; }
+    if (ops2.includes(two)) { toks.push({ type: 'op', value: two, line, col }); i += 2; continue; }
+    toks.push({ type: 'op', value: c, line, col });
+    i++; col++;
+  }
+  toks.push({ type: 'eof', value: '', line, col });
+  return toks;
+}
+
+/* ------------------------------------------------------------------ */
+/*  AST types (loose)                                                  */
+/* ------------------------------------------------------------------ */
+type Node = any;
+
+/* ------------------------------------------------------------------ */
+/*  Parser                                                             */
+/* ------------------------------------------------------------------ */
+class Parser {
+  toks: Token[];
+  pos = 0;
+  errors: CompileDiagnostic[] = [];
+  file: string;
+  structs = new Set<string>();
+  classes = new Set<string>();
+
+  constructor(toks: Token[], file: string) { this.toks = toks; this.file = file; }
+
+  peek(o = 0): Token { return this.toks[this.pos + o] ?? this.toks[this.toks.length - 1]; }
+  next(): Token { return this.toks[this.pos++]; }
+  check(v: string): boolean { return this.peek().value === v; }
+  match(v: string): boolean { if (this.check(v)) { this.pos++; return true; } return false; }
+  expect(v: string): Token {
+    const t = this.peek();
+    if (t.value !== v) this.err(t, `Expected '${v}'`);
+    return this.next();
+  }
+  err(t: Token, msg: string) { this.errors.push({ line: t.line, column: t.col, severity: 'error', message: msg, file: this.file }); }
+  isEof(): boolean { return this.peek().type === 'eof'; }
+
+  isTypeStart(): boolean {
+    const t = this.peek();
+    if (t.type !== 'id' || CONTROL_KW.has(t.value)) return false;
+    if (TYPE_KW.has(t.value)) return true;
+    if (this.structs.has(t.value) || this.classes.has(t.value)) return true;
+    const n = this.peek(1);
+    if (n.type === 'id' && !CONTROL_KW.has(n.value)) return true;
+    return false;
+  }
+
+  parseType(): string {
+    let q = '';
+    while (
+      this.check('const') ||
+      this.check('static') ||
+      this.check('volatile') ||
+      this.check('unsigned') ||
+      this.check('signed') ||
+      ((this.check('long') || this.check('short')) &&
+        this.peek(1).type === 'id' &&
+        ['int', 'long', 'double'].includes(this.peek(1).value))
+    ) {
+      q += this.next().value + ' ';
+    }
+    const t = this.next();
+    let type = t.value;
+    while (this.check('*') || this.check('&')) { this.next(); type += '*'; }
+    return (q + type).trim();
+  }
+
+  parseProgram(): Node {
+    const prog: Node = { type: 'Program', stmts: [], funcs: [], structs: [], classes: [] };
+    while (!this.isEof()) {
+      if (this.check('struct')) { const s = this.parseStruct(); prog.structs.push(s); this.structs.add(s.name); continue; }
+      if (this.check('class')) { const c = this.parseClass(); prog.classes.push(c); this.classes.add(c.name); continue; }
+      if (this.check('enum')) { this.parseEnum(); continue; }
+      if (this.check('typedef')) { this.parseTypedef(); continue; }
+      if (this.isTypeStart()) {
+        const saved = this.pos;
+        const savedErrors = this.errors.length;
+        const type = this.parseType();
+        if (this.peek().type === 'id') {
+          const name = this.peek().value;
+          this.pos++;
+          if (this.check('(')) {
+            this.next();
+            const looksLikeProto = this.check(')') || this.check('...') || this.isTypeStart();
+            if (looksLikeProto) {
+              const params = this.parseParams();
+              if (this.check(')')) {
+                this.next();
+                if (this.check(';') && !this.classes.has(type)) {
+                  this.next();
+                  prog.stmts.push({ type: 'FuncDecl', name, params, returnType: type, body: null, forward: true });
+                  continue;
+                }
+                if (this.check('{')) {
+                  const body = this.parseBlock();
+                  prog.funcs.push({ type: 'FuncDecl', name, params, returnType: type, body });
+                  continue;
+                }
+              }
+            }
+          }
+        }
+        this.pos = saved;
+        this.errors.length = savedErrors;
+        const vd = this.parseVarDecl();
+        prog.stmts.push(vd);
+        continue;
+      }
+      const s = this.parseStatement();
+      if (s) prog.stmts.push(s);
+    }
+    return prog;
+  }
+
+  parseStruct(): Node {
+    this.expect('struct');
+    const name = this.peek().type === 'id' ? this.next().value : '';
+    if (name) this.structs.add(name);
+    // optional template
+    if (this.check('<')) { while (!this.check('>')) this.next(); this.expect('>'); }
+    if (this.check(':')) { while (this.peek().value !== '{') this.next(); }
+    this.expect('{');
+    const members: Node[] = [];
+    while (!this.check('}')) {
+      if (this.check('public') || this.check('private') || this.check('protected')) { this.next(); if (this.check(':')) this.next(); continue; }
+      if (this.isEof()) break;
+      const saved = this.pos;
+      if (this.isTypeStart()) {
+        try {
+          const vd = this.parseVarDecl();
+          members.push(vd);
+          continue;
+        } catch { this.pos = saved; }
+      }
+      this.next();
+    }
+    this.expect('}');
+    this.match(';');
+    return { type: 'StructDecl', name, members };
+  }
+
+  parseClass(): Node {
+    this.expect('class');
+    const name = this.peek().type === 'id' ? this.next().value : '';
+    if (name) this.classes.add(name);
+    if (this.check(':')) { while (this.peek().value !== '{') this.next(); }
+    this.expect('{');
+    const members: Node[] = [];
+    let access = 'private';
+    while (!this.check('}')) {
+      if (this.check('public') || this.check('private') || this.check('protected')) { access = this.next().value; if (this.check(':')) this.next(); continue; }
+      if (this.isEof()) break;
+      if (this.peek().value === name && this.peek(1).value === '(') {
+        const mname = this.next().value;
+        this.expect('(');
+        const params = this.parseParams();
+        this.expect(')');
+        let body = null;
+        if (this.check(';')) { this.next(); }
+        else if (this.check('{')) { body = this.parseBlock(); }
+        members.push({ type: 'MethodDecl', name: mname, params, returnType: 'void', body, access });
+        continue;
+      }
+      const saved = this.pos;
+      if (this.isTypeStart()) {
+        // parse type + name
+        const type = this.parseType();
+        if (this.peek().type === 'id') {
+          const mname = this.peek().value;
+          this.pos++;
+          if (this.check('(')) {
+            this.next();
+            const params = this.parseParams();
+            this.expect(')');
+            let body = null;
+            if (this.check(';')) { this.next(); }
+            else if (this.check('{')) { body = this.parseBlock(); }
+            members.push({ type: 'MethodDecl', name: mname, params, returnType: type, body, access });
+            continue;
+          } else {
+            // field
+            // parse rest of var decl (already consumed one name)
+            const decls = [{ name: mname, ptr: false, arraySize: null, init: null }];
+            // handle array
+            // (simplified: no trailing comma fields)
+            if (this.check('[')) { this.next(); const sz = this.parseExpr(); this.expect(']'); decls[0].arraySize = sz; }
+            if (this.check('=')) { this.next(); decls[0].init = this.parseInitializer(); }
+            this.match(';');
+            members.push({ type: 'FieldDecl', name: mname, fieldType: type, arraySize: decls[0].arraySize, init: decls[0].init, access });
+            continue;
+          }
+        }
+        this.pos = saved;
+      }
+      this.next();
+    }
+    this.expect('}');
+    this.match(';');
+    return { type: 'ClassDecl', name, members };
+  }
+
+  parseEnum(): void {
+    this.next(); // enum
+    if (this.peek().type === 'id') this.next();
+    if (this.check('{')) { while (!this.check('}')) this.next(); this.expect('}'); }
+    this.match(';');
+  }
+  parseTypedef(): void {
+    while (!this.check(';') && !this.isEof()) this.next();
+    this.match(';');
+  }
+
+  parseParams(): Node[] {
+    const params: Node[] = [];
+    if (this.check(')')) return params;
+    do {
+      if (this.check('...')) { this.next(); break; }
+      const type = this.parseType();
+      let ptr = false;
+      while (this.check('*') || this.check('&')) { ptr = true; this.next(); }
+      const name = this.peek().type === 'id' ? this.next().value : '';
+      let array = false;
+      if (this.check('[')) { while (!this.check(']')) this.next(); this.expect(']'); array = true; }
+      params.push({ name, paramType: type, ptr, array });
+    } while (this.match(','));
+    return params;
+  }
+
+  parseBlock(): Node {
+    this.expect('{');
+    const stmts: Node[] = [];
+    while (!this.check('}') && !this.isEof()) {
+      if (this.isTypeStart()) {
+        // could be decl or func; handle decl
+        const saved = this.pos;
+        const type = this.parseType();
+        if (this.peek().type === 'id' && this.peek(1).value === '(') {
+          // nested func (not standard) - treat as decl? skip
+          this.pos = saved;
+          // fallthrough to statement
+        } else {
+          this.pos = saved;
+          const vd = this.parseVarDecl();
+          stmts.push(vd);
+          continue;
+        }
+      }
+      const s = this.parseStatement();
+      if (s) stmts.push(s);
+    }
+    this.expect('}');
+    return { type: 'Block', stmts };
+  }
+
+  parseVarDecl(): Node {
+    const type = this.parseType();
+    const declarators: any[] = [];
+    do {
+      let ptr = false;
+      while (this.check('*') || this.check('&')) { ptr = true; this.next(); }
+      const name = this.expectId();
+      let arraySize: Node | null = null;
+      if (this.check('[')) { this.next(); arraySize = this.check(']') ? { type: 'Number', value: '0' } : this.parseExpr(); this.expect(']'); }
+      let init: Node | null = null;
+      if (this.check('(')) {
+        this.next();
+        const cargs: Node[] = [];
+        if (!this.check(')')) {
+          do { cargs.push(this.parseExpr()); } while (this.match(','));
+        }
+        this.expect(')');
+        init = { type: 'Call', callee: { type: 'Identifier', name }, args: cargs };
+      } else if (this.check('=')) { this.next(); init = this.parseInitializer(); }
+      declarators.push({ name, ptr, arraySize, init });
+    } while (this.match(','));
+    this.expect(';');
+    return { type: 'VarDecl', varType: type, declarators };
+  }
+
+  expectId(): string {
+    const t = this.peek();
+    if (t.type !== 'id') { this.err(t, 'Expected identifier'); this.next(); return ''; }
+    return this.next().value;
+  }
+
+  parseInitializer(): Node {
+    if (this.check('{')) {
+      this.next();
+      const vals: Node[] = [];
+      while (!this.check('}')) {
+        vals.push(this.parseInitializer());
+        this.match(',');
+      }
+      this.expect('}');
+      return { type: 'ArrayInit', values: vals };
+    }
+    return this.parseExpr();
+  }
+
+  parseStatement(): Node | null {
+    const t = this.peek();
+    if (t.type === 'op' && t.value === ';') { this.next(); return null; }
+    if (t.value === '{') return this.parseBlock();
+    if (t.value === 'if') return this.parseIf();
+    if (t.value === 'while') return this.parseWhile();
+    if (t.value === 'do') return this.parseDoWhile();
+    if (t.value === 'for') return this.parseFor();
+    if (t.value === 'switch') return this.parseSwitch();
+    if (t.value === 'return') { this.next(); const e = this.check(';') ? null : this.parseExpr(); this.match(';'); return { type: 'Return', expr: e }; }
+    if (t.value === 'break') { this.next(); this.match(';'); return { type: 'Break' }; }
+    if (t.value === 'continue') { this.next(); this.match(';'); return { type: 'Continue' }; }
+    if (t.value === 'case' || t.value === 'default') {
+      // handled within switch; but if stray, consume
+      this.next(); if (t.value === 'case') this.parseExpr(); this.match(':'); return null;
+    }
+    if (this.isTypeStart()) {
+      const saved = this.pos;
+      const type = this.parseType();
+      if (this.peek().type === 'id' && this.peek(1).value === '(') {
+        this.pos = saved;
+        // function decl as statement? parse as expr stmt fallback
+      } else {
+        this.pos = saved;
+        return this.parseVarDecl();
+      }
+      this.pos = saved;
+    }
+    const e = this.parseExpr();
+    this.match(';');
+    return { type: 'ExprStmt', expr: e };
+  }
+
+  parseIf(): Node {
+    this.expect('if'); this.expect('('); const cond = this.parseExpr(); this.expect(')');
+    const then = this.parseStatement()!;
+    let els: Node | null = null;
+    if (this.check('else')) { this.next(); els = this.parseStatement(); }
+    return { type: 'If', cond, then, else: els };
+  }
+  parseWhile(): Node {
+    this.expect('while'); this.expect('('); const cond = this.parseExpr(); this.expect(')');
+    const body = this.parseStatement()!;
+    return { type: 'While', cond, body };
+  }
+  parseDoWhile(): Node {
+    this.expect('do'); const body = this.parseStatement()!;
+    this.expect('while'); this.expect('('); const cond = this.parseExpr(); this.expect(')'); this.match(';');
+    return { type: 'DoWhile', body, cond };
+  }
+  parseFor(): Node {
+    this.expect('for'); this.expect('(');
+    let init: Node | null = null;
+    if (!this.check(';')) {
+      if (this.isTypeStart()) init = this.parseVarDecl();
+      else { const e = this.parseExpr(); this.match(';'); init = { type: 'ExprStmt', expr: e }; }
+    } else this.next();
+    let cond: Node | null = null;
+    if (!this.check(';')) cond = this.parseExpr();
+    this.expect(';');
+    let inc: Node | null = null;
+    if (!this.check(')')) inc = this.parseExpr();
+    this.expect(')');
+    const body = this.parseStatement()!;
+    return { type: 'For', init, cond, inc, body };
+  }
+  parseSwitch(): Node {
+    this.expect('switch'); this.expect('('); const expr = this.parseExpr(); this.expect(')');
+    this.expect('{');
+    const cases: { value: Node | null; stmts: Node[] }[] = [];
+    let cur: { value: Node | null; stmts: Node[] } | null = null;
+    while (!this.check('}')) {
+      if (this.check('case')) {
+        this.next(); const v = this.parseExpr(); this.expect(':');
+        cur = { value: v, stmts: [] }; cases.push(cur);
+      } else if (this.check('default')) {
+        this.next(); this.expect(':');
+        cur = { value: null, stmts: [] }; cases.push(cur);
+      } else {
+        const s = this.parseStatement();
+        if (s && cur) cur.stmts.push(s);
+        else if (s) {
+          // stray
+        }
+      }
+    }
+    this.expect('}');
+    return { type: 'Switch', expr, cases };
+  }
+
+  // ---- expressions ----
+  parseExpr(): Node { return this.parseAssign(); }
+  parseAssign(): Node {
+    const left = this.parseTernary();
+    const ops = ['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='];
+    if (ops.includes(this.peek().value)) {
+      const op = this.next().value;
+      const right = this.parseAssign();
+      return { type: 'Assign', op, left, right };
+    }
+    return left;
+  }
+  parseTernary(): Node {
+    const c = this.parseOr();
+    if (this.check('?')) {
+      this.next();
+      const t = this.parseExpr();
+      this.expect(':');
+      const e = this.parseTernary();
+      return { type: 'Ternary', cond: c, then: t, else: e };
+    }
+    return c;
+  }
+  parseOr(): Node {
+    let left = this.parseAnd();
+    while (this.check('||')) { this.next(); const r = this.parseAnd(); left = { type: 'BinOp', op: '||', left, right: r }; }
+    return left;
+  }
+  parseAnd(): Node {
+    let left = this.parseBitOr();
+    while (this.check('&&')) { this.next(); const r = this.parseBitOr(); left = { type: 'BinOp', op: '&&', left, right: r }; }
+    return left;
+  }
+  parseBitOr(): Node {
+    let left = this.parseBitXor();
+    while (this.check('|') && !this.check('||')) { this.next(); const r = this.parseBitXor(); left = { type: 'BinOp', op: '|', left, right: r }; }
+    return left;
+  }
+  parseBitXor(): Node {
+    let left = this.parseBitAnd();
+    while (this.check('^')) { this.next(); const r = this.parseBitAnd(); left = { type: 'BinOp', op: '^', left, right: r }; }
+    return left;
+  }
+  parseBitAnd(): Node {
+    let left = this.parseEq();
+    while (this.check('&') && !this.check('&&')) { this.next(); const r = this.parseEq(); left = { type: 'BinOp', op: '&', left, right: r }; }
+    return left;
+  }
+  parseEq(): Node {
+    let left = this.parseRel();
+    while (this.check('==') || this.check('!=')) { const op = this.next().value; const r = this.parseRel(); left = { type: 'BinOp', op, left, right: r }; }
+    return left;
+  }
+  parseRel(): Node {
+    let left = this.parseShift();
+    while (this.check('<') || this.check('>') || this.check('<=') || this.check('>=')) { const op = this.next().value; const r = this.parseShift(); left = { type: 'BinOp', op, left, right: r }; }
+    return left;
+  }
+  parseShift(): Node {
+    let left = this.parseAdd();
+    while (this.check('<<') || this.check('>>')) { const op = this.next().value; const r = this.parseAdd(); left = { type: 'BinOp', op, left, right: r }; }
+    return left;
+  }
+  parseAdd(): Node {
+    let left = this.parseMul();
+    while (this.check('+') || this.check('-')) { const op = this.next().value; const r = this.parseMul(); left = { type: 'BinOp', op, left, right: r }; }
+    return left;
+  }
+  parseMul(): Node {
+    let left = this.parseUnary();
+    while (this.check('*') || this.check('/') || this.check('%')) {
+      // careful: '*' here is binary only if not unary context; parser handles unary separately
+      const op = this.next().value; const r = this.parseUnary(); left = { type: 'BinOp', op, left, right: r };
+    }
+    return left;
+  }
+  parseUnary(): Node {
+    if (this.check('!') || this.check('~') || this.check('-') || this.check('+')) {
+      const op = this.next().value; const operand = this.parseUnary(); return { type: 'UnaryOp', op, operand };
+    }
+    if (this.check('*')) { this.next(); const operand = this.parseUnary(); return { type: 'Deref', operand }; }
+    if (this.check('&')) { this.next(); const operand = this.parseUnary(); return { type: 'AddrOf', operand }; }
+    if (this.check('++') || this.check('--')) {
+      const op = this.next().value; const operand = this.parseUnary(); return { type: 'PreInc', op, operand };
+    }
+    if (this.check('sizeof')) {
+      this.next();
+      if (this.check('(')) {
+        this.next();
+        if (this.isTypeStart()) { const t = this.parseType(); this.expect(')'); return { type: 'Sizeof', typeName: t }; }
+        const e = this.parseExpr(); this.expect(')'); return { type: 'SizeofExpr', expr: e };
+      }
+      // sizeof expr
+      const e = this.parseUnary(); return { type: 'SizeofExpr', expr: e };
+    }
+    return this.parsePostfix();
+  }
+  parsePostfix(): Node {
+    let expr = this.parsePrimary();
+    while (true) {
+      if (this.check('[')) {
+        this.next(); const idx = this.parseExpr(); this.expect(']'); expr = { type: 'Index', base: expr, index: idx }; continue;
+      }
+      if (this.check('(')) {
+        this.next(); const args = this.parseCallArgs(); this.expect(')'); expr = { type: 'Call', callee: expr, args }; continue;
+      }
+      if (this.check('.')) {
+        this.next(); const name = this.expectId(); expr = { type: 'Member', base: expr, name, arrow: false }; continue;
+      }
+      if (this.check('->')) {
+        this.next(); const name = this.expectId(); expr = { type: 'Member', base: expr, name, arrow: true }; continue;
+      }
+      if (this.check('++')) { this.next(); expr = { type: 'PostInc', op: '++', operand: expr }; continue; }
+      if (this.check('--')) { this.next(); expr = { type: 'PostDec', op: '--', operand: expr }; continue; }
+      break;
+    }
+    return expr;
+  }
+  parseCallArgs(): Node[] {
+    const args: Node[] = [];
+    if (this.check(')')) return args;
+    do { args.push(this.parseExpr()); } while (this.match(','));
+    return args;
+  }
+  parsePrimary(): Node {
+    const t = this.peek();
+    if (t.type === 'num') { this.next(); return { type: 'Number', value: t.value }; }
+    if (t.type === 'str') { this.next(); return { type: 'String', value: t.value }; }
+    if (t.value === '(') {
+      this.next(); const e = this.parseExpr(); this.expect(')'); return e;
+    }
+    if (t.type === 'id') {
+      if (t.value === 'new') {
+        this.next(); const typeName = this.next().value; 
+        let args: Node[] = [];
+        if (this.check('(')) { this.next(); args = this.parseCallArgs(); this.expect(')'); }
+        return { type: 'New', typeName, args };
+      }
+      if (t.value === 'true') { this.next(); return { type: 'Bool', value: true }; }
+      if (t.value === 'false') { this.next(); return { type: 'Bool', value: false }; }
+      if (t.value === 'NULL' || t.value === 'nullptr') { this.next(); return { type: 'Null' }; }
+      this.next();
+      return { type: 'Identifier', name: t.value };
+    }
+    // unknown
+    this.next();
+    return { type: 'Unknown', value: t.value };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Engine                                                             */
+/* ------------------------------------------------------------------ */
+interface YieldReq { type: string; ms?: number; us?: number; ticks?: number; }
+
+export { Parser as _Parser, tokenize as _tokenize, preprocess as _preprocess };
+export class ArduinoCppEngine implements IMcuRuntime {
+  readonly partId: string;
+  private specs!: McuSpecs;
+  private simTimeNs = 0;
+  private loaded = false;
+  private running = false;
+  private haltedReason?: string;
+  private hooks: McuBusHooks | null = null;
+  private diagnostics: CompileDiagnostic[] = [];
+  private program: Node | null = null;
+  private globalEnv: any = {};
+  private functions = new Map<string, Node>();
+  private structs = new Map<string, Node>();
+  private classes = new Map<string, Node>();
+  private gen: Generator<YieldReq, void, unknown> | null = null;
+  private suspended = false;
+  private wakeTime = 0;
+  private setupDone = false;
+  private stepDeadline = 0;
+
+  private pinModes = new Map<string, string>();
+  private pinValues = new Map<string, number>();
+  private pwmDuty = new Map<string, number>();
+  private pwmFreq = new Map<string, number>();
+  private ledcChannels = new Map<number, { freq: number; res: number; pin: string | null }>();
+
+  private serialRx: number[] = [];
+  private serialTxBuffer = '';
+  private interrupts: { pin: string; isr: any; mode: string; lastLevel: boolean }[] = [];
+  private pendingIsr: any[] = [];
+  private externalVoltages = new Map<string, number>();
+
+  private flashUsedBytes = 0;
+  private cycleCount = 0;
+  private measuredIps = 0;
+  private lastTelemetryNs = 0;
+  private lastCycleCount = 0;
+
+  private eeprom: number[] = new Array(4096).fill(0);
+  private randomSeed = 1;
+
+  // FreeRTOS
+  private tasks: any[] = [];
+  private queues: any[] = [];
+
+  // I2C state for Wire
+  private wireState = { addr: 0, buf: [] as number[], rx: [] as number[] };
+
+  constructor(partId = 'mcu') { this.partId = partId; }
+
+  /* ---------------- load ---------------- */
+  load(files: ProjectFile[], specs: McuSpecs): CompileDiagnostic[] {
+    this.specs = specs;
+    this.haltedReason = undefined;
+    this.diagnostics = [];
+    const codeFiles = files.filter((f) => f.language !== 'json');
+    const cppFile = codeFiles.find((f) => f.language === 'cpp' || /\.(cpp|c|ino|cc|h|hpp)$/i.test(f.name)) ?? codeFiles[0];
+    if (!cppFile) {
+      this.loaded = false; this.haltedReason = 'no source';
+      return [{ line: 1, column: 1, severity: 'warning', message: 'No C/C++ source file found.', file: 'main' }];
+    }
+    const src = preprocess(cppFile.content);
+    const toks = tokenize(src);
+    const parser = new Parser(toks, cppFile.name);
+    const prog = parser.parseProgram();
+    this.diagnostics = parser.errors;
+    if (this.diagnostics.some((d) => d.severity === 'error')) {
+      this.loaded = false; this.haltedReason = 'parse errors'; return this.diagnostics;
+    }
+    this.program = prog;
+    for (const s of prog.structs) this.structs.set(s.name, s);
+    for (const c of prog.classes) this.classes.set(c.name, c);
+    for (const f of prog.funcs) this.functions.set(f.name, f);
+    this.globalEnv = {};
+    this.setupBuiltins();
+    // execute global var decls + struct/class registration happens in runProgram
+    this.flashUsedBytes = src.length;
+    this.loaded = true;
+    this.running = true;
+    this.suspended = false;
+    this.gen = null;
+    this.setupDone = false;
+    this.simTimeNs = 0;
+    this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
+    this.interrupts = []; this.pendingIsr = [];
+    return this.diagnostics;
+  }
+
+  reset(): void {
+    if (!this.loaded) return;
+    this.simTimeNs = 0;
+    this.suspended = false;
+    this.gen = null;
+    this.setupDone = false;
+    this.running = true;
+    this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
+    this.interrupts = []; this.pendingIsr = [];
+    this.serialRx = []; this.serialTxBuffer = '';
+    this.eeprom.fill(0);
+    this.tasks = []; this.queues = [];
+    this.wireState = { addr: 0, buf: [], rx: [] };
+    this.cycleCount = 0; this.measuredIps = 0; this.lastTelemetryNs = 0; this.lastCycleCount = 0;
+  }
+
+  /* ---------------- builtins ---------------- */
+  private setupBuiltins(): void {
+    const self = this;
+    const g = this.globalEnv;
+    const resolvePin = (raw: any) => self.resolvePin(raw);
+
+    // global functions
+    g['pinMode'] = (pin: any, mode: any) => { self.pinModes.set(resolvePin(pin), String(mode)); };
+    g['digitalWrite'] = (pin: any, val: any) => { const p = resolvePin(pin); self.pinValues.set(p, val ? 1 : 0); };
+    g['digitalRead'] = (pin: any) => {
+      const p = resolvePin(pin);
+      const ext = self.externalVoltages.get(p);
+      if (ext !== undefined) return ext > self.specs.ioVoltage * 0.45 ? 1 : 0;
+      const mode = self.pinModes.get(p);
+      if (mode === 'INPUT_PULLUP') return 1;
+      return self.pinValues.get(p) ?? 0;
+    };
+    g['analogRead'] = (pin: any) => {
+      const p = resolvePin(pin);
+      const ext = self.externalVoltages.get(p);
+      const v = (ext !== undefined) ? ext : 0;
+      const max = (1 << self.specs.adcBits) - 1;
+      return Math.round((v / self.specs.adcVref) * max);
+    };
+    g['analogWrite'] = (pin: any, val: any) => {
+      const p = resolvePin(pin);
+      const max = (1 << self.specs.pwmBits) - 1;
+      const duty = Math.min(1, Math.max(0, (val & 0xffff) / max));
+      self.pwmDuty.set(p, duty);
+      self.pwmFreq.set(p, self.pwmFreq.get(p) ?? 490);
+      self.pinModes.set(p, 'PWM');
+    };
+    g['millis'] = () => Math.floor(self.simTimeNs / 1e6);
+    g['micros'] = () => Math.floor(self.simTimeNs / 1e3);
+    // delay handled in evalExpr
+    g['map'] = (x: any, inMin: any, inMax: any, outMin: any, outMax: any) => {
+      return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+    };
+    g['constrain'] = (x: any, a: any, b: any) => Math.min(Math.max(x, a), b);
+    g['min'] = (a: any, b: any) => Math.min(a, b);
+    g['max'] = (a: any, b: any) => Math.max(a, b);
+    g['abs'] = (x: any) => Math.abs(x);
+    g['pow'] = (a: any, b: any) => Math.pow(a, b);
+    g['sqrt'] = (x: any) => Math.sqrt(x);
+    g['sin'] = (x: any) => Math.sin(x);
+    g['cos'] = (x: any) => Math.cos(x);
+    g['tan'] = (x: any) => Math.tan(x);
+    g['random'] = (...args: any[]) => {
+      self.randomSeed = (self.randomSeed * 1103515245 + 12345) & 0x7fffffff;
+      if (args.length === 0) return self.randomSeed;
+      if (args.length === 1) return self.randomSeed % args[0];
+      const lo = args[0], hi = args[1];
+      return lo + (self.randomSeed % (hi - lo));
+    };
+    g['randomSeed'] = (s: any) => { self.randomSeed = s >>> 0; };
+    g['tone'] = (pin: any, freq: any, dur?: any) => { self.hooks?.toneChange(resolvePin(pin), freq, true); };
+    g['noTone'] = (pin: any) => { self.hooks?.toneChange(resolvePin(pin), 0, false); };
+    g['pulseIn'] = (pin: any, state: any, timeout?: any) => 0;
+    g['shiftOut'] = (dataPin: any, clockPin: any, bitOrder: any, val: any) => {};
+    g['attachInterrupt'] = (pin: any, isr: any, mode: any) => {
+      const p = resolvePin(pin);
+      self.interrupts.push({ pin: p, isr, mode: String(mode), lastLevel: false });
+    };
+    g['detachInterrupt'] = (pin: any) => {
+      const p = resolvePin(pin);
+      self.interrupts = self.interrupts.filter((it) => it.pin !== p);
+    };
+    g['digitalPinToInterrupt'] = (pin: any) => pin;
+    // constants
+    g['INPUT'] = 0; g['OUTPUT'] = 1; g['INPUT_PULLUP'] = 2;
+    g['LOW'] = 0; g['HIGH'] = 1;
+    g['RISING'] = 'RISING'; g['FALLING'] = 'FALLING'; g['CHANGE'] = 'CHANGE';
+    g['LSBFIRST'] = 0; g['MSBFIRST'] = 1;
+    g['PI'] = Math.PI;
+    g['LED_BUILTIN'] = 13;
+
+    // LEDC
+    g['ledcSetup'] = (ch: any, freq: any, res: any) => { self.ledcChannels.set(ch, { freq, res, pin: null }); };
+    g['ledcAttachPin'] = (pin: any, ch: any) => {
+      const c = self.ledcChannels.get(ch); if (c) c.pin = resolvePin(pin);
+    };
+    g['ledcWrite'] = (ch: any, duty: any) => {
+      const c = self.ledcChannels.get(ch); if (!c || !c.pin) return;
+      const max = (1 << c.res) - 1;
+      self.pwmDuty.set(c.pin, Math.min(1, Math.max(0, duty / max)));
+      self.pwmFreq.set(c.pin, c.freq);
+      self.pinModes.set(c.pin, 'PWM');
+    };
+    g['ledcDetachPin'] = (pin: any) => {};
+
+    // FreeRTOS
+    g['xTaskCreate'] = (fn: any, name: any, stack: any, param: any, prio: any, handle: any) => {
+      self.tasks.push({ fn, name, param, handle });
+      return 1;
+    };
+    g['vTaskDelay'] = (ticks: any) => { /* yield handled via pdMS_TO_TICKS? we treat ticks as ms */ };
+    g['pdMS_TO_TICKS'] = (ms: any) => ms;
+    g['xQueueCreate'] = (len: any, size: any) => { const q = { len, size, buf: [] }; self.queues.push(q); return q; };
+    g['xQueueSend'] = (q: any, val: any, wait: any) => { if (q && q.buf.length < q.len) { q.buf.push(val); return 1; } return 0; };
+    g['xQueueReceive'] = (q: any, outPtr: any, wait: any) => {
+      if (q && q.buf.length) {
+        const v = q.buf.shift();
+        if (outPtr && outPtr.set) outPtr.set(v);
+        return 1;
+      }
+      return 0;
+    };
+    g['portTICK_PERIOD_MS'] = 1;
+
+    // EEPROM
+    const eeprom = {
+      read: (addr: any) => self.eeprom[addr & 0xfff] ?? 0,
+      write: (addr: any, val: any) => { self.eeprom[addr & 0xfff] = val & 0xff; },
+      update: (addr: any, val: any) => { self.eeprom[addr & 0xfff] = val & 0xff; },
+      get: (addr: any, obj: any) => {},
+      put: (addr: any, val: any) => {},
+      commit: () => {},
+      begin: (size: any) => {},
+    };
+    g['EEPROM'] = eeprom;
+
+    // Wire
+    const wire = self.wireState;
+    const Wire = {
+      begin: () => {},
+      setClock: (hz: any) => {},
+      beginTransmission: (addr: any) => { wire.addr = addr & 0x7f; wire.buf = []; },
+      write: (v: any) => { if (Array.isArray(v)) for (const b of v) wire.buf.push(b & 0xff); else wire.buf.push(v & 0xff); },
+      endTransmission: (stop?: any) => {
+        const h = self.hooks;
+        if (h) {
+          h.i2cBeginTransmission(wire.addr);
+          for (const b of wire.buf) h.i2cWriteByte(wire.addr, b);
+          const ok = h.i2cEndTransmission(wire.addr);
+          wire.buf = [];
+          return ok ? 0 : 1;
+        }
+        wire.buf = [];
+        return 0;
+      },
+      requestFrom: (addr: any, len: any) => {
+        const data = self.hooks?.i2cRequestFrom(addr & 0x7f, len) ?? [];
+        wire.rx = [...data];
+        return data.length;
+      },
+      available: () => wire.rx.length,
+      read: () => wire.rx.length ? wire.rx.shift()! : -1,
+    };
+    g['Wire'] = Wire;
+    g['Wire1'] = Wire;
+
+    // SPI
+    const SPI = {
+      begin: () => {},
+      beginTransaction: (s: any) => {},
+      transfer: (b: any) => self.hooks?.spiTransfer(self.specs.defaultSpi?.cs ?? 'D10', b & 0xff) ?? 0xff,
+      endTransaction: () => {},
+    };
+    g['SPI'] = SPI;
+
+    // Serial objects
+    const makeSerial = () => {
+      const rx: number[] = [];
+      // share engine serialRx via closure over self.serialRx
+      return {
+        begin: (baud: any) => {},
+        print: (v: any) => { self.serialTxBuffer += String(v ?? ''); self.flushSerial(); },
+        println: (v?: any) => { self.serialTxBuffer += (v === undefined ? '' : String(v)) + '\n'; self.flushSerial(); },
+        write: (v: any) => { self.serialTxBuffer += typeof v === 'number' ? String.fromCharCode(v) : String(v); self.flushSerial(); },
+        available: () => self.serialRx.length,
+        read: () => self.serialRx.length ? self.serialRx.shift()! : -1,
+        readString: () => '',
+        flush: () => {},
+      };
+    };
+    g['Serial'] = makeSerial();
+    g['Serial1'] = makeSerial();
+    g['Serial2'] = makeSerial();
+
+    // Servo
+    function Servo(this: any) { this._pin = null; this._angle = 0; }
+    Servo.prototype.attach = function(pin: any, minUs?: any, maxUs?: any) { this._pin = resolvePin(pin); };
+    Servo.prototype.write = function(angle: any) { this._angle = angle; if (this._pin) self.hooks?.servoWrite(this._pin, angle); };
+    Servo.prototype.writeMicroseconds = function(us: any) { if (this._pin) self.hooks?.servoWrite(this._pin, us); };
+    Servo.prototype.read = function() { return this._angle; };
+    g['Servo'] = Servo;
+
+    // LiquidCrystal_I2C
+    function LiquidCrystal_I2C(this: any, addr: any, cols: any, rows: any) {
+      this.addr = addr; this.cols = cols; this.rows = rows; this.lines = Array(rows).fill(''); this.cx = 0; this.cy = 0; this.backlight = true;
+    }
+    LiquidCrystal_I2C.prototype.init = function() {};
+    LiquidCrystal_I2C.prototype.begin = function() {};
+    LiquidCrystal_I2C.prototype.backlight = function() { this.backlight = true; };
+    LiquidCrystal_I2C.prototype.noBacklight = function() { this.backlight = false; };
+    LiquidCrystal_I2C.prototype.clear = function() { this.lines = Array(this.rows).fill(''); this.cx = 0; this.cy = 0; };
+    LiquidCrystal_I2C.prototype.setCursor = function(c: any, r: any) { this.cx = c; this.cy = r; };
+    LiquidCrystal_I2C.prototype.print = function(v: any) {
+      const s = String(v);
+      const row = this.lines[this.cy] ?? '';
+      this.lines[this.cy] = row.slice(0, this.cx) + s + row.slice(this.cx + s.length);
+      this.cx += s.length;
+    };
+    LiquidCrystal_I2C.prototype.createChar = function() {};
+    g['LiquidCrystal_I2C'] = LiquidCrystal_I2C;
+    // LiquidCrystal (parallel) alias
+    g['LiquidCrystal'] = LiquidCrystal_I2C;
+
+    // NeoPixel
+    function Adafruit_NeoPixel(this: any, n: any, pin: any, t: any) {
+      this.n = n; this.pin = resolvePin(pin); this.type = t; this.buf = new Uint8Array(n * 3);
+    }
+    Adafruit_NeoPixel.prototype.begin = function() {};
+    Adafruit_NeoPixel.prototype.setPixelColor = function(i: any, r: any, g: any, b: any) {
+      if (i < 0 || i >= this.n) return;
+      this.buf[i*3] = g & 0xff; this.buf[i*3+1] = r & 0xff; this.buf[i*3+2] = b & 0xff;
+    };
+    Adafruit_NeoPixel.prototype.setBrightness = function() {};
+    Adafruit_NeoPixel.prototype.show = function() { self.hooks?.neoPixelShow(this.pin, this.buf); };
+    Adafruit_NeoPixel.prototype.Color = (r: any, g: any, b: any) => (r << 16) | (g << 8) | b;
+    g['Adafruit_NeoPixel'] = Adafruit_NeoPixel;
+
+    // DHT
+    function DHT(this: any, pin: any, type: any) { this.pin = resolvePin(pin); this.type = type; }
+    DHT.prototype.begin = function() {};
+    DHT.prototype.readTemperature = function() { const r = self.hooks?.dhtRead(this.pin, 'DHT22'); return r && r.ok ? r.tempC : NaN; };
+    DHT.prototype.readHumidity = function() { const r = self.hooks?.dhtRead(this.pin, 'DHT22'); return r && r.ok ? r.humidity : NaN; };
+    g['DHT'] = DHT;
+    g['DHT11'] = (pin: any) => { const d: any = Object.create(DHT.prototype); DHT.call(d, resolvePin(pin), 11); return d; };
+    g['DHT22'] = (pin: any) => { const d: any = Object.create(DHT.prototype); DHT.call(d, resolvePin(pin), 22); return d; };
+
+    // LoRa
+    const LoRaState = { freq: 915e6, sf: 7, bw: 125e3, txBuf: [] as number[] };
+    const LoRa = {
+      begin: (freq: any) => { LoRaState.freq = freq || 915e6; return 1; },
+      setSpreadingFactor: (sf: any) => { LoRaState.sf = sf; },
+      setSignalBandwidth: (bw: any) => { LoRaState.bw = bw; },
+      beginPacket: () => { LoRaState.txBuf = []; },
+      print: (v: any) => { const s = String(v); for (let i = 0; i < s.length; i++) LoRaState.txBuf.push(s.charCodeAt(i)); },
+      write: (b: any) => { LoRaState.txBuf.push(b & 0xff); },
+      endPacket: () => { self.hooks?.loraSend?.(LoRaState.freq, LoRaState.sf, LoRaState.bw, new Uint8Array(LoRaState.txBuf)); LoRaState.txBuf = []; return 1; },
+      parsePacket: () => (self.hooks?.loraAvailable?.() ?? 0) > 0 ? (self.hooks?.loraAvailable?.() ?? 0) : 0,
+      available: () => self.hooks?.loraAvailable?.() ?? 0,
+      read: () => {
+        const p = self.hooks?.loraRead?.();
+        if (!p) return -1;
+        // cache
+        (LoRa as any)._last = p;
+        (LoRa as any)._idx = 0;
+        return (LoRa as any)._last.payload[((LoRa as any)._idx++)] ?? -1;
+      },
+      packetRssi: () => (LoRa as any)._last?.rssi ?? 0,
+      packetSnr: () => (LoRa as any)._last?.snr ?? 0,
+    };
+    g['LoRa'] = LoRa;
+
+    // CAN (MCP_CAN)
+    const CANState = { buf: [] as any[] };
+    function MCP_CAN(this: any, cs: any) { this.cs = cs; }
+    MCP_CAN.prototype.begin = function(speed: any) { return 0; };
+    MCP_CAN.prototype.sendMsgBuf = function(id: any, ext: any, len: any, data: any) {
+      const arr = new Uint8Array(len);
+      for (let i = 0; i < len; i++) arr[i] = (data[i] ?? 0) & 0xff;
+      return self.hooks?.canSend?.(id, !!ext, arr) ? 0 : 1;
+    };
+    MCP_CAN.prototype.readMsgBuf = function(idPtr: any, lenPtr: any, buf: any) {
+      const p = self.hooks?.canRead?.();
+      if (!p) return 0;
+      if (idPtr && idPtr.set) idPtr.set(p.id);
+      if (lenPtr && lenPtr.set) lenPtr.set(p.data.length);
+      for (let i = 0; i < p.data.length && i < (buf?.length ?? 0); i++) buf[i] = p.data[i];
+      return 1;
+    };
+    MCP_CAN.prototype.checkReceive = function() { return (self.hooks?.canAvailable?.() ?? 0) > 0 ? 3 : 0; };
+    g['MCP_CAN'] = MCP_CAN;
+    g['CAN'] = MCP_CAN;
+
+    // RS485
+    const RS485 = {
+      begin: (baud: any) => {},
+      send: (data: any) => {
+        const arr = new Uint8Array(Array.isArray(data) ? data : [data]);
+        self.hooks?.rs485Send?.('D2', arr);
+      },
+      available: () => self.hooks?.rs485Available?.() ?? 0,
+      read: () => self.hooks?.rs485Read?.() ?? -1,
+    };
+    g['RS485'] = RS485;
+
+    // esp_now
+    const esp_now = {
+      init: () => 0,
+      send: (mac: any, data: any, len: any) => {
+        const arr = new Uint8Array(len);
+        for (let i = 0; i < len; i++) arr[i] = (data[i] ?? 0) & 0xff;
+        return self.hooks?.espNowSend?.(String(mac), arr) ? 0 : 1;
+      },
+      register_recv_cb: (cb: any) => {},
+    };
+    g['esp_now'] = esp_now;
+
+    // WiFi / MQTT (PubSubClient)
+    const WiFi = { begin: (ssid: any, pass: any) => {}, status: () => 3, localIP: () => '192.168.1.100', RSSI: () => -50 };
+    g['WiFi'] = WiFi;
+    function PubSubClient(this: any, client: any) { this.client = client; this.cb = null; }
+    PubSubClient.prototype.setServer = function(h: any, p: any) {};
+    PubSubClient.prototype.setCallback = function(cb: any) { this.cb = cb; };
+    PubSubClient.prototype.connect = function(id: any) { return true; };
+    PubSubClient.prototype.publish = function(topic: any, payload: any) { self.hooks?.mqttPublish?.(String(topic), String(payload)); return true; };
+    PubSubClient.prototype.subscribe = function(topic: any) { return true; };
+    PubSubClient.prototype.loop = function() {
+      const m = self.hooks?.mqttPoll?.();
+      if (m && this.cb) this.cb(m.topic, new TextEncoder().encode(m.payload));
+    };
+    PubSubClient.prototype.connected = function() { return true; };
+    g['PubSubClient'] = PubSubClient;
+
+    // Stepper
+    function Stepper(this: any, steps: any, p1: any, p2: any, p3?: any, p4?: any) {
+      this.steps = steps; this.pins = [p1,p2,p3,p4].filter(Boolean); this.pos = 0;
+    }
+    Stepper.prototype.setSpeed = function(rpm: any) {};
+    Stepper.prototype.step = function(n: any) { this.pos += n; };
+    g['Stepper'] = Stepper;
+
+    // HX711
+    function HX711(this: any, dout: any, sck: any) { this.dout = resolvePin(dout); this.sck = resolvePin(sck); }
+    HX711.prototype.begin = function() {};
+    HX711.prototype.read = function() { return self.hooks?.hx711Read(this.dout, this.sck, 128) ?? 0; };
+    HX711.prototype.tare = function() {};
+    HX711.prototype.set_scale = function() {};
+    g['HX711'] = HX711;
+
+    // TM1637
+    function TM1637Display(this: any, clk: any, dio: any) { this.clk = resolvePin(clk); this.dio = resolvePin(dio); }
+    TM1637Display.prototype.setBrightness = function() {};
+    TM1637Display.prototype.showNumberDec = function() {};
+    TM1637Display.prototype.clear = function() {};
+    g['TM1637Display'] = TM1637Display;
+
+    // MPU6050 / BME280 / MFRC522 / SD / TinyGPS / OneWire / DallasTemperature minimal stubs
+    function MPU6050(this: any) {}
+    MPU6050.prototype.initialize = function() {};
+    MPU6050.prototype.getMotion6 = function() { return [0,0,16384,0,0,0]; };
+    g['MPU6050'] = MPU6050;
+    function Adafruit_BME280(this: any) {}
+    Adafruit_BME280.prototype.begin = function() { return true; };
+    Adafruit_BME280.prototype.readTemperature = function() { return 25; };
+    Adafruit_BME280.prototype.readPressure = function() { return 101325; };
+    Adafruit_BME280.prototype.readHumidity = function() { return 50; };
+    g['Adafruit_BME280'] = Adafruit_BME280;
+    g['Adafruit_BMP280'] = Adafruit_BME280;
+    function MFRC522(this: any) {}
+    MFRC522.prototype.PCD_Init = function() {};
+    MFRC522.prototype.PICC_IsNewCardPresent = function() { return false; };
+    MFRC522.prototype.PICC_ReadCardSerial = function() { return false; };
+    g['MFRC522'] = MFRC522;
+    const SD = { begin: () => true, open: () => null };
+    g['SD'] = SD;
+    function TinyGPSPlus(this: any) { this.location = { isValid: () => false, lat: () => 0, lng: () => 0 }; }
+    g['TinyGPSPlus'] = TinyGPSPlus;
+    function OneWire(this: any, pin: any) { this.pin = resolvePin(pin); }
+    g['OneWire'] = OneWire;
+    function DallasTemperature(this: any, ow: any) { this.ow = ow; }
+    DallasTemperature.prototype.begin = function() {};
+    DallasTemperature.prototype.requestTemperatures = function() {};
+    DallasTemperature.prototype.getTempCByIndex = function() { return 25; };
+    g['DallasTemperature'] = DallasTemperature;
+
+    // Adafruit SSD1306 / ILI9341 / TFT_eSPI minimal
+    function Adafruit_SSD1306(this: any, w: any, h: any, bus: any, reset: any) { this.w = w; this.h = h; }
+    Adafruit_SSD1306.prototype.begin = function() { return true; };
+    Adafruit_SSD1306.prototype.clearDisplay = function() {};
+    Adafruit_SSD1306.prototype.display = function() {};
+    Adafruit_SSD1306.prototype.drawPixel = function() {};
+    Adafruit_SSD1306.prototype.setTextSize = function() {};
+    Adafruit_SSD1306.prototype.setTextColor = function() {};
+    Adafruit_SSD1306.prototype.setCursor = function() {};
+    Adafruit_SSD1306.prototype.print = function() {};
+    Adafruit_SSD1306.prototype.println = function() {};
+    g['Adafruit_SSD1306'] = Adafruit_SSD1306;
+    g['Adafruit_ILI9341'] = Adafruit_SSD1306;
+    g['TFT_eSPI'] = Adafruit_SSD1306;
+
+    // LiquidCrystal alias already
+
+    // map constants for SSD1306
+    g['SSD1306_SWITCHCAPVCC'] = 0x02;
+    g['WHITE'] = 1; g['BLACK'] = 0;
+  }
+
+  /* ---------------- resolvePin ---------------- */
+  resolvePin(raw: any): string {
+    const text = String(raw).trim();
+    const upper = text.toUpperCase();
+    const alias = (this.specs?.pinAliases?.[text] ?? this.specs?.pinAliases?.[upper]) as any;
+    if (alias && String(alias).toUpperCase() !== upper) {
+      const r = this.resolvePin(alias);
+      if (r) return r;
+    }
+    if (/^\d+$/.test(upper)) return `D${parseInt(upper, 10)}`;
+    const m = upper.match(/^A(\d+)$/);
+    if (m) return `A${m[1]}`;
+    const m2 = upper.match(/^D(\d+)$/);
+    if (m2) return `D${m2[1]}`;
+    return upper;
+  }
+
+  flushSerial(): void {
+    if (!this.serialTxBuffer) return;
+    const text = this.serialTxBuffer;
+    this.serialTxBuffer = '';
+    this.hooks?.onSerialTx(text);
+  }
+
+  /* ---------------- step ---------------- */
+  stepTimeNs(dtNs: number, externalPinVoltages: Map<string, number>, hooks: McuBusHooks): void {
+    this.hooks = hooks;
+    // normalize external voltages
+    const norm = new Map<string, number>();
+    for (const [k, v] of externalPinVoltages) {
+      const p = this.resolvePin(k);
+      norm.set(p, v);
+    }
+    this.externalVoltages = norm;
+
+    // interrupt edge detection
+    for (const it of this.interrupts) {
+      const v = norm.get(it.pin);
+      const level = (v !== undefined ? v : 0) > this.specs.ioVoltage * 0.45;
+      let trigger = false;
+      if (it.mode === 'RISING' && !it.lastLevel && level) trigger = true;
+      else if (it.mode === 'FALLING' && it.lastLevel && !level) trigger = true;
+      else if (it.mode === 'CHANGE' && it.lastLevel !== level) trigger = true;
+      else if (it.mode === 'LOW' && !level) trigger = true;
+      it.lastLevel = level;
+      if (trigger) this.pendingIsr.push(it);
+    }
+
+    const dt = Math.max(0, Math.min(dtNs, 500_000_000));
+    this.simTimeNs += dt;
+    this.stepDeadline = nowMs() + 8;
+
+    if (this.suspended) {
+      if (this.simTimeNs < this.wakeTime) return;
+      this.suspended = false;
+    }
+    if (!this.loaded) return;
+
+    if (!this.gen) {
+      this.gen = this.runProgram();
+    }
+
+    while (true) {
+      let r: IteratorResult<YieldReq, void>;
+      try {
+        r = this.gen.next();
+      } catch (err) {
+        this.running = false;
+        this.haltedReason = `runtime error: ${err instanceof Error ? err.message : String(err)}`;
+        this.gen = null;
+        break;
+      }
+      if (r.done) { this.gen = null; this.running = false; this.haltedReason = 'program ended'; break; }
+      const y = r.value;
+      if (y && y.type === 'delay') {
+        const ms = y.ms ?? 0;
+        const us = y.us ?? 0;
+        const ticks = y.ticks ?? 0;
+        const delayNs = ms * 1e6 + us * 1e3 + ticks * 1e6; // ticks ~1ms
+        this.wakeTime = this.simTimeNs + delayNs;
+        this.suspended = true;
+        break;
+      }
+      if (y && y.type === 'budget') {
+        break;
+      }
+    }
+
+    this.flushSerial();
+    // telemetry ips
+    const telDt = this.simTimeNs - this.lastTelemetryNs;
+    if (telDt > 50_000_000) {
+      const dCycles = this.cycleCount - this.lastCycleCount;
+      this.measuredIps = Math.round((dCycles / telDt) * 1e9);
+      this.lastTelemetryNs = this.simTimeNs;
+      this.lastCycleCount = this.cycleCount;
+    }
+  }
+
+  /* ---------------- generator program ---------------- */
+  private *runProgram(): Generator<YieldReq, void, unknown> {
+    // global var decls
+    if (this.program) {
+      for (const s of this.program.stmts) yield* this.execStmt(s, this.globalEnv);
+    }
+    // setup
+    const setup = this.functions.get('setup');
+    if (setup) yield* this.callFunction(setup, [], null);
+    this.setupDone = true;
+    // tasks from xTaskCreate run cooperatively? We'll run main loop only.
+    // main loop
+    const loop = this.functions.get('loop');
+    while (true) {
+      // process pending interrupts
+      while (this.pendingIsr.length) {
+        const it = this.pendingIsr.shift();
+        try {
+          if (it.isr && it.isr.type === 'FuncDecl' ? false : false) {}
+        } catch {}
+        yield* this.invokeCallable(it.isr, [], null);
+      }
+      if (loop) yield* this.callFunction(loop, [], null);
+      // run xTaskCreate tasks once per iteration (cooperative)
+      for (const t of this.tasks) {
+        // treat task fn as function; call
+        yield* this.invokeCallable(t.fn, [t.param], null);
+      }
+      this.cycleCount++;
+      yield { type: 'budget' };
+    }
+  }
+
+  private *invokeCallable(fn: any, args: any[], thisObj: any): Generator<YieldReq, any, unknown> {
+    if (fn && fn.type === 'FuncDecl') {
+      return yield* this.callFunction(fn, args, thisObj);
+    }
+    if (typeof fn === 'function') {
+      return fn.apply(thisObj, args);
+    }
+    if (fn && fn.__func) {
+      const f = this.functions.get(fn.__func);
+      if (f) return yield* this.callFunction(f, args, thisObj);
+    }
+    if (fn && fn.__method) {
+      return yield* this.callMethod(fn, args);
+    }
+    return undefined;
+  }
+
+  private *callMethod(m: any, args: any[]): Generator<YieldReq, any, unknown> {
+    const decl = m.decl || m;
+    const obj = m.obj;
+    return yield* this.callFunction(decl, args, obj);
+  }
+
+  private *callFunction(fn: Node, args: any[], thisObj: any): Generator<YieldReq, any, unknown> {
+    const env: any = Object.create(this.globalEnv);
+    if (thisObj !== null && thisObj !== undefined) env['this'] = thisObj;
+    const params = fn.params || [];
+    for (let i = 0; i < params.length; i++) {
+      const p = params[i];
+      const name = p.name || `arg${i}`;
+      env[name] = args[i];
+    }
+    // default this for methods
+    if (fn.className && thisObj) env['this'] = thisObj;
+    try {
+      if (fn.body) yield* this.execStmt(fn.body, env);
+    } catch (e: any) {
+      if (e && e.__return) return e.value;
+      throw e;
+    }
+    return undefined;
+  }
+
+  private newScope(env: any): any { return Object.create(env); }
+
+  private defaultForType(t: string): any {
+    if (t.includes('*')) return null;
+    if (t.includes('float') || t.includes('double')) return 0;
+    if (t === 'bool' || t === 'boolean') return false;
+    if (t === 'String') return '';
+    return 0;
+  }
+
+  private createInstance(className: string, args: any[]): any {
+    const cls = this.classes.get(className);
+    const st = this.structs.get(className);
+    const inst: any = {};
+    if (st) {
+      const fields: string[] = [];
+      for (const m of st.members || []) {
+        if (m.type === 'VarDecl') {
+          for (const d of m.declarators || []) {
+            inst[d.name] = this.defaultForType(m.varType);
+            fields.push(d.name);
+          }
+        }
+      }
+      if (Array.isArray(args[0])) {
+        const vals = args[0];
+        for (let i = 0; i < Math.min(fields.length, vals.length); i++) {
+          inst[fields[i]] = vals[i];
+        }
+      }
+    }
+    if (cls) {
+      for (const m of cls.members || []) {
+        if (m.type === 'FieldDecl') {
+          let v = this.defaultForType(m.fieldType);
+          if (m.arraySize) {
+            const sz = this.evalExprSync(m.arraySize, {}) ?? 1;
+            v = new Array(typeof sz === 'number' ? sz : 1).fill(this.defaultForType(m.fieldType));
+          }
+          if (m.init) v = this.evalExprSync(m.init, inst);
+          inst[m.name] = v;
+        }
+      }
+      // methods
+      for (const m of cls.members || []) {
+        if (m.type === 'MethodDecl') {
+          const decl = { ...m, params: m.params, body: m.body, className };
+          inst[m.name] = { __method: true, decl, obj: inst };
+        }
+      }
+      // constructor
+      const ctorName = className;
+      const ctor = (cls.members || []).find((m: any) => m.type === 'MethodDecl' && (m.name === className || m.name === 'constructor'));
+      if (ctor) {
+        const decl = { ...ctor, className };
+        // call synchronously-ish as generator? We'll invoke via a sync runner
+        this.runGeneratorSync(this.callFunction(decl, args, inst));
+      }
+    }
+    return inst;
+  }
+
+  private runGeneratorSync(gen: Generator<any, any, unknown>): any {
+    let result: any;
+    while (true) {
+      const r = gen.next();
+      if (r.done) { result = r.value; break; }
+      const y = r.value;
+      if (y && y.type === 'delay') {
+        // advance sim time? skip; just continue
+        break;
+      }
+      if (y && y.type === 'budget') break;
+    }
+    return result;
+  }
+
+  private evalExprSync(node: Node, env: any): any {
+    // run generator to completion synchronously
+    const gen = this.evalExpr(node, env);
+    let r: any;
+    while (true) {
+      const res = gen.next();
+      if (res.done) { r = res.value; break; }
+      const y = res.value;
+      if (y && (y.type === 'delay' || y.type === 'budget')) break;
+    }
+    return r;
+  }
+
+  /* ---------------- execStmt ---------------- */
+  private *execStmt(node: Node, env: any): Generator<YieldReq, void, unknown> {
+    if (!node) return;
+    switch (node.type) {
+      case 'Block': {
+        const scope = this.newScope(env);
+        for (const s of node.stmts || []) yield* this.execStmt(s, scope);
+        return;
+      }
+      case 'VarDecl': {
+        const isStruct = this.structs.has(node.varType) || this.classes.has(node.varType);
+        for (const d of node.declarators) {
+          let value: any = this.defaultForType(node.varType);
+          if (d.arraySize) {
+            const sz = (yield* this.evalExpr(d.arraySize, env)) as number;
+            const n = (typeof sz === 'number' && sz > 0) ? sz : 1;
+            value = new Array(n).fill(this.defaultForType(node.varType));
+          } else if (isStruct) {
+            let args: any[] = [];
+            if (d.init && d.init.type === 'Call') {
+              args = [];
+              for (const a of d.init.args || []) args.push(yield* this.evalExpr(a, env));
+            } else if (d.init && d.init.type === 'ArrayInit') {
+              const vals: any[] = [];
+              for (const v of d.init.values || []) vals.push(yield* this.evalExpr(v, env));
+              args = [vals];
+            }
+            value = this.createInstance(node.varType, args);
+          } else if (d.init) {
+            if (d.init.type === 'ArrayInit') {
+              const arr: any[] = [];
+              for (const v of d.init.values) arr.push(yield* this.evalExpr(v, env));
+              value = arr;
+            } else {
+              value = yield* this.evalExpr(d.init, env);
+            }
+          }
+          // pointer declarator: store as value (no special)
+          env[d.name] = value;
+        }
+        return;
+      }
+      case 'ExprStmt': {
+        yield* this.evalExpr(node.expr, env);
+        return;
+      }
+      case 'If': {
+        const c = yield* this.evalExpr(node.cond, env);
+        if (c) yield* this.execStmt(node.then, this.newScope(env));
+        else if (node.else) yield* this.execStmt(node.else, this.newScope(env));
+        return;
+      }
+      case 'While': {
+        while (yield* this.evalExpr(node.cond, env)) {
+          try {
+            yield* this.execStmt(node.body, this.newScope(env));
+          } catch (e: any) {
+            if (e && e.__break) break;
+            if (e && e.__continue) continue;
+            throw e;
+          }
+          if (nowMs() > this.stepDeadline) yield { type: 'budget' };
+        }
+        return;
+      }
+      case 'DoWhile': {
+        do {
+          try {
+            yield* this.execStmt(node.body, this.newScope(env));
+          } catch (e: any) {
+            if (e && e.__break) break;
+            if (e && e.__continue) continue;
+            throw e;
+          }
+          if (nowMs() > this.stepDeadline) yield { type: 'budget' };
+        } while (yield* this.evalExpr(node.cond, env));
+        return;
+      }
+      case 'For': {
+        const scope = this.newScope(env);
+        if (node.init) yield* this.execStmt(node.init, scope);
+        while (node.cond ? (yield* this.evalExpr(node.cond, scope)) : true) {
+          try {
+            yield* this.execStmt(node.body, this.newScope(scope));
+          } catch (e: any) {
+            if (e && e.__break) break;
+            if (e && e.__continue) { /* continue to inc */ }
+            else if (e) throw e;
+          }
+          if (node.inc) yield* this.evalExpr(node.inc, scope);
+          if (nowMs() > this.stepDeadline) yield { type: 'budget' };
+        }
+        return;
+      }
+      case 'Switch': {
+        const disc = yield* this.evalExpr(node.expr, env);
+        let matched = false;
+        for (const c of node.cases) {
+          if (!matched) {
+            if (c.value === null) matched = true;
+            else {
+              const v = yield* this.evalExpr(c.value, env);
+              if (v == disc) matched = true;
+            }
+          }
+          if (matched) {
+            try {
+              for (const s of c.stmts) yield* this.execStmt(s, this.newScope(env));
+            } catch (e: any) {
+              if (e && e.__break) break;
+              throw e;
+            }
+          }
+        }
+        return;
+      }
+      case 'Return': {
+        const v = node.expr ? (yield* this.evalExpr(node.expr, env)) : undefined;
+        throw { __return: true, value: v };
+      }
+      case 'Break': throw { __break: true };
+      case 'Continue': throw { __continue: true };
+      case 'FuncDecl': {
+        // nested function decl (not standard) store
+        if (node.name) this.functions.set(node.name, node);
+        return;
+      }
+      default: return;
+    }
+  }
+
+  /* ---------------- evalExpr ---------------- */
+  private *evalExpr(node: Node, env: any): Generator<YieldReq, any, unknown> {
+    if (!node) return undefined;
+    switch (node.type) {
+      case 'Number': return parseNum(node.value);
+      case 'String': return node.value;
+      case 'Bool': return node.value;
+      case 'Null': return null;
+      case 'Identifier': {
+        const info = this.lookup(env, node.name);
+        if (info.found) return info.value;
+        // function name
+        if (this.functions.has(node.name)) return { __func: node.name };
+        // builtin global
+        if (node.name in this.globalEnv) return this.globalEnv[node.name];
+        return 0;
+      }
+      case 'UnaryOp': {
+        const v = yield* this.evalExpr(node.operand, env);
+        switch (node.op) {
+          case '-': return -v;
+          case '+': return +v;
+          case '!': return !v ? 1 : 0;
+          case '~': return ~v;
+        }
+        return v;
+      }
+      case 'Deref': {
+        const p = yield* this.evalExpr(node.operand, env);
+        if (p && p.__ptr) return p.get();
+        return 0;
+      }
+      case 'AddrOf': {
+        // lvalue handling
+        const target = node.operand;
+        if (target.type === 'Identifier') {
+          const info = this.lookup(env, target.name);
+          const scope = info.found ? info.env : env;
+          return { __ptr: true, get: () => scope[target.name], set: (v: any) => { scope[target.name] = v; } };
+        }
+        if (target.type === 'Index') {
+          const base = yield* this.evalExpr(target.base, env);
+          const idx = yield* this.evalExpr(target.index, env);
+          return { __ptr: true, get: () => (base && base[idx]) , set: (v: any) => { if (base) base[idx] = v; } };
+        }
+        if (target.type === 'Member') {
+          const base = yield* this.evalExpr(target.base, env);
+          const name = target.name;
+          return { __ptr: true, get: () => base ? base[name] : 0, set: (v: any) => { if (base) base[name] = v; } };
+        }
+        return { __ptr: true, get: () => 0, set: () => {} };
+      }
+      case 'PreInc':
+      case 'PreDec': {
+        const delta = node.op === '++' ? 1 : -1;
+        const operand = node.operand;
+        if (operand.type === 'Identifier') {
+          const info = this.lookup(env, operand.name);
+          const scope = info.found ? info.env : env;
+          scope[operand.name] = (scope[operand.name] ?? 0) + delta;
+          return scope[operand.name];
+        }
+        // fallback
+        return 0;
+      }
+      case 'PostInc':
+      case 'PostDec': {
+        const delta = node.op === '++' ? 1 : -1;
+        const operand = node.operand;
+        if (operand.type === 'Identifier') {
+          const info = this.lookup(env, operand.name);
+          const scope = info.found ? info.env : env;
+          const old = scope[operand.name] ?? 0;
+          scope[operand.name] = old + delta;
+          return old;
+        }
+        return 0;
+      }
+      case 'BinOp': {
+        const op = node.op;
+        if (op === '&&') {
+          const l = yield* this.evalExpr(node.left, env);
+          if (!l) return 0;
+          const r = yield* this.evalExpr(node.right, env);
+          return r ? 1 : 0;
+        }
+        if (op === '||') {
+          const l = yield* this.evalExpr(node.left, env);
+          if (l) return 1;
+          const r = yield* this.evalExpr(node.right, env);
+          return r ? 1 : 0;
+        }
+        const l = yield* this.evalExpr(node.left, env);
+        const r = yield* this.evalExpr(node.right, env);
+        switch (op) {
+          case '+': return l + r;
+          case '-': return l - r;
+          case '*': return l * r;
+          case '/': return r === 0 ? 0 : l / r;
+          case '%': return r === 0 ? 0 : l % r;
+          case '==': return l == r ? 1 : 0;
+          case '!=': return l != r ? 1 : 0;
+          case '<': return l < r ? 1 : 0;
+          case '>': return l > r ? 1 : 0;
+          case '<=': return l <= r ? 1 : 0;
+          case '>=': return l >= r ? 1 : 0;
+          case '&': return l & r;
+          case '|': return l | r;
+          case '^': return l ^ r;
+          case '<<': return l << r;
+          case '>>': return l >> r;
+        }
+        return 0;
+      }
+      case 'Ternary': {
+        const c = yield* this.evalExpr(node.cond, env);
+        if (c) return yield* this.evalExpr(node.then, env);
+        return yield* this.evalExpr(node.else, env);
+      }
+      case 'Index': {
+        const base = yield* this.evalExpr(node.base, env);
+        const idx = yield* this.evalExpr(node.index, env);
+        if (base && typeof base.length === 'number') return base[idx];
+        if (base && typeof base === 'object') return base[idx];
+        return 0;
+      }
+      case 'Member': {
+        const base = yield* this.evalExpr(node.base, env);
+        if (base === null || base === undefined) return 0;
+        const name = node.name;
+        if (base[name] !== undefined) return base[name];
+        // method lookup in classes
+        return 0;
+      }
+      case 'Call': {
+        const callee = node.callee;
+        // special delay functions
+        if (callee.type === 'Identifier' && (callee.name === 'delay' || callee.name === 'delayMicroseconds' || callee.name === 'vTaskDelay')) {
+          const args = [];
+          for (const a of node.args) args.push(yield* this.evalExpr(a, env));
+          if (callee.name === 'delay') yield { type: 'delay', ms: args[0] };
+          else if (callee.name === 'delayMicroseconds') yield { type: 'delay', us: args[0] };
+          else yield { type: 'delay', ticks: args[0] };
+          return 0;
+        }
+        // sizeof? no
+        const args: any[] = [];
+        for (const a of node.args) args.push(yield* this.evalExpr(a, env));
+        // resolve callee
+        if (callee.type === 'Identifier') {
+          const info = this.lookup(env, callee.name);
+          if (info.found) {
+            const v = info.value;
+            if (v && v.__ptr) { /* calling pointer? no */ }
+            if (v && v.__func) {
+              const f = this.functions.get(v.__func);
+              if (f) return yield* this.callFunction(f, args, null);
+            }
+            if (typeof v === 'function') return v.apply(null, args);
+            // maybe constructor for struct/class
+            if (this.classes.has(callee.name) || this.structs.has(callee.name)) {
+              return this.createInstance(callee.name, args);
+            }
+          }
+          if (this.functions.has(callee.name)) {
+            return yield* this.callFunction(this.functions.get(callee.name), args, null);
+          }
+          if (callee.name in this.globalEnv) {
+            const v = this.globalEnv[callee.name];
+            if (typeof v === 'function') return v.apply(null, args);
+          }
+          return 0;
+        }
+        if (callee.type === 'Member') {
+          const base = yield* this.evalExpr(callee.base, env);
+          const name = callee.name;
+          // method object?
+          if (base && base[name] && base[name].__method) {
+            const m = base[name];
+            const decl = m.decl;
+            return yield* this.callFunction(decl, args, base);
+          }
+          if (base && typeof base[name] === 'function') {
+            return base[name].apply(base, args);
+          }
+          // handle constructors like Wire? 
+          return 0;
+        }
+        // callee expression general
+        const fn = yield* this.evalExpr(callee, env);
+        if (fn && fn.__func) {
+          const f = this.functions.get(fn.__func);
+          if (f) return yield* this.callFunction(f, args, null);
+        }
+        if (typeof fn === 'function') return fn.apply(null, args);
+        return 0;
+      }
+      case 'Assign': {
+        const op = node.op; // '=', '+=', etc.
+        const rhs = yield* this.evalExpr(node.right, env);
+        // determine lvalue
+        const left = node.left;
+        if (left.type === 'Identifier') {
+          const info = this.lookup(env, left.name);
+          const scope = info.found ? info.env : env;
+          let cur = scope[left.name] ?? 0;
+          const val = this.applyAssignOp(op, cur, rhs);
+          scope[left.name] = val;
+          // if pointer? no
+          return val;
+        }
+        if (left.type === 'Index') {
+          const base = yield* this.evalExpr(left.base, env);
+          const idx = yield* this.evalExpr(left.index, env);
+          let cur = base ? base[idx] : 0;
+          const val = this.applyAssignOp(op, cur, rhs);
+          if (base) base[idx] = val;
+          return val;
+        }
+        if (left.type === 'Member') {
+          const base = yield* this.evalExpr(left.base, env);
+          const name = left.name;
+          let cur = base ? base[name] : 0;
+          const val = this.applyAssignOp(op, cur, rhs);
+          if (base) base[name] = val;
+          return val;
+        }
+        if (left.type === 'Deref') {
+          const ptr = yield* this.evalExpr(left.operand, env);
+          if (ptr && ptr.__ptr) {
+            let cur = ptr.get();
+            const val = this.applyAssignOp(op, cur, rhs);
+            ptr.set(val);
+            return val;
+          }
+        }
+        if (left.type === 'UnaryOp' && left.op === '*') {
+          const ptr = yield* this.evalExpr(left.operand, env);
+          if (ptr && ptr.__ptr) {
+            let cur = ptr.get();
+            const val = this.applyAssignOp(op, cur, rhs);
+            ptr.set(val);
+            return val;
+          }
+        }
+        return rhs;
+      }
+      case 'Sizeof':
+      case 'SizeofExpr': return 4;
+      case 'New': {
+        return this.createInstance(node.typeName, []);
+      }
+      case 'ArrayInit': {
+        const arr: any[] = [];
+        for (const v of node.values) arr.push(yield* this.evalExpr(v, env));
+        return arr;
+      }
+      default: return 0;
+    }
+  }
+
+  private applyAssignOp(op: string, cur: any, rhs: any): any {
+    if (op === '=') return rhs;
+    if (op === '+=') return cur + rhs;
+    if (op === '-=') return cur - rhs;
+    if (op === '*=') return cur * rhs;
+    if (op === '/=') return rhs === 0 ? cur : cur / rhs;
+    if (op === '%=') return rhs === 0 ? cur : cur % rhs;
+    if (op === '&=') return cur & rhs;
+    if (op === '|=') return cur | rhs;
+    if (op === '^=') return cur ^ rhs;
+    if (op === '<<=') return cur << rhs;
+    if (op === '>>=') return cur >> rhs;
+    return rhs;
+  }
+
+  private lookup(env: any, name: string): { found: boolean; env: any; value: any } {
+    let cur = env;
+    while (cur && cur !== Object.prototype) {
+      if (Object.prototype.hasOwnProperty.call(cur, name)) return { found: true, env: cur, value: cur[name] };
+      if (cur['this'] && Object.prototype.hasOwnProperty.call(cur['this'], name)) {
+        return { found: true, env: cur['this'], value: cur['this'][name] };
+      }
+      cur = Object.getPrototypeOf(cur);
+    }
+    if (this.globalEnv && Object.prototype.hasOwnProperty.call(this.globalEnv, name)) {
+      return { found: true, env: this.globalEnv, value: this.globalEnv[name] };
+    }
+    return { found: false, env: null, value: undefined };
+  }
+
+  /* ---------------- pin outputs / telemetry ---------------- */
+  getPinOutputs(): Map<string, McuPinOutput> {
+    const out = new Map<string, McuPinOutput>();
+    const pins = new Set<string>();
+    for (const p of this.pinModes.keys()) pins.add(p);
+    for (const p of this.pinValues.keys()) pins.add(p);
+    for (const p of this.pwmDuty.keys()) pins.add(p);
+    // ensure common pins
+    for (let i = 0; i <= 13; i++) pins.add(`D${i}`);
+    for (let i = 0; i <= 7; i++) pins.add(`A${i}`);
+    for (const p of pins) {
+      const modeRaw = this.pinModes.get(p);
+      const isPwm = modeRaw === 'PWM' || this.pwmDuty.has(p);
+      const isOutput = modeRaw === 'OUTPUT' || modeRaw === '1' || this.pinValues.has(p) || isPwm;
+      let mode: PinElectricalState['mode'] = 'INPUT';
+      if (modeRaw === 'OUTPUT' || modeRaw === '1') mode = 'OUTPUT';
+      else if (modeRaw === 'INPUT_PULLUP' || modeRaw === '2') mode = 'INPUT_PULLUP';
+      else if (isPwm) mode = 'PWM';
+      else if (modeRaw === 'INPUT' || modeRaw === '0') mode = 'INPUT';
+      const duty = isPwm ? (this.pwmDuty.get(p) ?? 0) : (isOutput ? (this.pinValues.get(p) ?? 0) : 0);
+      const freq = isPwm ? (this.pwmFreq.get(p) ?? 490) : 0;
+      const mo: McuPinOutput = {
+        mode,
+        voltage: isOutput ? this.specs.ioVoltage * duty : 0,
+        pwmDuty: duty,
+        pwmFreqHz: freq,
+        digitalOut: isOutput && mode !== 'INPUT' && mode !== 'INPUT_PULLUP',
+      };
+      out.set(p, mo);
+      // alias numeric
+      const m = p.match(/^D(\d+)$/);
+      if (m) { out.set(m[1], mo); out.set('A' + m[1], mo); }
+      const m2 = p.match(/^A(\d+)$/);
+      if (m2) out.set(m2[1], mo);
+    }
+    return out;
+  }
+
+  getTelemetry(): McuTelemetry {
+    const outputs = this.getPinOutputs();
+    const pinStates: Record<string, PinElectricalState> = {};
+    for (const [name, out] of outputs) {
+      pinStates[name] = {
+        mode: out.mode,
+        digitalOut: out.digitalOut,
+        pwmDuty: out.pwmDuty,
+        pwmFreqHz: out.pwmFreqHz,
+        voltage: out.voltage,
+        currentMa: out.digitalOut && out.voltage > 0 ? 4 : 0,
+        logicLevel: out.digitalOut ? (out.voltage > this.specs.ioVoltage * 0.5 ? 1 : 0) : 'Z',
+      };
+    }
+    const registers: Record<string, number> = {};
+    // expose some globals
+    for (const [k, v] of Object.entries(this.globalEnv)) {
+      if (typeof v === 'number') registers[k] = v;
+    }
+    const sramUsed = Object.keys(this.globalEnv).length * 4;
+    return {
+      partId: this.partId,
+      arch: this.specs?.arch ?? 'riscv32',
+      engine: 'cpp-vm',
+      clockHz: this.specs?.clockHz ?? 80_000_000,
+      simTimeNs: this.simTimeNs,
+      cycleCount: this.cycleCount,
+      instructionsPerSec: this.measuredIps || this.specs?.clockHz || 0,
+      pc: 0,
+      sp: 0,
+      statusReg: 0,
+      registers,
+      flashUsedBytes: this.flashUsedBytes,
+      flashTotalBytes: this.specs?.flashBytes ?? 0,
+      sramUsedBytes: sramUsed,
+      sramTotalBytes: this.specs?.sramBytes ?? 0,
+      activeInterrupts: this.interrupts.map((it) => it.pin),
+      uartBaud: 9600,
+      i2cScanAddrs: this.hooks?.i2cScan?.() ?? [],
+      running: this.running,
+      haltedReason: this.haltedReason,
+      pinStates,
+    };
+  }
+
+  pushSerialRx(text: string): void {
+    for (let i = 0; i < text.length; i++) this.serialRx.push(text.charCodeAt(i) & 0xff);
+  }
+}

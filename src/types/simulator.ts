@@ -75,9 +75,23 @@ export interface OscilloscopeSample {
   ch: [number, number, number, number];
 }
 
+export type ProtocolKind =
+  | 'I2C'
+  | 'SPI'
+  | 'UART'
+  | '1-WIRE'
+  | 'NEOPIXEL'
+  | 'PWM'
+  | 'IR'
+  | 'LORA'
+  | 'CAN'
+  | 'RS485'
+  | 'ESPNOW'
+  | 'MQTT';
+
 export interface DecodedProtocolFrame {
   id: string;
-  protocol: 'I2C' | 'SPI' | 'UART' | '1-WIRE' | 'NEOPIXEL' | 'PWM' | 'IR';
+  protocol: ProtocolKind;
   startNs: number;
   endNs: number;
   summary: string;
@@ -85,6 +99,21 @@ export interface DecodedProtocolFrame {
   addr?: number;
   ack?: boolean;
   bytes?: number[];
+}
+
+export interface VirtualPacketEvent {
+  id: string;
+  medium: 'lora' | 'can' | 'rs485' | 'espnow' | 'mqtt' | 'http' | 'uart';
+  sourcePartId: string;
+  targetPartId?: string;
+  timestampNs: number;
+  summary: string;
+  payload: string;
+  rssiDbm?: number;
+  snrDb?: number;
+  canId?: number;
+  extendedId?: boolean;
+  topic?: string;
 }
 
 export interface McuTelemetry {
@@ -172,9 +201,47 @@ export interface SimStateSnapshot {
   visuals: Map<string, ComponentRuntimeVisual>;
   serialLines: SerialEntry[];
   protocolFrames: DecodedProtocolFrame[];
+  virtualPackets: VirtualPacketEvent[];
   logicSamples: LogicSample[];
   scopeSamples: OscilloscopeSample[];
   totalPowerMw: number;
   totalCurrentMa: number;
   compileDiagnostics: CompileDiagnostic[];
+}
+
+export interface AutoGraderAssertion {
+  id: string;
+  descriptionTr: string;
+  descriptionEn: string;
+  kind: 'pin_voltage_min' | 'pin_voltage_max' | 'pin_pwm_freq' | 'serial_contains' | 'i2c_addr_seen' | 'no_erc_errors';
+  partId?: string;
+  pinId?: string;
+  expectedNumber?: number;
+  tolerance?: number;
+  expectedText?: string;
+}
+
+export interface AutoGraderScenario {
+  id: string;
+  titleTr: string;
+  titleEn: string;
+  durationMs: number;
+  stimulus?: { atMs: number; partId: string; attrs: Record<string, string | number | boolean> }[];
+  assertions: AutoGraderAssertion[];
+}
+
+export interface AutoGraderResult {
+  scenarioId: string;
+  passed: boolean;
+  score: number;
+  maxScore: number;
+  durationMs: number;
+  checks: {
+    assertionId: string;
+    passed: boolean;
+    actual: string;
+    expected: string;
+    messageTr: string;
+    messageEn: string;
+  }[];
 }

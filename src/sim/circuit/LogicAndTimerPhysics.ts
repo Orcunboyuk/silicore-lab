@@ -1,0 +1,428 @@
+/**
+ * LogicAndTimerPhysics — discrete logic, timers and switch physics.
+ *
+ * This module is the "digital brain" of the circuit layer. It reads the analog
+ * node voltages produced by the MNA solver and returns Thevenin drive sources
+ * for every active output pin.
+ *
+ * Implemented devices
+ *   - ic-555            real comparator / flip-flop / open-drain discharge
+ *   - ic-74hc08/32/04/86/00   quad/hex gates (AND, OR, NOT, XOR, NAND)
+ *   - ic-74hc595        8-bit serial-in parallel-out shift register
+ *   - ic-74hc165        8-bit parallel-in serial-out shift register
+ *   - npn-2n2222        BJT switch (Vbe > 0.65 V saturation)
+ *   - nmos-irf540n      MOSFET switch (Vgs > 2 V, Rds(on) 50 mΩ)
+ *   - relay-1ch/4ch     SPDT contact switching from the coil voltage
+ *   - level-shifter-4ch bidirectional LV <-> HV translation
+ */
+
+import type { ComponentDefinition } from '../../types/catalog';
+import type { ComponentCatalog } from './NetlistBuilder';
+import type { PlacedComponent } from '../../types/simulator';
+import type { PinDriveSource, SolverPersistentState } from './CircuitSolver';
+import {
+  attrNumber,
+  findPin,
+  getPartPins,
+  pinKey,
+  type NetlistResult,
+  type ResolvedPin,
+} from './NetlistBuilder';
+
+const GATE_VCC = 5;
+const GATE_ROUT = 50;
+const TIMER_ROUT = 10;
+const SHIFT_ROUT = 50;
+const NPN_RON = 20;
+const NMOS_RON = 0.05;
+
+type Logic = 0 | 1 | 'X';
+
+interface GateChannel {
+  a: string[];
+  b?: string[];
+  y: string[];
+  op: 'AND' | 'OR' | 'XOR' | 'NAND' | 'NOT';
+}
+
+const GATE_LAYOUT: Record<string, GateChannel[]> = {
+  'ic-74hc08': [
+    { a: ['1A', '1'], b: ['1B', '2'], y: ['1Y', '3'], op: 'AND' },
+    { a: ['2A', '4'], b: ['2B', '5'], y: ['2Y', '6'], op: 'AND' },
+    { a: ['3A', '9'], b: ['3B', '10'], y: ['3Y', '8'], op: 'AND' },
+    { a: ['4A', '12'], b: ['4B', '13'], y: ['4Y', '11'], op: 'AND' },
+  ],
+  'ic-74hc32': [
+    { a: ['1A', '1'], b: ['1B', '2'], y: ['1Y', '3'], op: 'OR' },
+    { a: ['2A', '4'], b: ['2B', '5'], y: ['2Y', '6'], op: 'OR' },
+    { a: ['3A', '9'], b: ['3B', '10'], y: ['3Y', '8'], op: 'OR' },
+    { a: ['4A', '12'], b: ['4B', '13'], y: ['4Y', '11'], op: 'OR' },
+  ],
+  'ic-74hc86': [
+    { a: ['1A', '1'], b: ['1B', '2'], y: ['1Y', '3'], op: 'XOR' },
+    { a: ['2A', '4'], b: ['2B', '5'], y: ['2Y', '6'], op: 'XOR' },
+    { a: ['3A', '9'], b: ['3B', '10'], y: ['3Y', '8'], op: 'XOR' },
+    { a: ['4A', '12'], b: ['4B', '13'], y: ['4Y', '11'], op: 'XOR' },
+  ],
+  'ic-74hc00': [
+    { a: ['1A', '1'], b: ['1B', '2'], y: ['1Y', '3'], op: 'NAND' },
+    { a: ['2A', '4'], b: ['2B', '5'], y: ['2Y', '6'], op: 'NAND' },
+    { a: ['3A', '9'], b: ['3B', '10'], y: ['3Y', '8'], op: 'NAND' },
+    { a: ['4A', '12'], b: ['4B', '13'], y: ['4Y', '11'], op: 'NAND' },
+  ],
+  'ic-74hc04': [
+    { a: ['1A', '1'], y: ['1Y', '2'], op: 'NOT' },
+    { a: ['2A', '3'], y: ['2Y', '4'], op: 'NOT' },
+    { a: ['3A', '5'], y: ['3Y', '6'], op: 'NOT' },
+    { a: ['4A', '9'], y: ['4Y', '8'], op: 'NOT' },
+    { a: ['5A', '11'], y: ['5Y', '10'], op: 'NOT' },
+    { a: ['6A', '13'], y: ['6Y', '12'], op: 'NOT' },
+  ],
+};
+
+const SHIFT_OUT_PINS: string[][] = [
+  ['QA', 'Q0', '15'],
+  ['QB', 'Q1', '1'],
+  ['QC', 'Q2', '2'],
+  ['QD', 'Q3', '3'],
+  ['QE', 'Q4', '4'],
+  ['QF', 'Q5', '5'],
+  ['QG', 'Q6', '6'],
+  ['QH', 'Q7', '7'],
+];
+
+export function stepDiscreteLogicAndTimers(
+  parts: PlacedComponent[],
+  netlist: NetlistResult,
+  pinVoltages: Map<string, number>,
+  dtSec: number,
+  persistentState: SolverPersistentState,
+  simTimeNs: number,
+  catalogMap?: ComponentCatalog,
+): Map<string, PinDriveSource> {
+  const out = new Map<string, PinDriveSource>();
+  const state = persistentState;
+
+  const readV = (partId: string, pinId: string | undefined): number => {
+    if (!pinId) return 0;
+    return pinVoltages.get(pinKey(partId, pinId)) ?? 0;
+  };
+
+  const drive = (
+    partId: string,
+    pin: ResolvedPin | undefined,
+    voltage: number,
+    resistanceOhm: number,
+    mode: PinDriveSource['mode'] = 'voltage',
+    label?: string,
+  ): void => {
+    if (!pin) return;
+    out.set(pinKey(partId, pin.id), {
+      voltage,
+      resistanceOhm,
+      mode,
+      label: label ?? `${partId}.${pin.id}`,
+    });
+  };
+
+  const voltageOf = (part: PlacedComponent, pins: ResolvedPin[], names: string[], fallback = 0): number => {
+    const p = findPin(pins, ...names);
+    if (!p) return fallback;
+    return pinVoltages.get(pinKey(part.id, p.id)) ?? fallback;
+  };
+
+  const pinOf = (pins: ResolvedPin[], names: string[]): ResolvedPin | undefined => findPin(pins, ...names);
+
+  const numState = (key: string, fallback: number): number => {
+    const value = state.logicStates.get(key);
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  };
+
+  void dtSec;
+  void simTimeNs;
+  void netlist;
+
+  for (const part of parts) {
+    const type = part.type.toLowerCase();
+    const pins = getPartPins(part, netlist, catalogMap);
+    const attrs = part.attrs ?? {};
+
+    /* ------------------------------- 555 -------------------------------- */
+    if (type === 'ic-555' || type === 'ne555' || type === 'lm555') {
+      step555(part, pins, attrs, readV, voltageOf, drive, numState, state);
+      continue;
+    }
+
+    /* ---------------------------- logic gates ---------------------------- */
+    if (GATE_LAYOUT[type]) {
+      const vcc = voltageOf(part, pins, ['VCC', 'VDD', '14', '8'], attrNumber(attrs, 'vcc', GATE_VCC));
+      if (vcc < 1) continue;
+      for (const channel of GATE_LAYOUT[type]) {
+        const aPin = pinOf(pins, channel.a);
+        const bPin = channel.b ? pinOf(pins, channel.b) : undefined;
+        const yPin = pinOf(pins, channel.y);
+        if (!yPin) continue;
+        const a = toLogic(readV(part.id, aPin?.id), vcc);
+        const b = channel.b ? toLogic(readV(part.id, bPin?.id), vcc) : undefined;
+        const y = evalGate(channel.op, a, b);
+        drive(part.id, yPin, y === 1 ? vcc : 0, GATE_ROUT, 'voltage', `${part.id}.${yPin.id}`);
+      }
+      continue;
+    }
+
+    /* ------------------------------ 74HC595 ------------------------------ */
+    if (type === 'ic-74hc595' || type === '74hc595') {
+      const vcc = voltageOf(part, pins, ['VCC', '16'], attrNumber(attrs, 'vcc', GATE_VCC));
+      if (vcc < 1) continue;
+
+      const ser = readV(part.id, pinOf(pins, ['SER', 'DS', 'SER_IN', '14'])?.id);
+      const srclkPin = pinOf(pins, ['SRCLK', 'SHCP', 'SH_CP', '11']);
+      const rclkPin = pinOf(pins, ['RCLK', 'STCP', 'ST_CP', '12']);
+      const oePin = pinOf(pins, ['OE', 'G', '13']);
+      const mrPin = pinOf(pins, ['SRCLR', 'MR', '10']);
+
+      const srclk = readV(part.id, srclkPin?.id) > vcc * 0.5 ? 1 : 0;
+      const rclk = readV(part.id, rclkPin?.id) > vcc * 0.5 ? 1 : 0;
+      const lastSh = numState(`${part.id}:lastSh`, srclk);
+      const lastSt = numState(`${part.id}:lastSt`, rclk);
+
+      let shift = numState(`${part.id}:shift`, 0) & 0xff;
+      let latch = numState(`${part.id}:latch`, 0) & 0xff;
+
+      if (mrPin && readV(part.id, mrPin.id) < vcc * 0.3) shift = 0;
+      if (lastSh === 0 && srclk === 1) {
+        shift = ((shift << 1) | (ser > vcc * 0.5 ? 1 : 0)) & 0xff;
+      }
+      if (lastSt === 0 && rclk === 1) latch = shift;
+
+      state.logicStates.set(`${part.id}:shift`, shift);
+      state.logicStates.set(`${part.id}:latch`, latch);
+      state.logicStates.set(`${part.id}:lastSh`, srclk);
+      state.logicStates.set(`${part.id}:lastSt`, rclk);
+
+      const outputEnabled = !oePin || readV(part.id, oePin.id) < vcc * 0.6;
+      for (let i = 0; i < 8; i++) {
+        const qPin = pinOf(pins, SHIFT_OUT_PINS[i]);
+        if (!qPin) continue;
+        const bit = (latch >> i) & 1;
+        if (!outputEnabled) {
+          drive(part.id, qPin, 0, 1e9, 'highz', `${part.id}.${qPin.id}`);
+        } else {
+          drive(part.id, qPin, bit ? vcc : 0, SHIFT_ROUT, 'voltage', `${part.id}.${qPin.id}`);
+        }
+      }
+      const qhSerial = pinOf(pins, ['QH_S', "QH'", 'QH_SER', '9']);
+      if (qhSerial) {
+        drive(part.id, qhSerial, ((shift >> 7) & 1) ? vcc : 0, SHIFT_ROUT, 'voltage');
+      }
+      continue;
+    }
+
+    /* ------------------------------ 74HC165 ------------------------------ */
+    if (type === 'ic-74hc165' || type === '74hc165') {
+      const vcc = voltageOf(part, pins, ['VCC', '16'], attrNumber(attrs, 'vcc', GATE_VCC));
+      if (vcc < 1) continue;
+
+      const shld = readV(part.id, pinOf(pins, ['SH_LD', 'SH/LD', 'PL', '1'])?.id);
+      const clkPin = pinOf(pins, ['CLK', 'CP', '2']);
+      const inhPin = pinOf(pins, ['CLK_INH', 'CE', '15']);
+      const ser = readV(part.id, pinOf(pins, ['SER', 'DS', '10'])?.id);
+
+      const clk = readV(part.id, clkPin?.id) > vcc * 0.5 ? 1 : 0;
+      const lastClk = numState(`${part.id}:lastClk165`, clk);
+      const inhibited = inhPin ? readV(part.id, inhPin.id) > vcc * 0.5 : false;
+
+      let reg = numState(`${part.id}:reg165`, 0) & 0xff;
+      if (shld < vcc * 0.3) {
+        let loaded = 0;
+        for (let i = 0; i < 8; i++) {
+          const dPin = pinOf(pins, [`D${i}`, String([11, 12, 13, 14, 4, 5, 6, 7][i])]);
+          if (dPin && readV(part.id, dPin.id) > vcc * 0.5) loaded |= 1 << i;
+        }
+        reg = loaded;
+      } else if (lastClk === 0 && clk === 1 && !inhibited) {
+        reg = ((reg << 1) | (ser > vcc * 0.5 ? 1 : 0)) & 0xff;
+      }
+
+      state.logicStates.set(`${part.id}:reg165`, reg);
+      state.logicStates.set(`${part.id}:lastClk165`, clk);
+
+      const qh = pinOf(pins, ['QH', 'Q7', '9']);
+      drive(part.id, qh, ((reg >> 7) & 1) ? vcc : 0, SHIFT_ROUT, 'voltage');
+      continue;
+    }
+
+    /* ----------------------------- transistors --------------------------- */
+    if (type === 'npn-2n2222' || type === 'npn-transistor' || type === 'pnp-2n2222') {
+      const bPin = pinOf(pins, ['B', 'BASE', '1']);
+      const cPin = pinOf(pins, ['C', 'COLLECTOR', '3']);
+      const ePin = pinOf(pins, ['E', 'EMITTER', '2']);
+      const vbe = readV(part.id, bPin?.id) - readV(part.id, ePin?.id);
+      const isPnp = type.startsWith('pnp');
+      const on = isPnp ? vbe < -0.65 : vbe > 0.65;
+      state.logicStates.set(`${part.id}:on`, on);
+      if (on && cPin) {
+        drive(
+          part.id,
+          cPin,
+          readV(part.id, ePin?.id),
+          NPN_RON,
+          'pulldown',
+          `${part.id}.${cPin.id} (sat)`,
+        );
+      }
+      continue;
+    }
+
+    if (type === 'nmos-irf540n' || type === 'nmos-transistor') {
+      const gPin = pinOf(pins, ['G', 'GATE', '1']);
+      const dPin = pinOf(pins, ['D', 'DRAIN', '2']);
+      const sPin = pinOf(pins, ['S', 'SOURCE', '3']);
+      const vgs = readV(part.id, gPin?.id) - readV(part.id, sPin?.id);
+      const on = vgs > 2.0;
+      state.logicStates.set(`${part.id}:on`, on);
+      if (on && dPin) {
+        drive(
+          part.id,
+          dPin,
+          readV(part.id, sPin?.id),
+          NMOS_RON,
+          'pulldown',
+          `${part.id}.${dPin.id} (Rds-on)`,
+        );
+      }
+      continue;
+    }
+
+    /* -------------------------------- relay ------------------------------ */
+    if (type === 'relay-1ch' || type === 'relay-4ch') {
+      const vcc = readV(part.id, pinOf(pins, ['VCC', '+'])?.id);
+      const gnd = readV(part.id, pinOf(pins, ['GND', '-'])?.id);
+      const coil = vcc - gnd;
+      const channels = type === 'relay-4ch' ? [1, 2, 3, 4] : [1];
+      for (const ch of channels) {
+        const suffix = type === 'relay-4ch' ? String(ch) : '';
+        const inPin = pinOf(pins, [`IN${suffix}`, 'IN', 'SIG']);
+        const inVoltage = readV(part.id, inPin?.id);
+        const activeLow = attrs.activeLow === true || attrs.activeLow === 'true';
+        const inputEnergized = activeLow ? inVoltage < 1.0 : inVoltage > 2.0;
+        const coilEnergized = coil > 3.5;
+        const closed = inputEnergized || coilEnergized;
+        state.logicStates.set(`${part.id}:relayClosed${suffix}`, closed);
+      }
+      continue;
+    }
+
+    /* --------------------------- level shifter --------------------------- */
+    if (type === 'level-shifter-4ch') {
+      const lvRail = voltageOf(part, pins, ['LV', 'LVCC', 'VCCA'], 3.3);
+      const hvRail = voltageOf(part, pins, ['HV', 'HVCC', 'VCCB'], 5);
+      for (const ch of [1, 2, 3, 4]) {
+        const lv = pinOf(pins, [`LV${ch}`, `A${ch}`]);
+        const hv = pinOf(pins, [`HV${ch}`, `B${ch}`]);
+        if (!lv || !hv) continue;
+        const lvV = readV(part.id, lv.id);
+        const hvV = readV(part.id, hv.id);
+        const level: Logic = toLogic(lvV, lvRail);
+        state.logicStates.set(`${part.id}:ch${ch}`, level);
+        if (lvV > lvRail * 0.6 && hvV < hvRail * 0.35) {
+          drive(part.id, hv, hvRail, 500, 'voltage', `${part.id}.${hv.id}`);
+        } else if (lvV < lvRail * 0.3 && hvV > hvRail * 0.6) {
+          drive(part.id, hv, 0, 500, 'voltage', `${part.id}.${hv.id}`);
+        }
+      }
+      continue;
+    }
+  }
+
+  return out;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 555 timer                                                                  */
+/* -------------------------------------------------------------------------- */
+
+function step555(
+  part: PlacedComponent,
+  pins: ResolvedPin[],
+  attrs: Record<string, string | number | boolean>,
+  readV: (partId: string, pinId: string | undefined) => number,
+  voltageOf: (part: PlacedComponent, pins: ResolvedPin[], names: string[], fallback?: number) => number,
+  drive: (
+    partId: string,
+    pin: ResolvedPin | undefined,
+    voltage: number,
+    resistanceOhm: number,
+    mode?: PinDriveSource['mode'],
+    label?: string,
+  ) => void,
+  numState: (key: string, fallback: number) => number,
+  state: SolverPersistentState,
+): void {
+  const vcc = voltageOf(part, pins, ['VCC', '8'], attrNumber(attrs, 'vcc', 5));
+  if (vcc < 1) return;
+
+  const trigPin = findPin(pins, 'TRIG', 'TR', '2');
+  const thresPin = findPin(pins, 'THRES', 'THR', '6');
+  const resetPin = findPin(pins, 'RESET', 'RST', '4');
+  const outPin = findPin(pins, 'OUT', 'Q', '3');
+  const dischPin = findPin(pins, 'DISCH', 'DIS', 'DISCHARGE', '7');
+
+  const trig = readV(part.id, trigPin?.id);
+  const thres = readV(part.id, thresPin?.id);
+  const reset = resetPin ? readV(part.id, resetPin.id) : vcc;
+
+  let flipFlop = state.logicStates.get(`${part.id}:ff`) === true;
+  void numState;
+
+  if (reset < 0.7) {
+    flipFlop = false;
+  } else if (trig < vcc / 3) {
+    flipFlop = true;
+  } else if (thres > (2 * vcc) / 3) {
+    flipFlop = false;
+  }
+
+  state.logicStates.set(`${part.id}:ff`, flipFlop);
+
+  // Output stage: high = VCC - 0.3 V, low = 0.1 V (push-pull, ~10 ohm)
+  drive(part.id, outPin, flipFlop ? Math.max(0, vcc - 0.3) : 0.1, TIMER_ROUT, 'voltage', `${part.id}.OUT`);
+
+  // Discharge transistor: open drain, pulls to GND when the flip-flop is low.
+  if (dischPin) {
+    if (!flipFlop) {
+      drive(part.id, dischPin, 0.05, TIMER_ROUT, 'pulldown', `${part.id}.DISCH`);
+    } else {
+      drive(part.id, dischPin, 0, 1e9, 'highz', `${part.id}.DISCH`);
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Logic helpers                                                              */
+/* -------------------------------------------------------------------------- */
+
+function toLogic(voltage: number, vcc: number): Logic {
+  if (voltage > vcc * 0.6) return 1;
+  if (voltage < vcc * 0.3) return 0;
+  return 'X';
+}
+
+function evalGate(op: GateChannel['op'], a: Logic, b?: Logic): Logic {
+  const av = a === 'X' ? 0 : a;
+  const bv = b === 'X' || b === undefined ? 0 : b;
+  switch (op) {
+    case 'AND':
+      return (av & bv) as Logic;
+    case 'OR':
+      return (av | bv) as Logic;
+    case 'XOR':
+      return (av ^ bv) as Logic;
+    case 'NAND':
+      return ((av & bv) ^ 1) as Logic;
+    case 'NOT':
+      return (av ^ 1) as Logic;
+    default:
+      return 0;
+  }
+}

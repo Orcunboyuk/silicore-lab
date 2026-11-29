@@ -1,0 +1,410 @@
+import type { ComponentRuntimeVisual, PlacedComponent } from '../../types/simulator';
+import {
+  type BusEnvironment,
+  PIN_CANDIDATES,
+  boolAttr,
+  clamp,
+  clampInt,
+  isPowered,
+  numericAttr,
+  resolvePin,
+  stringAttr,
+} from './ProtocolRecorder';
+
+/* ============================================================================
+ * SILICORE LAB — UART bus router + GPS / Bluetooth / GSM modules
+ * ==========================================================================*/
+
+export interface UartDeviceContext {
+  env: BusEnvironment;
+  nowNs: number;
+  ambientTempC: number;
+}
+
+export interface UartModuleModel {
+  readonly partId: string;
+  readonly kind: string;
+  reachable: boolean;
+  /** Feed received bytes/text; return response text to send back. */
+  receive(text: string, ctx: UartDeviceContext): string;
+  visual(): ComponentRuntimeVisual;
+}
+
+/* ----------------------------------------------------------------------------
+ * NMEA helpers
+ * --------------------------------------------------------------------------*/
+
+function nmeaChecksum(sentence: string): string {
+  // sentence without leading $ and trailing checksum
+  let c = 0;
+  for (let i = 0; i < sentence.length; i += 1) c ^= sentence.charCodeAt(i);
+  return c.toString(16).toUpperCase().padStart(2, '0');
+}
+
+function buildGpgga(lat: number, lon: number, altM: number, sats = 8): string {
+  const latDeg = Math.floor(Math.abs(lat));
+  const latMin = (Math.abs(lat) - latDeg) * 60;
+  const latStr = `${String(latDeg).padStart(2, '0')}${latMin.toFixed(4).padStart(7, '0')}`;
+  const latHem = lat >= 0 ? 'N' : 'S';
+  const lonDeg = Math.floor(Math.abs(lon));
+  const lonMin = (Math.abs(lon) - lonDeg) * 60;
+  const lonStr = `${String(lonDeg).padStart(3, '0')}${lonMin.toFixed(4).padStart(7, '0')}`;
+  const lonHem = lon >= 0 ? 'E' : 'W';
+  const time = '120000.00';
+  const body = `GPGGA,${time},${latStr},${latHem},${lonStr},${lonHem},1,${sats},1.0,${altM.toFixed(1)},M,0.0,M,,`;
+  return `$${body}*${nmeaChecksum(body)}`;
+}
+
+function buildGprmc(lat: number, lon: number, speedKnots = 0, courseDeg = 0): string {
+  const latDeg = Math.floor(Math.abs(lat));
+  const latMin = (Math.abs(lat) - latDeg) * 60;
+  const latStr = `${String(latDeg).padStart(2, '0')}${latMin.toFixed(4).padStart(7, '0')}`;
+  const latHem = lat >= 0 ? 'N' : 'S';
+  const lonDeg = Math.floor(Math.abs(lon));
+  const lonMin = (Math.abs(lon) - lonDeg) * 60;
+  const lonStr = `${String(lonDeg).padStart(3, '0')}${lonMin.toFixed(4).padStart(7, '0')}`;
+  const lonHem = lon >= 0 ? 'E' : 'W';
+  const time = '120000.00';
+  const date = '010126';
+  const body = `GPRMC,${time},A,${latStr},${latHem},${lonStr},${lonHem},${speedKnots.toFixed(2)},${courseDeg.toFixed(2)},${date},,`;
+  return `$${body}*${nmeaChecksum(body)}`;
+}
+
+/* ----------------------------------------------------------------------------
+* Module models
+* --------------------------------------------------------------------------*/
+
+class BaseUartModule implements UartModuleModel {
+  reachable = true;
+  constructor(
+    public readonly part: PlacedComponent,
+    protected readonly env: BusEnvironment,
+  ) {}
+  get partId(): string {
+    return this.part.id;
+  }
+  get kind(): string {
+    return 'generic';
+  }
+  receive(_text: string, _ctx: UartDeviceContext): string {
+    return '';
+  }
+  visual(): ComponentRuntimeVisual {
+    return { partId: this.part.id };
+  }
+  protected attrs(): Record<string, string | number | boolean> {
+    return this.part.attrs;
+  }
+}
+
+class GpsNeo6mModel extends BaseUartModule {
+  private lastEmitNs = -1;
+  get kind(): string {
+    return 'gps-neo6m';
+  }
+  receive(_text: string, _ctx: UartDeviceContext): string {
+    return '';
+  }
+  emit(ctx: UartDeviceContext): string {
+    const attrs = this.attrs();
+    const lat = numericAttr(attrs, 'latitude', 41.0082);
+    const lon = numericAttr(attrs, 'longitude', 28.9784);
+    const alt = numericAttr(attrs, 'altitude', 50);
+    const gga = buildGpgga(lat, lon, alt);
+    const rmc = buildGprmc(lat, lon, numericAttr(attrs, 'speedKnots', 0), numericAttr(attrs, 'course', 0));
+    return `${gga}\r\n${rmc}\r\n`;
+  }
+  visual(): ComponentRuntimeVisual {
+    const attrs = this.attrs();
+    return {
+      partId: this.part.id,
+      textOverlay: `GPS ${numericAttr(attrs, 'latitude', 41).toFixed(4)}, ${numericAttr(attrs, 'longitude', 29).toFixed(4)}`,
+    };
+  }
+}
+
+class Hc05Model extends BaseUartModule {
+  get kind(): string {
+    return 'hc05-bluetooth';
+  }
+  receive(text: string, _ctx: UartDeviceContext): string {
+    const t = text.trim().toUpperCase();
+    if (t === 'AT' || t.startsWith('AT\r') || t.startsWith('AT\n')) return 'OK\r\n';
+    if (t.startsWith('AT+NAME')) return 'OK\r\n';
+    if (t.startsWith('AT+PSWD')) return 'OK\r\n';
+    if (t.startsWith('AT+UART')) return 'OK\r\n';
+    if (t.startsWith('AT+VERSION')) return '+VERSION:HC05-v1\r\nOK\r\n';
+    if (t.length === 0) return '';
+    return 'ERROR\r\n';
+  }
+  visual(): ComponentRuntimeVisual {
+    return { partId: this.part.id, textOverlay: 'HC-05' };
+  }
+}
+
+class Sim800lModel extends BaseUartModule {
+  get kind(): string {
+    return 'sim800l';
+  }
+  receive(text: string, _ctx: UartDeviceContext): string {
+    const t = text.trim().toUpperCase();
+    if (t === 'AT') return 'OK\r\n';
+    if (t.startsWith('AT+CSQ')) return '+CSQ: 20,0\r\nOK\r\n';
+    if (t.startsWith('AT+CREG')) return '+CREG: 0,1\r\nOK\r\n';
+    if (t.startsWith('AT+CGATT')) return '+CGATT: 1\r\nOK\r\n';
+    if (t.startsWith('AT+CIPSTATUS')) return 'STATE: IP INITIAL\r\nOK\r\n';
+    if (t.startsWith('ATD') || t.startsWith('AT+DIAL')) return 'OK\r\nNO CARRIER\r\n';
+    if (t.startsWith('AT+CMGF')) return 'OK\r\n';
+    if (t.startsWith('AT+CMGS')) return '> \r\nOK\r\n';
+    if (t.startsWith('AT+SAPBR')) return 'OK\r\n';
+    if (t.startsWith('AT+HTTPINIT')) return 'OK\r\n';
+    if (t.startsWith('AT+HTTPPARA')) return 'OK\r\n';
+    if (t.startsWith('AT+HTTPACTION')) return '+HTTPACTION: 0,200,100\r\nOK\r\n';
+    if (t.startsWith('AT+HTTPREAD')) return '+HTTPREAD: 100\r\nOK\r\n';
+    if (t.startsWith('AT+HTTPTERM')) return 'OK\r\n';
+    if (t.length === 0) return '';
+    return 'ERROR\r\n';
+  }
+  visual(): ComponentRuntimeVisual {
+    return { partId: this.part.id, textOverlay: 'SIM800L' };
+  }
+}
+
+class GenericUartModule extends BaseUartModule {
+  get kind(): string {
+    return 'generic-uart';
+  }
+  receive(text: string, _ctx: UartDeviceContext): string {
+    return text; // echo
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * Classification
+ * --------------------------------------------------------------------------*/
+
+export function classifyUartModule(type: string): string | null {
+  const t = type.toLowerCase();
+  if (t.includes('gps') || t.includes('neo6') || t.includes('neo-6')) return 'gps-neo6m';
+  if (t.includes('hc05') || t.includes('hc-05') || t.includes('bluetooth')) return 'hc05-bluetooth';
+  if (t.includes('sim800') || t.includes('gsm')) return 'sim800l';
+  if (t.includes('uart') || t.includes('serial')) return 'generic-uart';
+  return null;
+}
+
+function createModel(kind: string, part: PlacedComponent, env: BusEnvironment): UartModuleModel {
+  switch (kind) {
+    case 'gps-neo6m':
+      return new GpsNeo6mModel(part, env);
+    case 'hc05-bluetooth':
+      return new Hc05Model(part, env);
+    case 'sim800l':
+      return new Sim800lModel(part, env);
+    default:
+      return new GenericUartModule(part, env);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * UartBusRouter
+ * --------------------------------------------------------------------------*/
+
+const MCU_TYPE_HINTS = [
+  'atmega', 'attiny', 'arduino', 'uno', 'nano', 'mega', 'esp32', 'esp8266',
+  'pico', 'rp2040', 'stm32', 'teensy', 'mcu',
+];
+
+export interface UartBusRouterOptions {
+  mcuPartIds?: string[];
+}
+
+export class UartBusRouter {
+  private readonly modules: UartModuleModel[] = [];
+  private readonly mcuPartIds: string[];
+  private readonly rxBuffers = new Map<string, string>();
+  private readonly runtimes = new Map<string, { pushSerialRx(text: string): void }>();
+  private lastGpsEmitNs = new Map<string, number>();
+
+  constructor(
+    readonly env: BusEnvironment,
+    options: UartBusRouterOptions = {},
+  ) {
+    this.mcuPartIds = options.mcuPartIds ?? [];
+    this.rebuild();
+  }
+
+  rebuild(): void {
+    this.modules.length = 0;
+    for (const part of this.env.components) {
+      const kind = classifyUartModule(part.type);
+      if (kind === null) continue;
+      if (MCU_TYPE_HINTS.some((h) => part.type.toLowerCase().includes(h))) continue;
+      const model = createModel(kind, part, this.env);
+      model.reachable = isPowered(this.env, part.id);
+      this.modules.push(model);
+    }
+    for (const id of this.mcuPartIds) {
+      if (!this.rxBuffers.has(id)) this.rxBuffers.set(id, '');
+    }
+  }
+
+  registerRuntime(mcuPartId: string, runtime: { pushSerialRx(text: string): void }): void {
+    this.runtimes.set(mcuPartId, runtime);
+    if (!this.rxBuffers.has(mcuPartId)) this.rxBuffers.set(mcuPartId, '');
+  }
+
+  private context(): UartDeviceContext {
+    return { env: this.env, nowNs: this.env.nowNs(), ambientTempC: this.env.ambientTempC() };
+  }
+
+  private mcuTxNet(mcuPartId: string, txPin: string): string | undefined {
+    return this.env.netlist.netOf(mcuPartId, txPin);
+  }
+
+  private mcuRxNet(mcuPartId: string, rxPin: string): string | undefined {
+    return this.env.netlist.netOf(mcuPartId, rxPin);
+  }
+
+  /** Resolve RX pin for an MCU. */
+  private rxPinOf(mcuPartId: string): string | undefined {
+    return resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.rx]);
+  }
+
+  private txPinOf(mcuPartId: string): string | undefined {
+    return resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.tx]);
+  }
+
+  /** Called when an MCU transmits serial text. Routes to connected MCUs/modules. */
+  sendFromMcu(mcuPartId: string, text: string): void {
+    const now = this.env.nowNs();
+    const txPin = this.txPinOf(mcuPartId);
+    const txNet = txPin !== undefined ? this.mcuTxNet(mcuPartId, txPin) : undefined;
+
+    // Log UART frame
+    this.env.recorder.recordUart({
+      startNs: now,
+      endNs: now + text.length * 1000,
+      text,
+      dir: 'tx',
+      baud: 9600,
+    });
+
+    // Route to other MCUs whose RX net matches txNet
+    for (const otherId of this.mcuPartIds) {
+      if (otherId === mcuPartId) continue;
+      const otherRxPin = this.rxPinOf(otherId);
+      if (otherRxPin === undefined) continue;
+      const otherRxNet = this.mcuRxNet(otherId, otherRxPin);
+      if (txNet !== undefined && otherRxNet !== undefined && txNet === otherRxNet) {
+        const rt = this.runtimes.get(otherId);
+        if (rt) rt.pushSerialRx(text);
+        const buf = this.rxBuffers.get(otherId) ?? '';
+        this.rxBuffers.set(otherId, buf + text);
+      }
+    }
+
+    // Route to modules connected to txNet
+    for (const mod of this.modules) {
+      // module RX pin net matches txNet
+      const modRxPin = resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.rx]);
+      // modules often use TX/RX; try both
+      const candidates = [modRxPin, resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.tx])].filter(
+        (p): p is string => p !== undefined,
+      );
+      let connected = false;
+      for (const p of candidates) {
+        const n = this.env.netlist.netOf(mod.partId, p);
+        if (txNet !== undefined && n !== undefined && n === txNet) {
+          connected = true;
+          break;
+        }
+      }
+      if (!connected) continue;
+      if (!mod.reachable) continue;
+      const ctx = this.context();
+      const response = mod.receive(text, ctx);
+      if (response.length > 0) {
+        // route response back to mcuPartId RX
+        const rt = this.runtimes.get(mcuPartId);
+        if (rt) rt.pushSerialRx(response);
+        const buf = this.rxBuffers.get(mcuPartId) ?? '';
+        this.rxBuffers.set(mcuPartId, buf + response);
+        this.env.recorder.recordUart({
+          startNs: now,
+          endNs: now + response.length * 1000,
+          text: response,
+          dir: 'rx',
+          baud: 9600,
+        });
+      }
+    }
+  }
+
+  /** Periodic tick: emit GPS NMEA to connected MCUs. */
+  tick(nowNs: number, _dtNs: number): void {
+    for (const mod of this.modules) {
+      if (!(mod instanceof GpsNeo6mModel)) continue;
+      if (!mod.reachable) continue;
+      const last = this.lastGpsEmitNs.get(mod.partId) ?? 0;
+      // emit every ~1s
+      if (nowNs - last < 1e9) continue;
+      this.lastGpsEmitNs.set(mod.partId, nowNs);
+
+      // find connected MCUs: module TX net matches MCU RX net
+      const modTxPin = resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.tx]);
+      const modTxNet = modTxPin !== undefined ? this.env.netlist.netOf(mod.partId, modTxPin) : undefined;
+      const ctx = this.context();
+      const sentence = mod.emit(ctx);
+      for (const mcuId of this.mcuPartIds) {
+        const rxPin = this.rxPinOf(mcuId);
+        if (rxPin === undefined) continue;
+        const rxNet = this.mcuRxNet(mcuId, rxPin);
+        if (modTxNet !== undefined && rxNet !== undefined && modTxNet === rxNet) {
+          const rt = this.runtimes.get(mcuId);
+          if (rt) rt.pushSerialRx(sentence);
+          const buf = this.rxBuffers.get(mcuId) ?? '';
+          this.rxBuffers.set(mcuId, buf + sentence);
+        }
+      }
+    }
+  }
+
+  available(mcuPartId: string): number {
+    return (this.rxBuffers.get(mcuPartId) ?? '').length;
+  }
+
+  read(mcuPartId: string): number {
+    const buf = this.rxBuffers.get(mcuPartId) ?? '';
+    if (buf.length === 0) return -1;
+    const code = buf.charCodeAt(0);
+    this.rxBuffers.set(mcuPartId, buf.slice(1));
+    return code;
+  }
+
+  get modulesList(): readonly UartModuleModel[] {
+    return this.modules;
+  }
+
+  visuals(): Map<string, ComponentRuntimeVisual> {
+    const out = new Map<string, ComponentRuntimeVisual>();
+    for (const mod of this.modules) {
+      if (!mod.reachable) continue;
+      out.set(mod.partId, mod.visual());
+    }
+    return out;
+  }
+
+  setAttribute(partId: string, key: string, value: string | number | boolean): void {
+    const part = this.env.components.find((p) => p.id === partId);
+    if (part) part.attrs[key] = value;
+  }
+}
+
+// expose GpsNeo6mModel for instanceof
+export { GpsNeo6mModel };
+
+// helper numericAttr already imported
+function numericAttrSafe(env: BusEnvironment, attrs: Record<string, string | number | boolean>, key: string, fallback: number): number {
+  return numericAttr(attrs, key, fallback);
+}
+void numericAttrSafe;
