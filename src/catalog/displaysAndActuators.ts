@@ -53,9 +53,9 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
 
   mk('led-bargraph', 'LED Bargraph 10', 'Bargraph', 'display', 160, 40, [...Array.from({length:10},(_,i)=>pin(`A${i+1}`, `A${i+1}`, 10 + i*14, 0, 'passive')), pin('COM','COM', 80, 40, 'gnd')], [], ['led', 'bargraph'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 200 }),
 
-  mk('seven-seg-1', '7-Segment (1 digit)', '7-Seg', 'display', 80, 80, sevSegPins(), [], ['display', '7seg'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 20 }),
+  mk('seven-seg-1', '7-Segment (1 digit)', '7-Seg', 'display', 150, 80, sevSegPins(), [], ['display', '7seg'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 20 }),
 
-  mk('seven-seg-4', '7-Segment 4-digit', '7-Seg 4', 'display', 160, 80, [...Array.from({length:4},(_,i)=>pin(`D${i+1}`, `D${i+1}`, 10 + i*30, 0, 'gpio')), pin('A','A', 130, 0, 'gpio'), pin('B','B', 150, 0, 'gpio'), pin('C','C', 170, 0, 'gpio'), pin('D','D', 190, 0, 'gpio'), pin('E','E', 210, 0, 'gpio'), pin('F','F', 230, 0, 'gpio'), pin('G','G', 250, 0, 'gpio'), pin('DP','DP', 270, 0, 'gpio'), pin('COM','COM', 140, 80, 'power')], [], ['display', '7seg'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 80 }),
+  mk('seven-seg-4', '7-Segment 4-digit', '7-Seg 4', 'display', 280, 80, [...Array.from({length:4},(_,i)=>pin(`D${i+1}`, `D${i+1}`, 10 + i*30, 0, 'gpio')), pin('A','A', 130, 0, 'gpio'), pin('B','B', 150, 0, 'gpio'), pin('C','C', 170, 0, 'gpio'), pin('D','D', 190, 0, 'gpio'), pin('E','E', 210, 0, 'gpio'), pin('F','F', 230, 0, 'gpio'), pin('G','G', 250, 0, 'gpio'), pin('DP','DP', 270, 0, 'gpio'), pin('COM','COM', 140, 80, 'power')], [], ['display', '7seg'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 80 }),
 
   mk('tm1637', 'TM1637 4-Digit Module', 'TM1637', 'display', 140, 60, [pin('CLK','CLK', 20, 0, 'gpio'), pin('DIO','DIO', 50, 0, 'gpio'), pin('VCC','VCC', 80, 0, 'power'), pin('GND','GND', 110, 0, 'gnd')], [], ['display', 'tm1637'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 80 }),
 
@@ -75,11 +75,11 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
 
   mk('oled-ssd1306', 'OLED SSD1306 128x64', 'OLED', 'display', 140, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['display', 'oled', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 20, i2cDefaultAddr: 0x3C }),
 
-  mk('tft-ili9341', 'TFT ILI9341 2.4"', 'TFT', 'display', 200, 160, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('RESET','RESET', 110, 0, 'gpio'), pin('DC','DC', 140, 0, 'gpio'), pin('MOSI','MOSI', 170, 0, 'spi_mosi'), pin('SCK','SCK', 200, 0, 'spi_sck'), pin('MISO','MISO', 230, 0, 'spi_miso'), pin('LED','LED', 260, 0, 'gpio')], [], ['display', 'tft', 'spi'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 80 }),
+  mk('tft-ili9341', 'TFT ILI9341 2.4"', 'TFT', 'display', 280, 160, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('RESET','RESET', 110, 0, 'gpio'), pin('DC','DC', 140, 0, 'gpio'), pin('MOSI','MOSI', 170, 0, 'spi_mosi'), pin('SCK','SCK', 200, 0, 'spi_sck'), pin('MISO','MISO', 230, 0, 'spi_miso'), pin('LED','LED', 260, 0, 'gpio')], [], ['display', 'tft', 'spi'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 80 }),
 
-  mk('max7219-matrix', 'MAX7219 Matrix 8x8', 'MAX7219', 'display', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('DIN','DIN', 80, 0, 'spi_mosi'), pin('CS','CS', 110, 0, 'spi_cs'), pin('CLK','CLK', 140, 0, 'spi_sck')], [], ['display', 'matrix', 'spi'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 300 }),
+  mk('max7219-matrix', 'MAX7219 Matrix 8x8', 'MAX7219', 'display', 160, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('DIN','DIN', 80, 0, 'spi_mosi'), pin('CS','CS', 110, 0, 'spi_cs'), pin('CLK','CLK', 140, 0, 'spi_sck')], [], ['display', 'matrix', 'spi'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 300 }),
 
-  mk('epaper-29', 'E-Paper 2.9"', 'E-Paper', 'display', 180, 120, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('DC','DC', 110, 0, 'gpio'), pin('RESET','RESET', 140, 0, 'gpio'), pin('BUSY','BUSY', 170, 0, 'gpio'), pin('SCK','SCK', 200, 0, 'spi_sck'), pin('MOSI','MOSI', 230, 0, 'spi_mosi')], [], ['display', 'epaper', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.6, typicalCurrentMa: 8 }),
+  mk('epaper-29', 'E-Paper 2.9"', 'E-Paper', 'display', 250, 120, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('DC','DC', 110, 0, 'gpio'), pin('RESET','RESET', 140, 0, 'gpio'), pin('BUSY','BUSY', 170, 0, 'gpio'), pin('SCK','SCK', 200, 0, 'spi_sck'), pin('MOSI','MOSI', 230, 0, 'spi_mosi')], [], ['display', 'epaper', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.6, typicalCurrentMa: 8 }),
 
   // Inputs
   mk('pushbutton', 'Push Button', 'Button', 'input', 60, 40, [pin('A','A', 10, 0, 'passive'), pin('B','B', 50, 0, 'passive')], [], ['input', 'button'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0 }),
@@ -127,7 +127,7 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
     { key: 'angle', labelTr: 'Açı', labelEn: 'Angle', kind: 'slider', min: 0, max: 180, step: 1, unit: '°', defaultValue: 90 },
   ], ['actuator', 'servo'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 500 }),
 
-  mk('stepper-28byj', 'Stepper 28BYJ-48 (ULN2003)', '28BYJ-48', 'actuator', 120, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 90, 0, 'gpio'), pin('IN3','IN3', 110, 0, 'gpio'), pin('IN4','IN4', 130, 0, 'gpio')], [], ['actuator', 'stepper'], { nominalVoltage: 5, maxVoltage: 12, typicalCurrentMa: 240 }),
+  mk('stepper-28byj', 'Stepper 28BYJ-48 (ULN2003)', '28BYJ-48', 'actuator', 140, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 90, 0, 'gpio'), pin('IN3','IN3', 110, 0, 'gpio'), pin('IN4','IN4', 130, 0, 'gpio')], [], ['actuator', 'stepper'], { nominalVoltage: 5, maxVoltage: 12, typicalCurrentMa: 240 }),
 
   mk('stepper-nema17-a4988', 'NEMA17 + A4988', 'NEMA17', 'actuator', 140, 100, [pin('VMOT','VMOT', 10, 0, 'power'), pin('GNDM','GNDM', 40, 0, 'gnd'), pin('VDD','VDD', 70, 0, 'power'), pin('GND','GND', 100, 0, 'gnd'), pin('STEP','STEP', 10, 100, 'gpio'), pin('DIR','DIR', 40, 100, 'gpio'), pin('ENABLE','ENABLE', 70, 100, 'gpio'), pin('MS1','MS1', 100, 100, 'gpio'), pin('MS2','MS2', 130, 100, 'gpio')], [
     { key: 'microstep', labelTr: 'Mikro adım', labelEn: 'Microstep', kind: 'select', defaultValue: '1', options: [{value:'1',label:'1'},{value:'2',label:'1/2'},{value:'4',label:'1/4'},{value:'8',label:'1/8'},{value:'16',label:'1/16'}] },
@@ -142,7 +142,7 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
     { key: 'freqHz', labelTr: 'Frekans', labelEn: 'Freq', kind: 'slider', min: 0, max: 4000, step: 1, unit: 'Hz', defaultValue: 1000 },
   ], ['actuator', 'buzzer'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 30 }),
 
-  mk('relay-1ch', 'Relay 1-Channel', 'Relay 1ch', 'actuator', 100, 70, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('IN','IN', 50, 0, 'gpio'), pin('COM','COM', 70, 70, 'passive'), pin('NO','NO', 90, 70, 'passive'), pin('NC','NC', 110, 70, 'passive')], [
+  mk('relay-1ch', 'Relay 1-Channel', 'Relay 1ch', 'actuator', 120, 70, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 30, 0, 'gnd'), pin('IN','IN', 50, 0, 'gpio'), pin('COM','COM', 70, 70, 'passive'), pin('NO','NO', 90, 70, 'passive'), pin('NC','NC', 110, 70, 'passive')], [
     { key: 'closed', labelTr: 'Kapalı', labelEn: 'Closed', kind: 'toggle', defaultValue: false },
   ], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 70 }),
 
@@ -171,9 +171,9 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
 
   mk('at24c256-eeprom', 'AT24C256 EEPROM', 'EEPROM', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('WP','WP', 20, 80, 'gpio'), pin('A0','A0', 50, 80, 'gpio'), pin('A1','A1', 80, 80, 'gpio'), pin('A2','A2', 110, 80, 'gpio')], [], ['comm', 'eeprom', 'i2c'], { nominalVoltage: 5, maxVoltage: 5.5, typicalCurrentMa: 3, i2cDefaultAddr: 0x50 }),
 
-  mk('ads1115', 'ADS1115 16-bit ADC', 'ADS1115', 'comm', 120, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('ADDR','ADDR', 20, 90, 'gpio'), pin('ALRT','ALRT', 50, 90, 'gpio'), pin('A0','A0', 80, 90, 'analog'), pin('A1','A1', 110, 90, 'analog'), pin('A2','A2', 140, 90, 'analog'), pin('A3','A3', 170, 90, 'analog')], [], ['comm', 'adc', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.2, i2cDefaultAddr: 0x48 }),
+  mk('ads1115', 'ADS1115 16-bit ADC', 'ADS1115', 'comm', 190, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('ADDR','ADDR', 20, 90, 'gpio'), pin('ALRT','ALRT', 50, 90, 'gpio'), pin('A0','A0', 80, 90, 'analog'), pin('A1','A1', 110, 90, 'analog'), pin('A2','A2', 140, 90, 'analog'), pin('A3','A3', 170, 90, 'analog')], [], ['comm', 'adc', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.2, i2cDefaultAddr: 0x48 }),
 
-  mk('mcp4725', 'MCP4725 DAC', 'MCP4725', 'comm', 100, 70, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['comm', 'dac', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.4, i2cDefaultAddr: 0x62 }),
+  mk('mcp4725', 'MCP4725 DAC', 'MCP4725', 'comm', 130, 70, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['comm', 'dac', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.4, i2cDefaultAddr: 0x62 }),
 
   mk('pca9685', 'PCA9685 16-ch PWM', 'PCA9685', 'comm', 140, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('V+','V+', 20, 80, 'power'), pin('OE','OE', 50, 80, 'gpio')], [], ['comm', 'pwm', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 10, i2cDefaultAddr: 0x40 }),
 
