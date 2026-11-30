@@ -102,7 +102,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         {props.onToggleLeftPanel && (
           <button
             type="button"
-            className={`wb-btn ${leftPanelOpen ? 'wb-btn-active' : ''}`}
+            className={`wb-btn wb-hide-sm ${leftPanelOpen ? 'wb-btn-active' : ''}`}
             data-testid="btn-toggle-palette"
             title={lang === 'tr' ? 'Bileşen Panelini Aç/Kapat' : 'Toggle Component Palette'}
             onClick={props.onToggleLeftPanel}
@@ -121,17 +121,17 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
             <rect x="5" y="5" width="6" height="6" fill="var(--accent-copper)" />
             <path d="M5,0 V2 M11,0 V2 M5,14 V16 M11,14 V16 M0,5 H2 M0,11 H2 M14,5 H16 M14,11 H16" stroke="var(--ink-secondary)" strokeWidth="1.3" />
           </svg>
-          <span>SILICORE</span>
+          <span className="wb-brand-text">SILICORE</span>
         </div>
 
         <button
           type="button"
-          className="wb-btn"
+          className="wb-btn wb-tpl-picker-btn"
           data-testid="btn-templates"
           onClick={props.onOpenTemplates}
           title={activeTemplateTitle}
         >
-          <span style={{ maxWidth: 102, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span className="wb-tpl-title">
             {activeTemplateTitle}
           </span>
           <span style={{ opacity: 0.65, fontSize: 10 }}>▾</span>
@@ -139,14 +139,14 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
 
         <button
           type="button"
-          className="wb-btn"
+          className="wb-btn wb-hide-sm"
           data-testid="btn-autograder"
           onClick={props.onOpenGrader}
         >
           Grader
         </button>
 
-        <div className="wb-popover-wrap">
+        <div className="wb-popover-wrap wb-hide-sm">
           <button
             type="button"
             className={`wb-btn ${openMenu === 'file' ? 'wb-btn-active' : ''}`}
@@ -239,16 +239,16 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         >
           {t.stop}
         </button>
-        <button type="button" className="wb-btn" data-testid="btn-sim-step" onClick={props.onStep}>
+        <button type="button" className="wb-btn wb-hide-md" data-testid="btn-sim-step" onClick={props.onStep}>
           {t.step}
         </button>
-        <button type="button" className="wb-btn" data-testid="btn-sim-reset" onClick={props.onReset}>
+        <button type="button" className="wb-btn wb-hide-sm" data-testid="btn-sim-reset" onClick={props.onReset}>
           {t.reset}
         </button>
 
         <select
           aria-label={t.speed}
-          className="wb-select"
+          className="wb-select wb-hide-md"
           style={{ height: 27, padding: '0 4px', fontSize: 11.5 }}
           value={speedMultiplier}
           onChange={(e) => props.onSpeedChange(Number(e.target.value))}
@@ -263,7 +263,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         {props.onUndo && (
           <button
             type="button"
-            className="wb-btn"
+            className="wb-btn wb-hide-md"
             data-testid="btn-undo"
             disabled={!canUndo}
             onClick={props.onUndo}
@@ -278,7 +278,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         {props.onRedo && (
           <button
             type="button"
-            className="wb-btn"
+            className="wb-btn wb-hide-md"
             data-testid="btn-redo"
             disabled={!canRedo}
             onClick={props.onRedo}
@@ -296,7 +296,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
       <div className="wb-topbar-group">
         <button
           type="button"
-          className={`wb-btn ${toolMode === 'select' ? 'wb-btn-active' : ''}`}
+          className={`wb-btn wb-hide-md ${toolMode === 'select' ? 'wb-btn-active' : ''}`}
           title={t.selectTool}
           onClick={() => props.onSetToolMode('select')}
         >
@@ -304,7 +304,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         </button>
         <button
           type="button"
-          className={`wb-btn ${toolMode === 'dmm' ? 'wb-btn-active' : ''}`}
+          className={`wb-btn wb-hide-sm ${toolMode === 'dmm' ? 'wb-btn-active' : ''}`}
           data-testid="btn-dmm-tool"
           title={t.dmmTool}
           onClick={() => props.onSetToolMode(toolMode === 'dmm' ? 'select' : 'dmm')}
@@ -312,7 +312,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           DMM
         </button>
 
-        <div className="wb-popover-wrap">
+        <div className="wb-popover-wrap wb-hide-sm">
           <button
             type="button"
             className="wb-btn"
@@ -354,7 +354,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
 
         <button
           type="button"
-          className="wb-btn"
+          className="wb-btn wb-hide-md"
           disabled={!canRotateOrDelete}
           onClick={props.onRotateSelected}
           title={t.rotate}
@@ -363,7 +363,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         </button>
         <button
           type="button"
-          className="wb-btn"
+          className="wb-btn wb-hide-md"
           disabled={!canRotateOrDelete}
           onClick={props.onDeleteSelected}
           title={t.delete}
@@ -382,6 +382,59 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           </button>
           {openMenu === 'prefs' && (
             <div className="wb-popover-menu" style={{ minWidth: 215 }}>
+              <button
+                type="button"
+                className="wb-popover-item wb-show-sm"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onReset();
+                }}
+              >
+                <span>{t.reset}</span>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item wb-show-sm"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onSetToolMode(toolMode === 'dmm' ? 'select' : 'dmm');
+                }}
+              >
+                <span>{t.dmmTool}</span>
+                <strong className="mono">{toolMode === 'dmm' ? 'ON' : 'OFF'}</strong>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item wb-show-sm"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onOpenGrader();
+                }}
+              >
+                <span>Grader</span>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item wb-show-sm"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onExportJson();
+                }}
+              >
+                <span>{t.exportDiagram}</span>
+                <span className="mono" style={{ opacity: 0.6 }}>.json</span>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item wb-show-sm"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onExportSvg();
+                }}
+              >
+                <span>{lang === 'tr' ? 'Şema Dışa Aktar' : 'Export Schematic'}</span>
+                <span className="mono" style={{ opacity: 0.6 }}>.svg</span>
+              </button>
               <button
                 type="button"
                 className="wb-popover-item"

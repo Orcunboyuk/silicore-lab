@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CATALOG_MAP } from '../../catalog';
 import type { Lang } from '../../i18n';
 import type { PlacedComponent, SimStateSnapshot } from '../../types/simulator';
@@ -72,6 +72,7 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
 }) => {
   const [batteryMah, setBatteryMah] = useState(2200);
   const [ercFilter, setErcFilter] = useState<'all' | 'error' | 'warning'>('all');
+  const [peaks, setPeaks] = useState<{ maxMa: number; maxMw: number }>({ maxMa: 0, maxMw: 0 });
 
   const branches = useMemo(() => {
     if (!snapshot) return [];
@@ -83,6 +84,37 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
   const totalMa = snapshot?.totalCurrentMa ?? 0;
   const totalMw = snapshot?.totalPowerMw ?? 0;
   const runtimeHours = totalMa > 0.1 ? batteryMah / totalMa : Infinity;
+
+  const hasExternalPsu = useMemo(
+    () => parts.some((p) => /^(bench-psu|power-supply|battery-9v|battery-12v|battery-lipo)/i.test(p.type)),
+    [parts],
+  );
+  const railBudgetMa = hasExternalPsu ? 2000 : 500;
+  const railLoadPct = Math.min(100, (totalMa / railBudgetMa) * 100);
+  const railBarColor =
+    totalMa > railBudgetMa
+      ? 'var(--accent-danger)'
+      : railLoadPct > 70
+        ? 'var(--accent-warn)'
+        : 'var(--accent-signal)';
+
+  const hotOrBurned = useMemo(
+    () => branches.filter((b) => b.burnedOut || b.stressed || b.tempC >= 80),
+    [branches],
+  );
+
+  useEffect(() => {
+    if ((snapshot?.simTimeNs ?? 0) === 0) {
+      setPeaks({ maxMa: totalMa, maxMw: totalMw });
+      return;
+    }
+    setPeaks((prev) => {
+      const nextMa = Math.max(prev.maxMa, totalMa);
+      const nextMw = Math.max(prev.maxMw, totalMw);
+      if (nextMa === prev.maxMa && nextMw === prev.maxMw) return prev;
+      return { maxMa: nextMa, maxMw: nextMw };
+    });
+  }, [snapshot?.simTimeNs, totalMa, totalMw]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
@@ -141,6 +173,96 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Power Rail Budget & Peak Load Meter */}
+      <div
+        data-testid="power-rail-meter"
+        style={{
+          padding: '6px 8px',
+          borderBottom: '1px solid var(--border-hairline)',
+          background: 'var(--bg-well)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 4,
+          fontSize: 10.5,
+          fontFamily: 'var(--font-mono)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+          <span>
+            {hasExternalPsu
+              ? lang === 'tr'
+                ? 'Harici Kaynak Limiti'
+                : 'External Supply Budget'
+              : lang === 'tr'
+                ? 'USB 5V Hat Limiti'
+                : 'USB 5V Rail Budget'}
+            :{' '}
+            <strong style={{ color: railBarColor }}>
+              {totalMa.toFixed(1)} / {railBudgetMa} mA ({((totalMa / railBudgetMa) * 100).toFixed(0)}%)
+            </strong>
+          </span>
+          <span style={{ color: 'var(--ink-secondary)' }}>
+            Peak: {peaks.maxMa.toFixed(1)} mA · {peaks.maxMw.toFixed(0)} mW
+          </span>
+        </div>
+        <div
+          style={{
+            height: 5,
+            width: '100%',
+            borderRadius: 3,
+            background: 'var(--bg-elevated)',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${railLoadPct}%`,
+              height: '100%',
+              background: railBarColor,
+              transition: 'width 140ms ease',
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Thermal / Overcurrent Alert Strip */}
+      {hotOrBurned.length > 0 && (
+        <div
+          data-testid="overcurrent-alert-banner"
+          style={{
+            padding: '5px 8px',
+            borderBottom: '1px solid var(--border-hairline)',
+            background: 'var(--accent-danger-dim)',
+            color: 'var(--accent-danger)',
+            fontSize: 11,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <strong>
+            {lang === 'tr' ? 'Aşırı Akım / Isınma:' : 'Overcurrent / Thermal Alert:'}
+          </strong>
+          {hotOrBurned.map((b) => (
+            <button
+              key={b.partId}
+              type="button"
+              className="wb-mini-btn"
+              style={{
+                borderColor: 'var(--accent-danger)',
+                color: 'var(--accent-danger)',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 10,
+              }}
+              onClick={() => onSelectPart(b.partId)}
+            >
+              {b.partId} ({b.currentMa.toFixed(1)}mA · {b.tempC.toFixed(0)}°C)
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* ERC Diagnostics */}
       <div className="wb-section-head" style={{ padding: '4px 8px' }}>
@@ -235,42 +357,51 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
       </div>
 
       {/* Component Power & Thermal Table */}
-      <table className="wb-table">
-        <thead>
-          <tr>
-            <th>Part</th>
-            <th>I (mA)</th>
-            <th>P (mW)</th>
-            <th>Temp (°C)</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {branches.map((b) => (
-            <tr
-              key={b.partId}
-              style={{ cursor: 'pointer' }}
-              onClick={() => onSelectPart(b.partId)}
-            >
-              <td style={{ fontWeight: 700 }}>{b.partId}</td>
-              <td>{b.currentMa.toFixed(2)}</td>
-              <td>{b.powerMw.toFixed(2)}</td>
-              <td>{b.tempC.toFixed(1)}°C</td>
-              <td
-                style={{
-                  color: b.burnedOut
-                    ? 'var(--accent-danger)'
-                    : b.stressed
-                      ? 'var(--accent-warn)'
-                      : 'var(--accent-signal)',
-                }}
-              >
-                {b.burnedOut ? b.reason || 'BURNED' : b.stressed ? 'STRESSED' : 'OK'}
-              </td>
+      <div className="wb-table-wrap">
+        <table className="wb-table">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>I (mA)</th>
+              <th>P (mW)</th>
+              <th>Temp (°C)</th>
+              <th>Status</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {branches.map((b) => (
+              <tr
+                key={b.partId}
+                style={{ cursor: 'pointer' }}
+                onClick={() => onSelectPart(b.partId)}
+              >
+                <td style={{ fontWeight: 700 }}>{b.partId}</td>
+                <td>{b.currentMa.toFixed(2)}</td>
+                <td>{b.powerMw.toFixed(2)}</td>
+                <td>{b.tempC.toFixed(1)}°C</td>
+                <td
+                  style={{
+                    color: b.burnedOut
+                      ? 'var(--accent-danger)'
+                      : b.stressed || b.tempC >= 80
+                        ? 'var(--accent-warn)'
+                        : 'var(--accent-signal)',
+                    fontWeight: b.burnedOut || b.stressed ? 700 : 500,
+                  }}
+                >
+                  {b.burnedOut
+                    ? b.reason || 'BURNED'
+                    : b.stressed
+                      ? 'OVERLOAD'
+                      : b.tempC >= 80
+                        ? 'HOT'
+                        : 'OK'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };

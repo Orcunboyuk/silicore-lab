@@ -1176,6 +1176,7 @@ export class CircuitSolver {
         }
 
         case 'capacitor':
+        case 'capacitor-ceramic':
         case 'capacitor-electrolytic': {
           let c = attrNumber(attrs, 'capacitance', NaN);
           if (!Number.isFinite(c)) c = attrNumber(attrs, 'capacitanceF', NaN);

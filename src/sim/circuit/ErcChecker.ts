@@ -11,6 +11,8 @@
  *   ERC005  missing common ground between MCU and external supply
  *   ERC006  two outputs driving the same net with opposite levels
  *   ERC007  reversed polarized capacitor / reversed LED
+ *   ERC008  component overcurrent, overpower or thermal overload / burnout
+ *   ERC009  USB / power rail or MCU current budget exceeded
  */
 
 import type { ComponentDefinition } from '../../types/catalog';
@@ -80,6 +82,8 @@ export function runErcCheck(
   checkCommonGround(ctx, partMap);
   checkOutputConflicts(ctx);
   checkPolarity(ctx, partMap);
+  checkOvercurrentAndThermal(ctx, partMap);
+  checkPowerBudgets(ctx);
 
   return ctx.out;
 }
@@ -386,6 +390,99 @@ function checkPolarity(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
     }
   }
   void partMap;
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC008 — component overcurrent, overpower & thermal burnout                */
+/* -------------------------------------------------------------------------- */
+
+function checkOvercurrentAndThermal(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
+  const alreadyFlaggedLed = new Set(
+    ctx.out.filter((d) => d.code === 'ERC002').flatMap((d) => d.partIds),
+  );
+
+  for (const [partId, branch] of ctx.result.branches) {
+    const part = partMap.get(partId);
+    if (!part) continue;
+    if (alreadyFlaggedLed.has(partId) && !branch.burnedOut) continue;
+
+    const label = part.label ?? part.id;
+    const isResistor = /^resistor/.test(part.type);
+    const maxResistorMw = isResistor ? Number(part.attrs?.powerRatingW ?? 0.25) * 1000 : undefined;
+
+    if (branch.burnedOut) {
+      emit(
+        ctx,
+        'ERC008',
+        'error',
+        `"${label}" termal aşırı yükten yandı (${branch.currentMa.toFixed(1)} mA, ${branch.powerMw.toFixed(0)} mW, ${branch.tempC.toFixed(0)}°C). Seri direnç ekleyin veya daha yüksek güçlü eleman seçin.`,
+        `"${label}" burned out from thermal overload (${branch.currentMa.toFixed(1)} mA, ${branch.powerMw.toFixed(0)} mW, ${branch.tempC.toFixed(0)}°C). Add current limiting or a higher-rated part.`,
+        [partId],
+      );
+      continue;
+    }
+
+    const overPower = maxResistorMw !== undefined && maxResistorMw > 0 && branch.powerMw > maxResistorMw * 1.15;
+    const overTemp = branch.tempC >= 85;
+
+    if (branch.stressed || overPower || overTemp) {
+      const severity: ErcDiagnostic['severity'] =
+        branch.tempC >= 115 || (maxResistorMw !== undefined && branch.powerMw > maxResistorMw * 1.8)
+          ? 'error'
+          : 'warning';
+      const limitNote = overPower && maxResistorMw ? ` (limit ${maxResistorMw.toFixed(0)} mW)` : '';
+      emit(
+        ctx,
+        'ERC008',
+        severity,
+        `"${label}" aşırı akım / ısınma uyarısı: ${branch.currentMa.toFixed(1)} mA, ${branch.powerMw.toFixed(0)} mW, ${branch.tempC.toFixed(0)}°C${limitNote}.`,
+        `"${label}" overcurrent / thermal warning: ${branch.currentMa.toFixed(1)} mA, ${branch.powerMw.toFixed(0)} mW, ${branch.tempC.toFixed(0)}°C${limitNote}.`,
+        [partId],
+      );
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* ERC009 — USB / power rail & MCU total current budget                       */
+/* -------------------------------------------------------------------------- */
+
+function checkPowerBudgets(ctx: Ctx): void {
+  const hasExternalPsu = ctx.parts.some((p) => /^(bench-psu|power-supply|battery-9v|battery-12v|battery-lipo)/i.test(p.type));
+  const mcuParts = ctx.parts.filter((p) => MCU_TYPE.test(p.type));
+
+  // USB 5V rail budget check (500 mA standard USB 2.0 limit when powered solely via MCU board)
+  if (mcuParts.length > 0 && !hasExternalPsu && ctx.result.totalCurrentMa > 500) {
+    emit(
+      ctx,
+      'ERC009',
+      ctx.result.totalCurrentMa > 750 ? 'error' : 'warning',
+      `USB 5V güç hattı limiti (500 mA) aşıldı: toplam ${ctx.result.totalCurrentMa.toFixed(1)} mA çekiliyor. Motor/röle/yüksek akımlı yükler için harici güç kaynağı kullanın.`,
+      `USB 5V rail budget (500 mA) exceeded: total draw is ${ctx.result.totalCurrentMa.toFixed(1)} mA. Use an external power supply for motors, relays, or high-current loads.`,
+      mcuParts.map((m) => m.id),
+    );
+  }
+
+  // Per-MCU total VCC/GND package current budget
+  for (const mcu of mcuParts) {
+    const branch = ctx.result.branches.get(mcu.id);
+    if (!branch) continue;
+    const def = getCatalogDef(ctx.catalogMap, mcu.type);
+    const maxMcuMa = Math.max(
+      def?.mcu?.maxTotalCurrentMa ?? 200,
+      (def?.mcu?.activeCurrentMa ?? 0) * 1.25,
+    );
+    if (branch.currentMa > maxMcuMa * 1.1) {
+      emit(
+        ctx,
+        'ERC009',
+        'error',
+        `MCU "${mcu.label ?? mcu.id}" paket akım limiti (${maxMcuMa.toFixed(0)} mA) aşıldı: ${branch.currentMa.toFixed(1)} mA. Yükleri transistör/MOSFET veya sürücü üzerinden sürün.`,
+        `MCU "${mcu.label ?? mcu.id}" package current limit (${maxMcuMa.toFixed(0)} mA) exceeded: ${branch.currentMa.toFixed(1)} mA. Drive heavy loads through a transistor, MOSFET, or driver IC.`,
+        [mcu.id],
+      );
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */

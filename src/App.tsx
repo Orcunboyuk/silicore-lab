@@ -38,6 +38,7 @@ import { TopBar } from './components/layout/TopBar';
 
 type UpperTab = 'code' | 'diagram';
 type LowerTab = 'serial' | 'plotter' | 'logic' | 'scope' | 'silicon' | 'bus' | 'power';
+type MobileView = 'canvas' | 'parts' | 'code' | 'instruments';
 
 const STORAGE_KEY_PROJECT = 'silicore_lab_project_v1';
 const STORAGE_KEY_LAYOUT = 'silicore_lab_layout_v1';
@@ -100,17 +101,18 @@ function loadSavedProject(): SavedProjectPayload | null {
 }
 
 function loadSavedLayout(): { leftOpen: boolean; rightWidth: number; upperPct: number } {
-  const defaultWidth =
-    typeof window !== 'undefined' && window.innerWidth <= 1180 ? 390 : 460;
+  const isCompact = typeof window !== 'undefined' && window.innerWidth <= 1180;
+  const defaultWidth = isCompact ? 340 : 460;
+  const defaultLeftOpen = !isCompact;
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { leftOpen: true, rightWidth: defaultWidth, upperPct: 46 };
+      return { leftOpen: defaultLeftOpen, rightWidth: defaultWidth, upperPct: 46 };
     }
     const raw = window.localStorage.getItem(STORAGE_KEY_LAYOUT);
-    if (!raw) return { leftOpen: true, rightWidth: defaultWidth, upperPct: 46 };
+    if (!raw) return { leftOpen: defaultLeftOpen, rightWidth: defaultWidth, upperPct: 46 };
     const d = JSON.parse(raw);
     return {
-      leftOpen: typeof d.leftOpen === 'boolean' ? d.leftOpen : true,
+      leftOpen: isCompact ? false : typeof d.leftOpen === 'boolean' ? d.leftOpen : true,
       rightWidth:
         typeof d.rightWidth === 'number'
           ? Math.max(280, Math.min(740, d.rightWidth))
@@ -119,7 +121,7 @@ function loadSavedLayout(): { leftOpen: boolean; rightWidth: number; upperPct: n
         typeof d.upperPct === 'number' ? Math.max(22, Math.min(75, d.upperPct)) : 46,
     };
   } catch {
-    return { leftOpen: true, rightWidth: defaultWidth, upperPct: 46 };
+    return { leftOpen: defaultLeftOpen, rightWidth: defaultWidth, upperPct: 46 };
   }
 }
 
@@ -224,6 +226,23 @@ export const App: React.FC = () => {
 
   const [upperTab, setUpperTab] = useState<UpperTab>('code');
   const [lowerTab, setLowerTab] = useState<LowerTab>('serial');
+  const [mobileView, setMobileView] = useState<MobileView>('canvas');
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+  const isMobile = viewportWidth < 900;
+  const isTablet = viewportWidth >= 900 && viewportWidth <= 1180;
+  const effectiveRightDockWidth = isMobile
+    ? undefined
+    : isTablet
+      ? Math.min(rightDockWidth, Math.max(280, Math.floor(viewportWidth * 0.42)))
+      : rightDockWidth;
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [graderOpen, setGraderOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
@@ -825,7 +844,12 @@ export const App: React.FC = () => {
   const compileErrCount = compileDiags.filter((d) => d.severity === 'error').length;
 
   return (
-    <div className="wb-app" data-testid="silicore-app">
+    <div
+      className="wb-app"
+      data-testid="silicore-app"
+      data-mobile-view={mobileView}
+      data-viewport={isMobile ? 'mobile' : isTablet ? 'tablet' : 'desktop'}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -971,8 +995,15 @@ export const App: React.FC = () => {
         />
 
         {/* Right Dock: Upper Code/diagram.json + Lower 8 Bench Instruments */}
-        <aside ref={rightDockRef} className="wb-right-dock" style={{ width: rightDockWidth }}>
-          <section className="wb-dock-upper" style={{ height: `${upperPanePct}%`, flex: 'none' }}>
+        <aside
+          ref={rightDockRef}
+          className="wb-right-dock"
+          style={effectiveRightDockWidth ? { width: effectiveRightDockWidth } : undefined}
+        >
+          <section
+            className="wb-dock-upper"
+            style={isMobile ? undefined : { height: `${upperPanePct}%`, flex: 'none' }}
+          >
             <div className="wb-tabs">
               <button
                 type="button"
@@ -1199,14 +1230,17 @@ export const App: React.FC = () => {
                     ? 'var(--accent-warn)'
                     : 'var(--accent-signal)',
             }}
-            onClick={() => setLowerTab('power')}
+            onClick={() => {
+              setLowerTab('power');
+              if (isMobile) setMobileView('instruments');
+            }}
           >
             {t.ercIssues}: {errCount} err / {warnCount} warn
           </button>
-          <span>{parts.length} parts · {wires.length} wires · Ctrl+K</span>
+          <span className="wb-hide-sm">{parts.length} parts · {wires.length} wires · Ctrl+K</span>
           <button
             type="button"
-            className="wb-mini-btn"
+            className="wb-mini-btn wb-hide-sm"
             data-testid="btn-shortcuts-hint"
             title={lang === 'tr' ? 'Klavye Kısayolları (?)' : 'Keyboard Shortcuts (?)'}
             style={{ height: 18, padding: '0 6px', fontSize: 10.5 }}
@@ -1216,6 +1250,48 @@ export const App: React.FC = () => {
           </button>
         </div>
       </footer>
+
+      {/* Mobile Bottom Navigation Bar (< 900px) */}
+      <nav className="wb-mobile-nav" data-testid="mobile-nav" aria-label="Mobile Navigation">
+        <button
+          type="button"
+          data-testid="mobile-tab-canvas"
+          className={`wb-mobile-nav-btn ${mobileView === 'canvas' ? 'active' : ''}`}
+          onClick={() => setMobileView('canvas')}
+        >
+          <span>{lang === 'tr' ? 'Devre' : 'Circuit'}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="mobile-tab-parts"
+          className={`wb-mobile-nav-btn ${mobileView === 'parts' ? 'active' : ''}`}
+          onClick={() => setMobileView('parts')}
+        >
+          <span>{lang === 'tr' ? 'Parçalar' : 'Parts'}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="mobile-tab-code"
+          className={`wb-mobile-nav-btn ${mobileView === 'code' ? 'active' : ''}`}
+          onClick={() => setMobileView('code')}
+        >
+          <span>{lang === 'tr' ? 'Kod' : 'Code'}</span>
+          {compileErrCount > 0 && <span className="wb-tab-badge err">{compileErrCount}</span>}
+        </button>
+        <button
+          type="button"
+          data-testid="mobile-tab-instruments"
+          className={`wb-mobile-nav-btn ${mobileView === 'instruments' ? 'active' : ''}`}
+          onClick={() => setMobileView('instruments')}
+        >
+          <span>{lang === 'tr' ? 'Analiz' : 'Lab'}</span>
+          {(errCount > 0 || warnCount > 0) && (
+            <span className={`wb-tab-badge ${errCount > 0 ? 'err' : ''}`}>
+              {errCount + warnCount}
+            </span>
+          )}
+        </button>
+      </nav>
 
       <TemplateGalleryModal
         open={templatesOpen}
