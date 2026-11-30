@@ -10,6 +10,7 @@ export interface BusSnifferPanelProps {
 export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang }) => {
   const [mediumFilter, setMediumFilter] = useState<'all' | VirtualPacketEvent['medium']>('all');
   const [clearedAtNs, setClearedAtNs] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     if ((snapshot?.simTimeNs ?? 0) < clearedAtNs) {
@@ -27,11 +28,17 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
     return s;
   }, [snapshot]);
 
+  const needle = searchQuery.trim().toLowerCase();
+
   const packets = useMemo(() => {
     const list = snapshot?.virtualPackets ?? [];
-    const filtered = list.filter((p) => p.timestampNs > clearedAtNs && (mediumFilter === 'all' || p.medium === mediumFilter));
+    const filtered = list.filter((p) =>
+      p.timestampNs > clearedAtNs &&
+      (mediumFilter === 'all' || p.medium === mediumFilter) &&
+      (!needle || [p.sourcePartId, p.targetPartId, p.summary, p.payload, p.topic, p.medium].some((v) => String(v ?? '').toLowerCase().includes(needle))),
+    );
     return filtered.slice(-80).reverse();
-  }, [snapshot?.virtualPackets, mediumFilter, clearedAtNs]);
+  }, [snapshot?.virtualPackets, mediumFilter, clearedAtNs, searchQuery]);
 
   const escapeCsv = (v: string): string => {
     if (/[",\n\r]/.test(v)) {
@@ -42,7 +49,11 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
 
   const handleExportBusCsv = () => {
     const list = snapshot?.virtualPackets ?? [];
-    const filtered = list.filter((p) => p.timestampNs > clearedAtNs && (mediumFilter === 'all' || p.medium === mediumFilter));
+    const filtered = list.filter((p) =>
+      p.timestampNs > clearedAtNs &&
+      (mediumFilter === 'all' || p.medium === mediumFilter) &&
+      (!needle || [p.sourcePartId, p.targetPartId, p.summary, p.payload, p.topic, p.medium].some((v) => String(v ?? '').toLowerCase().includes(needle))),
+    );
     const rows = filtered.slice(-80); // chronological order
     const header = ['time_ms', 'medium', 'source', 'target', 'summary', 'payload', 'meta'];
     const lines = [header.join(',')];
@@ -122,6 +133,15 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
               {m.toUpperCase()}
             </button>
           ))}
+          <input
+            type="text"
+            className="wb-input"
+            data-testid="bus-search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={lang === 'tr' ? 'Paket ara...' : 'Filter packets...'}
+            style={{ width: 130, height: 22, fontSize: 11 }}
+          />
           <button type="button" className="wb-mini-btn" data-testid="btn-bus-csv" onClick={handleExportBusCsv}>CSV</button>
           <button
             type="button"

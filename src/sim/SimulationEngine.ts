@@ -588,6 +588,37 @@ export class SimulationEngine {
           tempC: branch?.tempC ?? this.ambientTempC,
           smoke: burned || (branch?.stressed ?? false),
         });
+      } else if (part.type === 'seven-seg-1') {
+        const burned = branch?.burnedOut ?? false;
+        const commonAnode = Boolean(part.attrs.commonAnode);
+        const comNetId = this.netlist.pinToNet.get(pinKey(part.id, 'COM'));
+        const comNode = comNetId ? this.lastNodes.get(comNetId) : undefined;
+        const vCom = comNode?.voltage ?? 0;
+        let mask = 0;
+        const segIds = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP'];
+        for (let idx = 0; idx < segIds.length; idx++) {
+          const pNetId = this.netlist.pinToNet.get(pinKey(part.id, segIds[idx]));
+          const pNode = pNetId ? this.lastNodes.get(pNetId) : undefined;
+          if (!burned && comNode && !comNode.isFloating && pNode && !pNode.isFloating) {
+            const dv = commonAnode ? vCom - pNode.voltage : pNode.voltage - vCom;
+            if (dv > 1.4) mask |= 1 << idx;
+          }
+        }
+        const cur = visuals.get(part.id) ?? { partId: part.id };
+        visuals.set(part.id, {
+          ...cur,
+          partId: part.id,
+          segments: [mask],
+          tempC: branch?.tempC ?? this.ambientTempC,
+          smoke: burned || (branch?.stressed ?? false),
+        });
+      } else if (part.type === 'relay-1ch' || part.type === 'relay-4ch') {
+        const relayClosed = Boolean(
+          this.solverState.logicStates.get(`${part.id}:relayClosed`) ??
+            this.solverState.logicStates.get(`${part.id}:relayClosed1`),
+        );
+        const cur = visuals.get(part.id) ?? { partId: part.id };
+        visuals.set(part.id, { ...cur, partId: part.id, relayClosed });
       } else if (part.type === 'buzzer-piezo') {
         const existing = visuals.get(part.id);
         if (!existing?.buzzerActive) {
