@@ -11,6 +11,37 @@ import type {
 import { CATALOG_MAP } from '../../catalog';
 import { buildVcdFromLogicSamples } from '../../utils/signalMath';
 
+export function formatDeltaMeasurement(
+  tANs: number,
+  tBNs: number,
+): { deltaNs: number; deltaLabel: string; freqLabel: string } {
+  const deltaNs = Math.abs(tBNs - tANs);
+  if (deltaNs <= 0 || !Number.isFinite(deltaNs)) {
+    return { deltaNs: 0, deltaLabel: '0.0 µs', freqLabel: '—' };
+  }
+
+  let deltaLabel: string;
+  if (deltaNs < 1_000) {
+    deltaLabel = `${deltaNs.toFixed(0)} ns`;
+  } else if (deltaNs < 1_000_000) {
+    deltaLabel = `${(deltaNs / 1_000).toFixed(1)} µs`;
+  } else {
+    deltaLabel = `${(deltaNs / 1_000_000).toFixed(2)} ms`;
+  }
+
+  const freqHz = 1e9 / deltaNs;
+  let freqLabel: string;
+  if (freqHz >= 1_000_000) {
+    freqLabel = `${(freqHz / 1_000_000).toFixed(2)} MHz`;
+  } else if (freqHz >= 1_000) {
+    freqLabel = `${(freqHz / 1_000).toFixed(2)} kHz`;
+  } else {
+    freqLabel = `${freqHz.toFixed(1)} Hz`;
+  }
+
+  return { deltaNs, deltaLabel, freqLabel };
+}
+
 export interface LogicAnalyzerPanelProps {
   snapshot: SimStateSnapshot | null;
   parts: PlacedComponent[];
@@ -44,6 +75,8 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
   const [triggerCh, setTriggerCh] = useState<number>(0);
   const [triggerMode, setTriggerMode] = useState<'free' | 'rising' | 'falling'>('free');
   const [cursorRatio, setCursorRatio] = useState<number | null>(null);
+  const [cursorBRatio, setCursorBRatio] = useState<number | null>(null);
+  const [activeCursor, setActiveCursor] = useState<'A' | 'B'>('A');
   const [editingProbeIdx, setEditingProbeIdx] = useState<number | null>(null);
 
   const samples: LogicSample[] = snapshot?.logicSamples ?? [];
@@ -164,17 +197,38 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
       ctx.fillText(lang === 'tr' ? 'Örnek bekleniyor...' : 'Waiting for samples...', labelW, 12);
     }
 
-    // Hairline cursor
+    // Cursors A/B
+    if (cursorRatio !== null && cursorBRatio !== null) {
+      const xA = labelW + cursorRatio * waveW;
+      const xB = labelW + cursorBRatio * waveW;
+      const left = Math.min(xA, xB);
+      const right = Math.max(xA, xB);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
+      ctx.fillRect(left, 16, right - left, cssH - 16);
+    }
     if (cursorRatio !== null) {
       const cx = labelW + cursorRatio * waveW;
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 1;
+      ctx.setLineDash([]);
       ctx.beginPath();
       ctx.moveTo(cx, 16);
       ctx.lineTo(cx, cssH);
       ctx.stroke();
     }
-  }, [visibleSamples, logicProbes, channelCount, cursorRatio, lang]);
+    if (cursorBRatio !== null) {
+      const cx = labelW + cursorBRatio * waveW;
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, 16);
+      ctx.lineTo(cx, cssH);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, [visibleSamples, logicProbes, channelCount, cursorRatio, cursorBRatio, lang]);
 
   const filteredFrames = useMemo(() => {
     const list =
@@ -182,16 +236,39 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
     return list.slice(-60).reverse();
   }, [frames, protoFilter]);
 
-  const cursorTimeLabel = useMemo(() => {
-    if (cursorRatio === null || visibleSamples.length < 2) return null;
-    const idx = Math.min(
-      visibleSamples.length - 1,
-      Math.max(0, Math.round(cursorRatio * (visibleSamples.length - 1))),
-    );
-    return `${(visibleSamples[idx].timeNs / 1e6).toFixed(3)} ms (0x${visibleSamples[idx].channels
-      .toString(16)
-      .padStart(2, '0')})`;
-  }, [cursorRatio, visibleSamples]);
+  const cursorReadout = useMemo(() => {
+    const sampleAtRatio = (ratio: number) => {
+      const idx = Math.min(
+        visibleSamples.length - 1,
+        Math.max(0, Math.round(ratio * (visibleSamples.length - 1))),
+      );
+      return visibleSamples[idx];
+    };
+
+    if (cursorRatio !== null && cursorBRatio !== null) {
+      if (visibleSamples.length < 2) {
+        return 'Δ=0.0 µs (—)';
+      }
+      const tANs = sampleAtRatio(cursorRatio).timeNs;
+      const tBNs = sampleAtRatio(cursorBRatio).timeNs;
+      const { deltaLabel, freqLabel } = formatDeltaMeasurement(tANs, tBNs);
+      return `Δt=${deltaLabel} (${freqLabel})`;
+    }
+
+    if (cursorRatio !== null) {
+      if (visibleSamples.length < 1) return null;
+      const s = sampleAtRatio(cursorRatio);
+      return `A: ${(s.timeNs / 1e6).toFixed(3)} ms`;
+    }
+
+    if (cursorBRatio !== null) {
+      if (visibleSamples.length < 1) return null;
+      const s = sampleAtRatio(cursorBRatio);
+      return `B: ${(s.timeNs / 1e6).toFixed(3)} ms`;
+    }
+
+    return null;
+  }, [cursorRatio, cursorBRatio, visibleSamples]);
 
   const handleExportVcd = () => {
     const labels = Array.from({ length: channelCount }, (_, i) => {
@@ -262,9 +339,43 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
           >
             {lang === 'tr' ? 'Problar' : 'Probes'}
           </button>
-          {cursorTimeLabel && (
-            <span className="mono" style={{ color: 'var(--accent-copper)' }}>
-              {cursorTimeLabel}
+          <button
+            type="button"
+            className={`wb-pill${activeCursor === 'A' ? ' active' : ''}`}
+            style={{ fontSize: 10, padding: '1px 6px', minWidth: 22 }}
+            onClick={() => setActiveCursor('A')}
+          >
+            A
+          </button>
+          <button
+            type="button"
+            className={`wb-pill${activeCursor === 'B' ? ' active' : ''}`}
+            style={{ fontSize: 10, padding: '1px 6px', minWidth: 22 }}
+            onClick={() => setActiveCursor('B')}
+          >
+            B
+          </button>
+          {(cursorRatio !== null || cursorBRatio !== null) && (
+            <button
+              type="button"
+              className="wb-mini-btn"
+              style={{ fontSize: 11, padding: '0 5px', lineHeight: '18px' }}
+              onClick={() => {
+                setCursorRatio(null);
+                setCursorBRatio(null);
+              }}
+              title={lang === 'tr' ? 'İmleçleri temizle' : 'Clear cursors'}
+            >
+              ×
+            </button>
+          )}
+          {cursorReadout && (
+            <span
+              data-testid="logic-delta-readout"
+              className="mono"
+              style={{ color: 'var(--accent-copper)', fontSize: 11 }}
+            >
+              {cursorReadout}
             </span>
           )}
         </div>
@@ -336,7 +447,11 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
             const labelW = 88;
             const waveW = Math.max(1, rect.width - labelW - 8);
             const r = Math.max(0, Math.min(1, (e.clientX - rect.left - labelW) / waveW));
-            setCursorRatio(r);
+            if (e.shiftKey || activeCursor === 'B') {
+              setCursorBRatio(r);
+            } else {
+              setCursorRatio(r);
+            }
           }}
         />
       </div>

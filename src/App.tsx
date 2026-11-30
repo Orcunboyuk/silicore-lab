@@ -729,6 +729,35 @@ export const App: React.FC = () => {
     URL.revokeObjectURL(url);
   }, [parts, wires, activeTemplateId]);
 
+  const handleExportSvg = useCallback(() => {
+    const svgEl = document.querySelector('[data-testid="workbench-svg"]') as SVGSVGElement | null;
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    const w = Math.max(400, Math.round(rect.width || 1200));
+    const h = Math.max(300, Math.round(rect.height || 800));
+    const clone = svgEl.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', String(w));
+    clone.setAttribute('height', String(h));
+    if (!clone.getAttribute('viewBox')) {
+      clone.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    }
+    const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bgRect.setAttribute('width', '100%');
+    bgRect.setAttribute('height', '100%');
+    bgRect.setAttribute('fill', theme === 'dark' ? '#0b0f14' : '#f5f6f8');
+    clone.insertBefore(bgRect, clone.firstChild);
+
+    const markup = new XMLSerializer().serializeToString(clone);
+    const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeTemplateId}-schematic.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeTemplateId, theme]);
+
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -847,6 +876,7 @@ export const App: React.FC = () => {
         onOpenTemplates={() => setTemplatesOpen(true)}
         onOpenGrader={() => setGraderOpen(true)}
         onExportJson={handleExportJson}
+        onExportSvg={handleExportSvg}
         onImportJsonClick={() => fileInputRef.current?.click()}
       />
 

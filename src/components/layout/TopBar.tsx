@@ -39,6 +39,7 @@ export interface TopBarProps {
   onOpenTemplates: () => void;
   onOpenGrader: () => void;
   onExportJson: () => void;
+  onExportSvg: () => void;
   onImportJsonClick: () => void;
 }
 
@@ -177,6 +178,18 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
               >
                 <span>{t.exportDiagram}</span>
                 <span className="mono" style={{ opacity: 0.6 }}>.json</span>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item"
+                data-testid="btn-export-svg"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onExportSvg();
+                }}
+              >
+                <span>{lang === 'tr' ? 'Şema Dışa Aktar' : 'Export Schematic'}</span>
+                <span className="mono" style={{ opacity: 0.6 }}>.svg</span>
               </button>
               {props.onResetTemplate && (
                 <button

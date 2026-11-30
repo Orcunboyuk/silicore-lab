@@ -39,10 +39,18 @@ if ($method === 'POST' && $action === 'create') {
 
 if ($method === 'POST' && $action === 'join') {
     $code = strtoupper(trim((string)($body['join_code'] ?? '')));
-    $stmt = $pdo->prepare('SELECT id FROM classrooms WHERE join_code = :code LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id, max_students FROM classrooms WHERE join_code = :code LIMIT 1');
     $stmt->execute([':code' => $code]);
     $room = $stmt->fetch();
     if (!$room) send_json(404, ['error' => 'Classroom not found']);
+
+    $cntStmt = $pdo->prepare('SELECT COUNT(*) AS cnt FROM classroom_members WHERE classroom_id = :cid');
+    $cntStmt->execute([':cid' => $room['id']]);
+    $countRow = $cntStmt->fetch();
+    if ($countRow && (int)$countRow['cnt'] >= (int)$room['max_students']) {
+        send_json(409, ['error' => 'Classroom capacity reached']);
+    }
+
     $ins = $pdo->prepare('INSERT IGNORE INTO classroom_members (classroom_id, user_id) VALUES (:cid, :uid)');
     $ins->execute([':cid' => $room['id'], ':uid' => $claims['uid']]);
     send_json(200, ['joined' => true, 'classroom_id' => (int)$room['id']]);
@@ -50,6 +58,19 @@ if ($method === 'POST' && $action === 'join') {
 
 if ($method === 'POST' && $action === 'submit') {
     $assignId = (int)($body['assignment_id'] ?? 0);
+    if ($assignId <= 0) send_json(422, ['error' => 'assignment_id required']);
+
+    $assignStmt = $pdo->prepare('SELECT classroom_id FROM assignments WHERE id = :aid LIMIT 1');
+    $assignStmt->execute([':aid' => $assignId]);
+    $assign = $assignStmt->fetch();
+    if (!$assign) send_json(404, ['error' => 'Assignment not found']);
+
+    $memStmt = $pdo->prepare('SELECT 1 FROM classroom_members WHERE classroom_id = :cid AND user_id = :uid LIMIT 1');
+    $memStmt->execute([':cid' => $assign['classroom_id'], ':uid' => $claims['uid']]);
+    if (!$memStmt->fetch() && $claims['role'] === 'student') {
+        send_json(403, ['error' => 'Forbidden: not enrolled in classroom']);
+    }
+
     $result = $body['autograder_result'] ?? [];
     $score = (float)($result['score'] ?? 0);
     $passed = !empty($result['passed']) ? 1 : 0;

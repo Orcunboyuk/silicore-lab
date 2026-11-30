@@ -44,7 +44,15 @@ function read_json_body(): array {
 }
 
 function jwt_secret(): string {
-    return getenv('SILICORE_JWT_SECRET') ?: 'change-me-in-production-litespeed-env';
+    $envSecret = getenv('SILICORE_JWT_SECRET');
+    if (is_string($envSecret) && strlen($envSecret) >= 32) {
+        return $envSecret;
+    }
+    $host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
+    if (PHP_SAPI === 'cli' || str_starts_with($host, '127.0.0.1') || str_starts_with($host, 'localhost')) {
+        return 'dev-only-silicore-local-jwt-secret-change-in-prod';
+    }
+    send_json(500, ['error' => 'Server misconfiguration: SILICORE_JWT_SECRET unset']);
 }
 
 function b64url_encode(string $data): string {

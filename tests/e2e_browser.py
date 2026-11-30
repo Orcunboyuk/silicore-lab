@@ -100,12 +100,24 @@ def main():
             }""")
             assert oled_has_pixels > 10, f"OLED canvas rendered 0 pixels! ({oled_has_pixels})"
 
-            # 4. Verify Logic Analyzer has zero I2C SCAN flood spam + test live pin Voltage toggle
+            # 4. Verify Logic Analyzer has zero I2C SCAN flood spam + dual-cursor Δt readout + pin Voltage toggle
             page.click('[data-testid="tab-logic"]')
             time.sleep(0.2)
             page.wait_for_selector('[data-testid="logic-analyzer-canvas"]')
             logic_text = page.locator('.wb-dock-lower').inner_text()
             assert "I2C SCAN" not in logic_text, f"Logic Analyzer flooded with I2C SCAN frames: {logic_text}"
+            logic_canvas = page.locator('[data-testid="logic-analyzer-canvas"]')
+            logic_canvas.click(position={"x": 160, "y": 50})
+            logic_canvas.click(position={"x": 260, "y": 50}, modifiers=["Shift"])
+            time.sleep(0.05)
+            delta_txt = page.locator('[data-testid="logic-delta-readout"]').inner_text()
+            assert "Δ" in delta_txt, f"Expected dual-cursor Δ readout, got: {delta_txt}"
+
+            # 4a. Check Vector SVG Export menu item inside File popover
+            page.click('[data-testid="btn-file-menu"]')
+            page.wait_for_selector('[data-testid="btn-export-svg"]', state="visible")
+            page.keyboard.press("Escape")
+
             page.click('[data-testid="btn-toggle-voltages"]')
             time.sleep(0.1)
             page.click('[data-testid="btn-toggle-voltages"]')

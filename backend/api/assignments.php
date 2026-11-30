@@ -11,6 +11,21 @@ $body = read_json_body();
 if ($method === 'GET') {
     $cid = (int)($_GET['classroom_id'] ?? 0);
     if ($cid <= 0) send_json(422, ['error' => 'classroom_id required']);
+
+    $roomStmt = $pdo->prepare('SELECT instructor_id FROM classrooms WHERE id = :cid LIMIT 1');
+    $roomStmt->execute([':cid' => $cid]);
+    $room = $roomStmt->fetch();
+    if (!$room) send_json(404, ['error' => 'Classroom not found']);
+
+    $isOwnerOrAdmin = ((int)$room['instructor_id'] === (int)$claims['uid']) || ($claims['role'] === 'admin');
+    if (!$isOwnerOrAdmin) {
+        $memStmt = $pdo->prepare('SELECT 1 FROM classroom_members WHERE classroom_id = :cid AND user_id = :uid LIMIT 1');
+        $memStmt->execute([':cid' => $cid, ':uid' => $claims['uid']]);
+        if (!$memStmt->fetch()) {
+            send_json(403, ['error' => 'Forbidden']);
+        }
+    }
+
     $stmt = $pdo->prepare('SELECT * FROM assignments WHERE classroom_id = :cid ORDER BY created_at DESC');
     $stmt->execute([':cid' => $cid]);
     send_json(200, ['assignments' => $stmt->fetchAll()]);
@@ -23,6 +38,14 @@ if ($method === 'POST') {
     $cid = (int)($body['classroom_id'] ?? 0);
     $title = trim((string)($body['title'] ?? ''));
     if ($cid <= 0 || $title === '') send_json(422, ['error' => 'classroom_id and title required']);
+
+    $roomStmt = $pdo->prepare('SELECT instructor_id FROM classrooms WHERE id = :cid LIMIT 1');
+    $roomStmt->execute([':cid' => $cid]);
+    $room = $roomStmt->fetch();
+    if (!$room) send_json(404, ['error' => 'Classroom not found']);
+    if ($claims['role'] !== 'admin' && (int)$room['instructor_id'] !== (int)$claims['uid']) {
+        send_json(403, ['error' => 'Forbidden: not classroom instructor']);
+    }
 
     $stmt = $pdo->prepare(
         'INSERT INTO assignments (classroom_id, title, instructions_md, starter_diagram_json, starter_files_json, autograder_scenario_json, max_score, due_at)

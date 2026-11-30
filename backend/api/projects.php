@@ -38,20 +38,43 @@ if ($method === 'POST') {
     $files = json_encode($body['files'] ?? [], JSON_UNESCAPED_UNICODE);
     $isPublic = !empty($body['is_public']) ? 1 : 0;
 
-    $stmt = $pdo->prepare(
-        'INSERT INTO projects (user_id, slug, title, mcu_type, diagram_json, files_json, is_public)
-         VALUES (:uid, :slug, :title, :mcu, :diag, :files, :pub)
-         ON DUPLICATE KEY UPDATE title = VALUES(title), mcu_type = VALUES(mcu_type), diagram_json = VALUES(diagram_json), files_json = VALUES(files_json), is_public = VALUES(is_public)'
-    );
-    $stmt->execute([
-        ':uid' => $claims['uid'],
-        ':slug' => $slug,
-        ':title' => $title,
-        ':mcu' => $mcuType,
-        ':diag' => $diagram,
-        ':files' => $files,
-        ':pub' => $isPublic,
-    ]);
+    $stmt = $pdo->prepare('SELECT id, user_id FROM projects WHERE slug = :slug LIMIT 1');
+    $stmt->execute([':slug' => $slug]);
+    $existing = $stmt->fetch();
+
+    if ($existing) {
+        if ((int)$existing['user_id'] !== (int)$claims['uid']) {
+            send_json(403, ['error' => 'Forbidden: project slug owned by another user']);
+        }
+        $upd = $pdo->prepare(
+            'UPDATE projects
+             SET title = :title, mcu_type = :mcu, diagram_json = :diag, files_json = :files, is_public = :pub
+             WHERE id = :id AND user_id = :uid'
+        );
+        $upd->execute([
+            ':title' => $title,
+            ':mcu' => $mcuType,
+            ':diag' => $diagram,
+            ':files' => $files,
+            ':pub' => $isPublic,
+            ':id' => $existing['id'],
+            ':uid' => $claims['uid'],
+        ]);
+    } else {
+        $ins = $pdo->prepare(
+            'INSERT INTO projects (user_id, slug, title, mcu_type, diagram_json, files_json, is_public)
+             VALUES (:uid, :slug, :title, :mcu, :diag, :files, :pub)'
+        );
+        $ins->execute([
+            ':uid' => $claims['uid'],
+            ':slug' => $slug,
+            ':title' => $title,
+            ':mcu' => $mcuType,
+            ':diag' => $diagram,
+            ':files' => $files,
+            ':pub' => $isPublic,
+        ]);
+    }
     send_json(200, ['slug' => $slug, 'saved' => true]);
 }
 
