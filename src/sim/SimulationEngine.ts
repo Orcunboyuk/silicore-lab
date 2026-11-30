@@ -218,6 +218,7 @@ export class SimulationEngine {
 
       if (this.peripherals) {
         this.detectStepperStepPulses(solved.pinVoltages);
+        this.detectDcMotorDrive(solved.pinVoltages);
         this.peripherals.updateNodes(solved.nodes);
         this.peripherals.tick(sliceNs);
       }
@@ -293,6 +294,32 @@ export class SimulationEngine {
       if (!prev && high && enV < 2.0) {
         this.peripherals.actuators.steppers.step(part.id, dirV > 1.5 ? 1 : -1);
       }
+    }
+  }
+
+  private detectDcMotorDrive(pinVoltages: Map<string, number>): void {
+    if (!this.peripherals) return;
+    for (const part of this.parts) {
+      if (part.type !== 'dc-motor-l298n') continue;
+      const vcc = pinVoltages.get(pinKey(part.id, 'VCC')) ?? 0;
+      const gnd = pinVoltages.get(pinKey(part.id, 'GND')) ?? 0;
+      const in1 = pinVoltages.get(pinKey(part.id, 'IN1')) ?? 0;
+      const in2 = pinVoltages.get(pinKey(part.id, 'IN2')) ?? 0;
+      const enaNetId = this.netlist.pinToNet.get(pinKey(part.id, 'ENA'));
+      const enaNode = enaNetId ? this.lastNodes.get(enaNetId) : undefined;
+      const duty = enaNode && !enaNode.isFloating ? Math.min(1, Math.max(0, enaNode.voltage / 5)) : 1;
+      let dir: -1 | 0 | 1 = 0;
+      let rpm = 0;
+      if (vcc - gnd >= 3.0) {
+        if (in1 > 2.0 && in2 <= 2.0) {
+          dir = 1;
+          rpm = Math.round(duty * 1200);
+        } else if (in2 > 2.0 && in1 <= 2.0) {
+          dir = -1;
+          rpm = Math.round(duty * 1200);
+        }
+      }
+      this.peripherals.actuators.motors.set(part.id, rpm, dir);
     }
   }
 

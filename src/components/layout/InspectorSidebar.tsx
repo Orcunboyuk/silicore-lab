@@ -1,7 +1,7 @@
 import React from 'react';
 import { CATALOG_MAP } from '../../catalog';
 import { UI_TEXT, type Lang } from '../../i18n';
-import type { PlacedComponent, SimStateSnapshot, WireConnection } from '../../types/simulator';
+import type { ElectricalNode, PlacedComponent, SimStateSnapshot, WireConnection } from '../../types/simulator';
 
 const WIRE_COLORS = ['#ef4444', '#1e293b', '#22c55e', '#38bdf8', '#eab308', '#a855f7', '#f8fafc'];
 
@@ -37,6 +37,13 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   const t = UI_TEXT[lang];
 
   if (selectedWire) {
+    let wireNode: ElectricalNode | undefined;
+    snapshot?.nodes.forEach((node) => {
+      if (!wireNode && node.pins.some((ep) => ep.partId === selectedWire.from.partId && ep.pinId === selectedWire.from.pinId)) {
+        wireNode = node;
+      }
+    });
+
     return (
       <div className="wb-inspector-box" data-testid="inspector-panel">
         <div className="wb-section-head">
@@ -66,6 +73,34 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           <span>Color</span>
           <span className="mono">{selectedWire.color}</span>
         </div>
+        {wireNode && (
+          <div data-testid="wire-net-telemetry">
+            <div className="wb-kv-row">
+              <span>Net</span>
+              <span className="mono">{wireNode.name || wireNode.netId}</span>
+            </div>
+            <div className="wb-kv-row">
+              <span>Voltage</span>
+              <span className="mono">{wireNode.voltage.toFixed(2)} V</span>
+            </div>
+            <div className="wb-kv-row">
+              <span>Current</span>
+              <span className="mono">{wireNode.totalCurrentMa.toFixed(1)} mA</span>
+            </div>
+            <div className="wb-kv-row">
+              <span>State</span>
+              <span
+                className="mono"
+                style={{
+                  color: wireNode.hasShortCircuit ? 'var(--accent-danger)' : wireNode.isFloating ? 'var(--accent-warn)' : 'var(--accent-signal)',
+                  fontWeight: 700,
+                }}
+              >
+                {wireNode.hasShortCircuit ? 'SHORT' : wireNode.isFloating ? 'FLOATING' : 'ACTIVE'}
+              </span>
+            </div>
+          </div>
+        )}
         {selectedWire.waypoints && selectedWire.waypoints.length > 0 && onClearWireWaypoints && (
           <div style={{ padding: '0 10px 8px' }}>
             <button

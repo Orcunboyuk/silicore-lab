@@ -670,7 +670,10 @@ export class SensorBank {
       }
       case 'dht11':
       case 'dht22': {
-        const rawT = numericAttr(attrs, 'temperature', ambient);
+        const rawT =
+          attrs.tempC !== undefined
+            ? numericAttr(attrs, 'tempC', ambient)
+            : numericAttr(attrs, 'temperature', ambient);
         const rawH = numericAttr(attrs, 'humidity', 45);
         const reading = kind === 'dht11' ? readDht11(rawT, rawH) : readDht22(rawT, rawH);
         return {
@@ -687,7 +690,10 @@ export class SensorBank {
         };
       }
       case 'ds18b20': {
-        const temp = numericAttr(attrs, 'temperature', ambient);
+        const temp =
+          attrs.tempC !== undefined
+            ? numericAttr(attrs, 'tempC', ambient)
+            : numericAttr(attrs, 'temperature', ambient);
         const raw = ds18b20Raw(temp);
         return {
           ...base,
@@ -696,7 +702,10 @@ export class SensorBank {
         };
       }
       case 'hx711': {
-        const weight = numericAttr(attrs, 'weightGrams', 0);
+        const weight =
+          attrs.grams !== undefined
+            ? numericAttr(attrs, 'grams', 0)
+            : numericAttr(attrs, 'weightGrams', 0);
         const scale = numericAttr(attrs, 'scaleFactor', 420);
         const tare = numericAttr(attrs, 'tareOffset', 0);
         const raw = hx711Raw(weight, scale, tare);
@@ -708,7 +717,10 @@ export class SensorBank {
         };
       }
       case 'acs712': {
-        const current = numericAttr(attrs, 'currentAmps', 0);
+        const current =
+          attrs.currentA !== undefined
+            ? numericAttr(attrs, 'currentA', 0)
+            : numericAttr(attrs, 'currentAmps', 0);
         const variant = stringAttr(attrs, 'variant', '20A');
         return {
           ...base,
@@ -731,7 +743,11 @@ export class SensorBank {
       }
       case 'keypad-4x4': {
         const keypad = this.keypads.get(part.id);
-        const key = keypad?.key ?? null;
+        const attrKey = stringAttr(attrs, 'key', '').trim();
+        if (keypad && attrKey.length > 0 && keypad.key !== attrKey[0]) {
+          keypad.press(attrKey[0]);
+        }
+        const key = keypad?.key ?? (attrKey ? attrKey[0] : null);
         return {
           ...base,
           key,
