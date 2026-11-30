@@ -22,13 +22,13 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     language: 'cpp',
     parts: [
       { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'rR', type: 'resistor', x: 260, y: 20, rotation: 0, attrs: { resistanceOhm: 220 } },
-      { id: 'rY', type: 'resistor', x: 260, y: 60, rotation: 0, attrs: { resistanceOhm: 220 } },
-      { id: 'rG', type: 'resistor', x: 260, y: 100, rotation: 0, attrs: { resistanceOhm: 220 } },
-      { id: 'ledR', type: 'led', x: 360, y: 20, rotation: 0, attrs: { color: 'red' } },
-      { id: 'ledY', type: 'led', x: 360, y: 60, rotation: 0, attrs: { color: 'yellow' } },
-      { id: 'ledG', type: 'led', x: 360, y: 100, rotation: 0, attrs: { color: 'green' } },
-      { id: 'btn', type: 'pushbutton', x: 260, y: 160, rotation: 0, attrs: {} },
+      { id: 'rR', type: 'resistor', x: 660, y: 20, rotation: 0, attrs: { resistanceOhm: 220 } },
+      { id: 'rY', type: 'resistor', x: 660, y: 70, rotation: 0, attrs: { resistanceOhm: 220 } },
+      { id: 'rG', type: 'resistor', x: 660, y: 120, rotation: 0, attrs: { resistanceOhm: 220 } },
+      { id: 'ledR', type: 'led', x: 780, y: 15, rotation: 0, attrs: { color: 'red' } },
+      { id: 'ledY', type: 'led', x: 780, y: 65, rotation: 0, attrs: { color: 'yellow' } },
+      { id: 'ledG', type: 'led', x: 780, y: 115, rotation: 0, attrs: { color: 'green' } },
+      { id: 'btn', type: 'pushbutton', x: 660, y: 200, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'uno', 'D13', 'rR', 'P1', '#e74c3c'),
@@ -92,9 +92,9 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'sonar', type: 'hcsr04', x: 260, y: 20, rotation: 0, attrs: { distanceCm: 20 } },
-      { id: 'oled', type: 'oled-ssd1306', x: 260, y: 120, rotation: 0, attrs: {} },
-      { id: 'buzz', type: 'buzzer-piezo', x: 260, y: 220, rotation: 0, attrs: {} },
+      { id: 'sonar', type: 'hcsr04', x: 660, y: 10, rotation: 0, attrs: { distanceCm: 20 } },
+      { id: 'oled', type: 'oled-ssd1306', x: 660, y: 110, rotation: 0, attrs: {} },
+      { id: 'buzz', type: 'buzzer-piezo', x: 660, y: 220, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'uno', '5V', 'sonar', 'VCC', '#e74c3c'),
@@ -170,9 +170,9 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'esp', type: 'esp32-devkit', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'bme', type: 'bme280', x: 320, y: 20, rotation: 0, attrs: {} },
-      { id: 'dht', type: 'dht22', x: 320, y: 140, rotation: 0, attrs: {} },
-      { id: 'lcd', type: 'lcd-1602-i2c', x: 320, y: 260, rotation: 0, attrs: {} },
+      { id: 'bme', type: 'bme280', x: 390, y: 20, rotation: 0, attrs: {} },
+      { id: 'dht', type: 'dht22', x: 390, y: 140, rotation: 0, attrs: {} },
+      { id: 'lcd', type: 'lcd-1602-i2c', x: 390, y: 260, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'esp', '3V3', 'bme', 'VCC', '#e74c3c'),
@@ -239,9 +239,9 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'ring', type: 'neopixel-ring16', x: 280, y: 40, rotation: 0, attrs: {} },
-      { id: 'pot', type: 'potentiometer', x: 280, y: 180, rotation: 0, attrs: {} },
-      { id: 'btn', type: 'pushbutton', x: 280, y: 260, rotation: 0, attrs: {} },
+      { id: 'ring', type: 'neopixel-ring16', x: 660, y: 10, rotation: 0, attrs: {} },
+      { id: 'pot', type: 'potentiometer', x: 660, y: 170, rotation: 0, attrs: {} },
+      { id: 'btn', type: 'pushbutton', x: 660, y: 260, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'uno', 'D6', 'ring', 'DIN', '#3498db'),
@@ -293,11 +293,11 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'rfid', type: 'mfrc522-rfid', x: 300, y: 20, rotation: 0, attrs: {} },
-      { id: 'servo', type: 'servo-sg90', x: 300, y: 140, rotation: 0, attrs: {} },
-      { id: 'keypad', type: 'keypad-4x4', x: 300, y: 220, rotation: 0, attrs: {} },
-      { id: 'lcd', type: 'lcd-1602-i2c', x: 300, y: 340, rotation: 0, attrs: {} },
-      { id: 'buzz', type: 'buzzer-piezo', x: 520, y: 140, rotation: 0, attrs: {} },
+      { id: 'rfid', type: 'mfrc522-rfid', x: 660, y: 10, rotation: 0, attrs: {} },
+      { id: 'servo', type: 'servo-sg90', x: 660, y: 130, rotation: 0, attrs: {} },
+      { id: 'keypad', type: 'keypad-4x4', x: 660, y: 220, rotation: 0, attrs: {} },
+      { id: 'lcd', type: 'lcd-1602-i2c', x: 840, y: 10, rotation: 0, attrs: {} },
+      { id: 'buzz', type: 'buzzer-piezo', x: 840, y: 130, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'uno', '3V3', 'rfid', '3V3', '#e74c3c'),
@@ -383,10 +383,10 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'stm', type: 'stm32-bluepill', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'imu', type: 'mpu6050', x: 260, y: 20, rotation: 0, attrs: {} },
-      { id: 'servoX', type: 'servo-sg90', x: 260, y: 140, rotation: 0, attrs: {} },
-      { id: 'servoY', type: 'servo-sg90', x: 260, y: 220, rotation: 0, attrs: {} },
-      { id: 'oled', type: 'oled-ssd1306', x: 260, y: 300, rotation: 0, attrs: {} },
+      { id: 'imu', type: 'mpu6050', x: 360, y: 20, rotation: 0, attrs: {} },
+      { id: 'servoX', type: 'servo-sg90', x: 360, y: 140, rotation: 0, attrs: {} },
+      { id: 'servoY', type: 'servo-sg90', x: 360, y: 240, rotation: 0, attrs: {} },
+      { id: 'oled', type: 'oled-ssd1306', x: 360, y: 340, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'stm', '3V3', 'imu', 'VCC', '#e74c3c'),
@@ -457,9 +457,9 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'mega', type: 'arduino-mega', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'drv', type: 'stepper-nema17-a4988', x: 320, y: 20, rotation: 0, attrs: {} },
-      { id: 'enc', type: 'rotary-encoder', x: 320, y: 160, rotation: 0, attrs: {} },
-      { id: 'disp', type: 'tm1637', x: 320, y: 260, rotation: 0, attrs: {} },
+      { id: 'drv', type: 'stepper-nema17-a4988', x: 880, y: 20, rotation: 0, attrs: {} },
+      { id: 'enc', type: 'rotary-encoder', x: 880, y: 170, rotation: 0, attrs: {} },
+      { id: 'disp', type: 'tm1637', x: 880, y: 280, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'mega', '5V', 'drv', 'VDD', '#e74c3c'),
@@ -700,9 +700,9 @@ d2:
     language: 'micropython',
     parts: [
       { id: 'pico', type: 'rpi-pico', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'dht', type: 'dht22', x: 240, y: 20, rotation: 0, attrs: {} },
-      { id: 'strip', type: 'neopixel-strip8', x: 240, y: 120, rotation: 0, attrs: {} },
-      { id: 'oled', type: 'oled-ssd1306', x: 240, y: 220, rotation: 0, attrs: {} },
+      { id: 'dht', type: 'dht22', x: 360, y: 20, rotation: 0, attrs: {} },
+      { id: 'strip', type: 'neopixel-strip8', x: 360, y: 140, rotation: 0, attrs: {} },
+      { id: 'oled', type: 'oled-ssd1306', x: 360, y: 240, rotation: 0, attrs: {} },
     ],
     wires: [
       W('w1', 'pico', '3V3', 'dht', 'VCC', '#e74c3c'),
@@ -889,7 +889,7 @@ void loop() {
       { id: 'esp', type: 'esp32-devkit', x: 0, y: 0, rotation: 0, attrs: {} },
       { id: 'uno', type: 'arduino-uno', x: 0, y: 820, rotation: 0, attrs: {} },
       { id: 'can1', type: 'can-mcp2515', x: 400, y: 0, rotation: 0, attrs: { baudKbps: 500, filterIdHex: '0x100' } },
-      { id: 'can2', type: 'can-mcp2515', x: 400, y: 820, rotation: 0, attrs: { baudKbps: 500, filterIdHex: '0x200' } },
+      { id: 'can2', type: 'can-mcp2515', x: 660, y: 820, rotation: 0, attrs: { baudKbps: 500, filterIdHex: '0x200' } },
     ],
     wires: [
       W('w1', 'esp', 'GPIO18', 'can1', 'SCK', '#3498db'),

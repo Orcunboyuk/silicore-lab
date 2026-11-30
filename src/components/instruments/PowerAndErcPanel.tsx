@@ -1,0 +1,165 @@
+import React, { useMemo, useState } from 'react';
+import type { Lang } from '../../i18n';
+import type { SimStateSnapshot } from '../../types/simulator';
+
+export interface PowerAndErcPanelProps {
+  snapshot: SimStateSnapshot | null;
+  lang: Lang;
+  onSelectPart: (partId: string) => void;
+}
+
+export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
+  snapshot,
+  lang,
+  onSelectPart,
+}) => {
+  const [batteryMah, setBatteryMah] = useState(2200);
+
+  const branches = useMemo(() => {
+    if (!snapshot) return [];
+    return Array.from(snapshot.branches.values()).sort((a, b) => b.powerMw - a.powerMw);
+  }, [snapshot]);
+
+  const erc = snapshot?.erc ?? [];
+  const totalMa = snapshot?.totalCurrentMa ?? 0;
+  const totalMw = snapshot?.totalPowerMw ?? 0;
+  const runtimeHours = totalMa > 0.1 ? batteryMah / totalMa : Infinity;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
+      <div className="wb-inst-toolbar" style={{ justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: 12, fontFamily: 'var(--font-mono)' }}>
+          <span>
+            ΣI:{' '}
+            <strong style={{ color: 'var(--accent-copper)' }}>{totalMa.toFixed(1)} mA</strong>
+          </span>
+          <span>
+            ΣP:{' '}
+            <strong style={{ color: 'var(--accent-cyan)' }}>{totalMw.toFixed(1)} mW</strong>
+          </span>
+          <span>
+            Est ({batteryMah}mAh):{' '}
+            <strong>
+              {Number.isFinite(runtimeHours)
+                ? runtimeHours >= 1
+                  ? `${runtimeHours.toFixed(1)} h`
+                  : `${(runtimeHours * 60).toFixed(0)} min`
+                : '∞'}
+            </strong>
+          </span>
+        </div>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+          <span>Bat (mAh):</span>
+          <input
+            type="number"
+            className="wb-input"
+            style={{ width: 68, height: 22 }}
+            value={batteryMah}
+            min={100}
+            max={50000}
+            step={100}
+            onChange={(e) => setBatteryMah(Math.max(50, Number(e.target.value) || 2200))}
+          />
+        </label>
+      </div>
+
+      {/* ERC Diagnostics */}
+      <div className="wb-section-head" style={{ padding: '4px 8px' }}>
+        <span>{lang === 'tr' ? 'Elektrik Kural Denetimi (ERC)' : 'Electrical Rules Check (ERC)'}</span>
+        <span
+          className="mono"
+          style={{
+            color: erc.some((d) => d.severity === 'error')
+              ? 'var(--accent-danger)'
+              : erc.length > 0
+                ? 'var(--accent-warn)'
+                : 'var(--accent-signal)',
+          }}
+        >
+          {erc.length === 0 ? 'PASS (0)' : `${erc.length} issues`}
+        </span>
+      </div>
+
+      <div style={{ borderBottom: '1px solid var(--border-hairline)' }}>
+        {erc.length === 0 ? (
+          <div style={{ padding: '6px 8px', fontSize: 11.5, color: 'var(--accent-signal)' }}>
+            {lang === 'tr'
+              ? 'ERC hatası veya kısa devre saptanmadı.'
+              : 'Zero electrical rule violations detected.'}
+          </div>
+        ) : (
+          erc.map((diag) => (
+            <div
+              key={diag.id}
+              onClick={() => diag.partIds[0] && onSelectPart(diag.partIds[0])}
+              style={{
+                padding: '5px 8px',
+                borderBottom: '1px solid var(--border-hairline)',
+                fontSize: 11.5,
+                cursor: diag.partIds[0] ? 'pointer' : 'default',
+                display: 'flex',
+                gap: 8,
+                alignItems: 'baseline',
+              }}
+            >
+              <span
+                className="mono"
+                style={{
+                  fontWeight: 700,
+                  color:
+                    diag.severity === 'error'
+                      ? 'var(--accent-danger)'
+                      : diag.severity === 'warning'
+                        ? 'var(--accent-warn)'
+                        : 'var(--accent-cyan)',
+                }}
+              >
+                [{diag.code}]
+              </span>
+              <span>{lang === 'tr' ? diag.messageTr : diag.messageEn}</span>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Component Power & Thermal Table */}
+      <table className="wb-table">
+        <thead>
+          <tr>
+            <th>Part</th>
+            <th>I (mA)</th>
+            <th>P (mW)</th>
+            <th>Temp (°C)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {branches.map((b) => (
+            <tr
+              key={b.partId}
+              style={{ cursor: 'pointer' }}
+              onClick={() => onSelectPart(b.partId)}
+            >
+              <td style={{ fontWeight: 700 }}>{b.partId}</td>
+              <td>{b.currentMa.toFixed(2)}</td>
+              <td>{b.powerMw.toFixed(2)}</td>
+              <td>{b.tempC.toFixed(1)}°C</td>
+              <td
+                style={{
+                  color: b.burnedOut
+                    ? 'var(--accent-danger)'
+                    : b.stressed
+                      ? 'var(--accent-warn)'
+                      : 'var(--accent-signal)',
+                }}
+              >
+                {b.burnedOut ? b.reason || 'BURNED' : b.stressed ? 'STRESSED' : 'OK'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};

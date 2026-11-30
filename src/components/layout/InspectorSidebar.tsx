@@ -1,0 +1,256 @@
+import React from 'react';
+import { CATALOG_MAP } from '../../catalog';
+import { UI_TEXT, type Lang } from '../../i18n';
+import type { PlacedComponent, SimStateSnapshot, WireConnection } from '../../types/simulator';
+
+export interface InspectorSidebarProps {
+  lang: Lang;
+  selectedPart: PlacedComponent | null;
+  selectedWire: WireConnection | null;
+  snapshot: SimStateSnapshot | null;
+  onSetPartAttrs: (partId: string, patch: Record<string, string | number | boolean>) => void;
+  onRotatePart: (partId: string) => void;
+  onDeletePart: (partId: string) => void;
+  onDeleteWire: (wireId: string) => void;
+}
+
+export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
+  lang,
+  selectedPart,
+  selectedWire,
+  snapshot,
+  onSetPartAttrs,
+  onRotatePart,
+  onDeletePart,
+  onDeleteWire,
+}) => {
+  const t = UI_TEXT[lang];
+
+  if (selectedWire) {
+    return (
+      <div className="wb-inspector-box" data-testid="inspector-panel">
+        <div className="wb-section-head">
+          <span>{t.inspector} · Wire</span>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            style={{ color: 'var(--accent-danger)' }}
+            onClick={() => onDeleteWire(selectedWire.id)}
+          >
+            {t.delete}
+          </button>
+        </div>
+        <div className="wb-kv-row">
+          <span>From</span>
+          <span className="mono">
+            {selectedWire.from.partId}:{selectedWire.from.pinId}
+          </span>
+        </div>
+        <div className="wb-kv-row">
+          <span>To</span>
+          <span className="mono">
+            {selectedWire.to.partId}:{selectedWire.to.pinId}
+          </span>
+        </div>
+        <div className="wb-kv-row">
+          <span>Color</span>
+          <span className="mono">{selectedWire.color}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!selectedPart) {
+    return (
+      <div className="wb-inspector-box" data-testid="inspector-panel">
+        <div className="wb-section-head">
+          <span>{t.inspector}</span>
+        </div>
+        <div style={{ padding: 10, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+          {t.noPartSelected}
+        </div>
+      </div>
+    );
+  }
+
+  const def = CATALOG_MAP[selectedPart.type];
+  const branch = snapshot?.branches.get(selectedPart.id);
+  const mcuTel = snapshot?.mcuTelemetry.get(selectedPart.id);
+
+  return (
+    <div className="wb-inspector-box" data-testid="inspector-panel">
+      <div className="wb-section-head">
+        <span>
+          {selectedPart.id} · {def?.shortName ?? selectedPart.type}
+        </span>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button type="button" className="wb-mini-btn" onClick={() => onRotatePart(selectedPart.id)}>
+            R
+          </button>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            style={{ color: 'var(--accent-danger)' }}
+            onClick={() => onDeletePart(selectedPart.id)}
+          >
+            Del
+          </button>
+        </div>
+      </div>
+
+      {def && (
+        <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ink-secondary)', borderBottom: '1px solid var(--border-hairline)' }}>
+          {lang === 'tr' ? def.descriptionTr : def.descriptionEn}
+        </div>
+      )}
+
+      {branch && (
+        <div className="wb-kv-row mono" style={{ fontSize: 11 }}>
+          <span>I={branch.currentMa.toFixed(1)}mA</span>
+          <span>P={branch.powerMw.toFixed(1)}mW</span>
+          <span style={{ color: branch.burnedOut ? 'var(--accent-danger)' : 'var(--ink-primary)' }}>
+            {branch.tempC.toFixed(1)}°C
+          </span>
+        </div>
+      )}
+
+      {/* Interactive Controls */}
+      {def?.controls.map((ctrl) => {
+        const val = selectedPart.attrs[ctrl.key] ?? ctrl.defaultValue;
+        const label = lang === 'tr' ? ctrl.labelTr : ctrl.labelEn;
+        return (
+          <div key={ctrl.key} className="wb-kv-row">
+            <span style={{ fontSize: 11 }}>{label}</span>
+            {ctrl.kind === 'slider' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <input
+                  type="range"
+                  min={ctrl.min ?? 0}
+                  max={ctrl.max ?? 100}
+                  step={ctrl.step ?? 1}
+                  value={Number(val)}
+                  style={{ width: 80 }}
+                  onChange={(e) => onSetPartAttrs(selectedPart.id, { [ctrl.key]: Number(e.target.value) })}
+                />
+                <span className="mono" style={{ fontSize: 10.5, minWidth: 38, textAlign: 'right' }}>
+                  {String(val)}
+                  {ctrl.unit ?? ''}
+                </span>
+              </div>
+            )}
+            {ctrl.kind === 'toggle' && (
+              <input
+                type="checkbox"
+                checked={Boolean(val)}
+                onChange={(e) => onSetPartAttrs(selectedPart.id, { [ctrl.key]: e.target.checked })}
+              />
+            )}
+            {ctrl.kind === 'select' && (
+              <select
+                className="wb-select"
+                style={{ height: 22, fontSize: 11 }}
+                value={String(val)}
+                onChange={(e) => onSetPartAttrs(selectedPart.id, { [ctrl.key]: e.target.value })}
+              >
+                {ctrl.options?.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {ctrl.kind === 'button' && (
+              <button
+                type="button"
+                className="wb-mini-btn"
+                onMouseDown={() => onSetPartAttrs(selectedPart.id, { [ctrl.key]: true })}
+                onMouseUp={() => onSetPartAttrs(selectedPart.id, { [ctrl.key]: false })}
+              >
+                Hold
+              </button>
+            )}
+            {(ctrl.kind === 'text' || ctrl.kind === 'color' || ctrl.kind === 'xy') && (
+              <input
+                type="text"
+                className="wb-input"
+                style={{ width: 92, height: 22, fontSize: 11 }}
+                value={String(val)}
+                onChange={(e) => onSetPartAttrs(selectedPart.id, { [ctrl.key]: e.target.value })}
+              />
+            )}
+          </div>
+        );
+      })}
+
+      {/* Hardware Sponsor / Datasheet Card */}
+      {def?.sponsor && (
+        <div
+          style={{
+            margin: 8,
+            padding: 7,
+            background: 'var(--bg-well)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 11,
+          }}
+        >
+          <div style={{ fontWeight: 700, color: 'var(--accent-cyan)' }}>
+            {def.sponsor.vendor} · {def.sponsor.partNumber}
+          </div>
+          {(def.sponsor.noteTr || def.sponsor.noteEn) && (
+            <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>
+              {lang === 'tr' ? def.sponsor.noteTr : def.sponsor.noteEn}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+            {def.sponsor.datasheetUrl && (
+              <a
+                href={def.sponsor.datasheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--accent-copper)' }}
+              >
+                Datasheet
+              </a>
+            )}
+            {def.sponsor.purchaseUrl && (
+              <a
+                href={def.sponsor.purchaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
+                Supply
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Compact Pinout Readout (limit breadboards cleanly) */}
+      {def && def.pins.length > 0 && def.pins.length <= 48 && (
+        <table className="wb-table">
+          <thead>
+            <tr>
+              <th>Pin</th>
+              <th>Type</th>
+              <th>V</th>
+            </tr>
+          </thead>
+          <tbody>
+            {def.pins.map((p) => {
+              const v = mcuTel?.pinStates[p.id]?.voltage;
+              return (
+                <tr key={p.id}>
+                  <td>{p.name}</td>
+                  <td>{p.type}</td>
+                  <td>{v !== undefined ? `${v.toFixed(2)}V` : '—'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+};

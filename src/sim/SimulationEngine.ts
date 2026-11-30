@@ -407,7 +407,9 @@ export class SimulationEngine {
         const canonical = mcu.specs.pinAliases[pinId] ?? pinId;
         const key = pinKey(mcuId, canonical);
         if (state.mode === 'INPUT') {
-          drives.set(key, { voltage: 0, resistanceOhm: 1e8, mode: 'highz' });
+          if (!drives.has(key)) {
+            drives.set(key, { voltage: 0, resistanceOhm: 1e8, mode: 'highz' });
+          }
         } else if (state.mode === 'INPUT_PULLUP') {
           drives.set(key, {
             voltage: mcu.specs.ioVoltage,
@@ -443,20 +445,29 @@ export class SimulationEngine {
     if (firstMcu) {
       const def = CATALOG_BY_TYPE.get(firstMcu.type);
       if (def) {
+        const wiredPins = new Set<string>();
+        for (const w of this.wires) {
+          if (w.from.partId === firstMcu.id) wiredPins.add(w.from.pinId);
+          if (w.to.partId === firstMcu.id) wiredPins.add(w.to.pinId);
+        }
         const digitalPins = def.pins.filter(
           (pin) => pin.type !== 'power' && pin.type !== 'gnd' && pin.type !== 'nc'
         );
+        const prioritized = [
+          ...digitalPins.filter((pin) => wiredPins.has(pin.id)),
+          ...digitalPins.filter((pin) => !wiredPins.has(pin.id)),
+        ];
         if (this.logicProbes.length === 0) {
-          this.logicProbes = digitalPins.slice(0, 8).map((pin) => ({
+          this.logicProbes = prioritized.slice(0, 8).map((pin) => ({
             partId: firstMcu.id,
             pinId: pin.id,
           }));
         }
         if (this.scopeProbes.length === 0) {
-          const analogOrPwm = digitalPins.filter(
-            (pin) => pin.type === 'analog' || pin.pwmCapable || pin.type === 'pwm'
+          const analogOrPwm = prioritized.filter(
+            (pin) => wiredPins.has(pin.id) || pin.type === 'analog' || pin.pwmCapable || pin.type === 'pwm'
           );
-          const pick = analogOrPwm.length ? analogOrPwm : digitalPins;
+          const pick = analogOrPwm.length ? analogOrPwm : prioritized;
           this.scopeProbes = pick.slice(0, 4).map((pin) => ({
             partId: firstMcu.id,
             pinId: pin.id,

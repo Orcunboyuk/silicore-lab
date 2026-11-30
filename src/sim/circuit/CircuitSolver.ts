@@ -667,22 +667,37 @@ export class CircuitSolver {
     let totalCurrentMa = 0;
     let totalPowerMw = 0;
 
+    const mcuOrPsuIds = new Set(
+      parts
+        .filter((p) => {
+          const d = getCatalogDef(catalogMap, p.type);
+          return (
+            Boolean(d?.mcu) ||
+            MCU_PATTERN.test(p.type) ||
+            POWER_DEFAULT_VOLTAGE[p.type.toLowerCase()] !== undefined
+          );
+        })
+        .map((p) => p.id),
+    );
+
     built.all.forEach((el, i) => {
       const va = nodeVoltages.get(el.a) ?? 0;
       const vk = nodeVoltages.get(el.k) ?? 0;
       const current = currents[i];
       const powerMw = Math.abs((va - vk) * current) * 1000;
-
-      let stat = partStats.get(el.partId);
-      if (!stat) {
-        stat = { currentMa: 0, powerMw: 0, maxCurrentMa: 0, ledMa: 0 };
-        partStats.set(el.partId, stat);
-      }
       const ma = Math.abs(current) * 1000;
-      stat.currentMa += ma;
-      stat.maxCurrentMa = Math.max(stat.maxCurrentMa, ma);
-      stat.powerMw += powerMw;
-      if (el.kind === 'diode' && el.diodeKind === 'led') stat.ledMa += ma;
+
+      if (!(el.kind === 'source' && mcuOrPsuIds.has(el.partId))) {
+        let stat = partStats.get(el.partId);
+        if (!stat) {
+          stat = { currentMa: 0, powerMw: 0, maxCurrentMa: 0, ledMa: 0 };
+          partStats.set(el.partId, stat);
+        }
+        stat.currentMa += ma;
+        stat.maxCurrentMa = Math.max(stat.maxCurrentMa, ma);
+        stat.powerMw += powerMw;
+        if (el.kind === 'diode' && el.diodeKind === 'led') stat.ledMa += ma;
+      }
 
       if (el.kind === 'source' && current > 0) {
         totalCurrentMa += ma;
@@ -708,7 +723,9 @@ export class CircuitSolver {
         powerMw = stat.powerMw;
         maxMa = stat.maxCurrentMa;
         ledMa = stat.ledMa;
-        const target = ambient + powerMw * (ledMa > 0 ? LED_THERMAL_K_PER_MW : 0.05);
+        const thermalR =
+          ledMa > 0 ? LED_THERMAL_K_PER_MW : mcuOrPsuIds.has(part.id) ? 0.015 : 0.05;
+        const target = ambient + powerMw * thermalR;
         temp = prevTemp + (target - prevTemp) * inertia;
       }
 

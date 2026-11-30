@@ -188,7 +188,9 @@ function checkVoltageDomains(ctx: Ctx): void {
     for (const pin of pins) {
       const voltage = ctx.result.pinVoltages.get(pinKey(part.id, pin.id));
       if (voltage === undefined) continue;
-      const limit = pin.maxVoltage ?? mcuLimit;
+      const limit =
+        pin.maxVoltage ??
+        (pin.type === 'power' && /^(vin|vbus|5v)$/i.test(pin.id) ? 12 : mcuLimit);
       if (limit === undefined) continue;
       if (voltage <= limit + 0.2) continue;
       const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
@@ -220,7 +222,7 @@ function checkFloatingInputs(ctx: Ctx): void {
       if (!netId) continue;
       const node = ctx.result.nodes.get(netId);
       if (!node || !node.isFloating) continue;
-      if (node.pins.length > 1) continue;
+      if (MCU_TYPE.test(part.type) && node.pins.length <= 1) continue;
       emit(
         ctx,
         'ERC004',

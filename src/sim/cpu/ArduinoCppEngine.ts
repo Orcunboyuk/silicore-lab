@@ -968,8 +968,20 @@ export class ArduinoCppEngine implements IMcuRuntime {
       return lo + (self.randomSeed % (hi - lo));
     };
     g['randomSeed'] = (s: any) => { self.randomSeed = s >>> 0; };
-    g['tone'] = (pin: any, freq: any, dur?: any) => { self.hooks?.toneChange(resolvePin(pin), freq, true); };
-    g['noTone'] = (pin: any) => { self.hooks?.toneChange(resolvePin(pin), 0, false); };
+    g['tone'] = (pin: any, freq: any, dur?: any) => {
+      const p = resolvePin(pin);
+      const hz = Math.max(20, Number(freq) || 1000);
+      self.pinModes.set(p, 'PWM');
+      self.pwmFreq.set(p, hz);
+      self.pwmDuty.set(p, 0.5);
+      self.hooks?.toneChange(p, hz, true);
+    };
+    g['noTone'] = (pin: any) => {
+      const p = resolvePin(pin);
+      self.pwmDuty.set(p, 0);
+      self.pinValues.set(p, 0);
+      self.hooks?.toneChange(p, 0, false);
+    };
     g['pulseIn'] = (pin: any, state: any, timeout?: any) => {
       const echo = resolvePin(pin);
       const trig = self.lastOutputPin ?? echo;
@@ -1041,7 +1053,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
     // Wire
     const wire = self.wireState;
     const Wire = {
-      begin: () => {},
+      begin: (sda?: any, scl?: any) => {
+        const sdaPin = sda !== undefined ? resolvePin(sda) : (self.specs.defaultI2c?.sda ?? 'SDA');
+        const sclPin = scl !== undefined ? resolvePin(scl) : (self.specs.defaultI2c?.scl ?? 'SCL');
+        self.pinModes.set(sdaPin, 'INPUT_PULLUP');
+        self.pinModes.set(sclPin, 'INPUT_PULLUP');
+      },
       setClock: (hz: any) => {},
       beginTransmission: (addr: any) => { wire.addr = addr & 0x7f; wire.buf = []; },
       write: (v: any) => { if (Array.isArray(v)) for (const b of v) wire.buf.push(b & 0xff); else wire.buf.push(v & 0xff); },
@@ -1253,7 +1270,9 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     // DHT
     function DHT(this: any, pin: any, type: any) { this.pin = resolvePin(pin); this.type = type; }
-    DHT.prototype.begin = function() {};
+    DHT.prototype.begin = function() {
+      if (this.pin) self.pinModes.set(this.pin, 'INPUT_PULLUP');
+    };
     DHT.prototype.readTemperature = function() { const kind = this.type == 11 ? 'DHT11' : 'DHT22'; const r = self.hooks?.dhtRead(this.pin, kind); return r && r.ok ? r.tempC : NaN; };
     DHT.prototype.readHumidity = function() { const kind = this.type == 11 ? 'DHT11' : 'DHT22'; const r = self.hooks?.dhtRead(this.pin, kind); return r && r.ok ? r.humidity : NaN; };
     g['DHT'] = DHT;
@@ -1455,7 +1474,14 @@ export class ArduinoCppEngine implements IMcuRuntime {
       this.textSize = 1; this.textColor = 1; this.cursorX = 0; this.cursorY = 0;
       this.addr = 0x3C;
     }
-    Adafruit_SSD1306.prototype.begin = function(mode?: any, addr?: any) { if (addr !== undefined) this.addr = addr & 0x7f; return true; };
+    Adafruit_SSD1306.prototype.begin = function(mode?: any, addr?: any) {
+      if (addr !== undefined) this.addr = addr & 0x7f;
+      if (self.specs.defaultI2c) {
+        self.pinModes.set(self.specs.defaultI2c.sda, 'INPUT_PULLUP');
+        self.pinModes.set(self.specs.defaultI2c.scl, 'INPUT_PULLUP');
+      }
+      return true;
+    };
     Adafruit_SSD1306.prototype.clearDisplay = function() { this.buffer.fill(0); };
     Adafruit_SSD1306.prototype.display = function() {
       const h = self.hooks; if (!h) return;

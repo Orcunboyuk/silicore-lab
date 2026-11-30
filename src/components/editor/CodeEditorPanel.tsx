@@ -1,0 +1,327 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { EditorState } from '@codemirror/state';
+import {
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { cpp } from '@codemirror/lang-cpp';
+import { python } from '@codemirror/lang-python';
+import { json } from '@codemirror/lang-json';
+import { oneDark } from '@codemirror/theme-one-dark';
+import type { Lang } from '../../i18n';
+import type { CompileDiagnostic, ProjectFile } from '../../types/simulator';
+
+export interface CodeEditorPanelProps {
+  files: ProjectFile[];
+  activeFileName: string;
+  diagnostics: CompileDiagnostic[];
+  theme: 'dark' | 'light';
+  lang: Lang;
+  onSelectFile: (name: string) => void;
+  onChangeFileContent: (name: string, content: string) => void;
+  onAddFile: (file: ProjectFile) => void;
+  onCompileAndLoad: () => void;
+}
+
+function getLangExtension(file: ProjectFile) {
+  if (file.language === 'micropython' || file.name.endsWith('.py')) {
+    return python();
+  }
+  if (file.language === 'json' || file.name.endsWith('.json')) {
+    return json();
+  }
+  return cpp();
+}
+
+export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
+  files,
+  activeFileName,
+  diagnostics,
+  theme,
+  lang,
+  onSelectFile,
+  onChangeFileContent,
+  onAddFile,
+  onCompileAndLoad,
+}) => {
+  const editorHostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const [newFileName, setNewFileName] = useState('');
+  const [addingFile, setAddingFile] = useState(false);
+
+  const activeFile = useMemo(
+    () => files.find((f) => f.name === activeFileName) ?? files[0],
+    [files, activeFileName],
+  );
+
+  const onChangeRef = useRef(onChangeFileContent);
+  onChangeRef.current = onChangeFileContent;
+  const onCompileRef = useRef(onCompileAndLoad);
+  onCompileRef.current = onCompileAndLoad;
+
+  useEffect(() => {
+    const host = editorHostRef.current;
+    if (!host || !activeFile) return;
+
+    const customTheme = EditorView.theme({
+      '&': {
+        height: '100%',
+        fontSize: '12.5px',
+        fontFamily: 'var(--font-mono)',
+        backgroundColor: theme === 'dark' ? '#0b0f14' : '#ffffff',
+      },
+      '.cm-scroller': {
+        overflow: 'auto',
+        fontFamily: 'var(--font-mono)',
+      },
+      '.cm-gutters': {
+        backgroundColor: theme === 'dark' ? '#080b0f' : '#f1f5f9',
+        borderRight: '1px solid var(--border-hairline)',
+      },
+    });
+
+    const extensions = [
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightActiveLine(),
+      history(),
+      bracketMatching(),
+      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      getLangExtension(activeFile),
+      customTheme,
+      ...(theme === 'dark' ? [oneDark] : []),
+      keymap.of([
+        indentWithTab,
+        ...defaultKeymap,
+        ...historyKeymap,
+        {
+          key: 'Mod-s',
+          run: () => {
+            onCompileRef.current();
+            return true;
+          },
+        },
+        {
+          key: 'Mod-Enter',
+          run: () => {
+            onCompileRef.current();
+            return true;
+          },
+        },
+      ]),
+      EditorView.updateListener.of((upd) => {
+        if (upd.docChanged) {
+          onChangeRef.current(activeFile.name, upd.state.doc.toString());
+        }
+      }),
+    ];
+
+    const state = EditorState.create({
+      doc: activeFile.content,
+      extensions,
+    });
+
+    const view = new EditorView({ state, parent: host });
+    viewRef.current = view;
+
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+    // Rebuild editor cleanly on file tab switch or theme switch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFile?.name, theme]);
+
+  // Keep doc synchronized when switching templates without changing filename
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !activeFile) return;
+    const cur = view.state.doc.toString();
+    if (cur !== activeFile.content) {
+      view.dispatch({
+        changes: { from: 0, to: cur.length, insert: activeFile.content },
+      });
+    }
+  }, [activeFile?.content, activeFile?.name]);
+
+  const jumpToDiagnostic = (d: CompileDiagnostic) => {
+    if (d.file && d.file !== activeFile?.name) {
+      const match = files.find((f) => f.name === d.file);
+      if (match) onSelectFile(match.name);
+    }
+    requestAnimationFrame(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const lineNum = Math.max(1, Math.min(view.state.doc.lines, d.line || 1));
+      const lineObj = view.state.doc.line(lineNum);
+      const pos = Math.min(lineObj.to, lineObj.from + Math.max(0, (d.column || 1) - 1));
+      view.dispatch({
+        selection: { anchor: pos },
+        scrollIntoView: true,
+      });
+      view.focus();
+    });
+  };
+
+  const handleCreateFile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newFileName.trim();
+    if (!cleaned || files.some((f) => f.name === cleaned)) return;
+    const extLang = cleaned.endsWith('.py')
+      ? 'micropython'
+      : cleaned.endsWith('.S') || cleaned.endsWith('.asm')
+        ? 'avr-asm'
+        : 'cpp';
+    onAddFile({
+      name: cleaned,
+      language: extLang,
+      content:
+        extLang === 'micropython'
+          ? 'from machine import Pin\nimport time\n\nled = Pin(25, Pin.OUT)\n'
+          : extLang === 'avr-asm'
+            ? '; AVR Assembly\nmain:\n  rjmp main\n'
+            : '// ' + cleaned + '\nvoid setup() {\n}\nvoid loop() {\n}\n',
+    });
+    onSelectFile(cleaned);
+    setNewFileName('');
+    setAddingFile(false);
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      {/* File Tabs Bar */}
+      <div
+        className="wb-inst-toolbar"
+        style={{ justifyContent: 'space-between', padding: '4px 6px' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, overflowX: 'auto' }}>
+          {files.map((f) => {
+            const fileErrs = diagnostics.filter(
+              (d) => d.severity === 'error' && d.file === f.name,
+            ).length;
+            const isActive = activeFile?.name === f.name;
+            return (
+              <button
+                key={f.name}
+                type="button"
+                className={`wb-pill ${isActive ? 'active' : ''}`}
+                style={{ fontFamily: 'var(--font-mono)', display: 'inline-flex', gap: 4 }}
+                onClick={() => onSelectFile(f.name)}
+              >
+                <span>{f.name}</span>
+                {fileErrs > 0 && (
+                  <span style={{ color: 'var(--accent-danger)', fontWeight: 700 }}>
+                    ({fileErrs})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {!addingFile ? (
+            <button
+              type="button"
+              className="wb-mini-btn"
+              title={lang === 'tr' ? 'Yeni dosya ekle' : 'Add file'}
+              onClick={() => setAddingFile(true)}
+            >
+              +
+            </button>
+          ) : (
+            <form onSubmit={handleCreateFile} style={{ display: 'inline-flex', gap: 3 }}>
+              <input
+                type="text"
+                className="wb-input"
+                style={{ height: 22, width: 130, fontSize: 11 }}
+                placeholder="mcu2/sketch.ino"
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="wb-mini-btn">
+                OK
+              </button>
+              <button
+                type="button"
+                className="wb-mini-btn"
+                onClick={() => setAddingFile(false)}
+              >
+                ×
+              </button>
+            </form>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="wb-mini-btn"
+          style={{
+            borderColor: 'var(--accent-copper)',
+            color: 'var(--accent-copper)',
+            fontWeight: 600,
+          }}
+          onClick={onCompileAndLoad}
+        >
+          {lang === 'tr' ? 'Derle & Yükle (Ctrl+S)' : 'Build & Load (Ctrl+S)'}
+        </button>
+      </div>
+
+      {/* CodeMirror Surface */}
+      <div
+        ref={editorHostRef}
+        data-testid="code-editor-host"
+        style={{ flex: '1 1 0', minHeight: 0, overflow: 'hidden' }}
+      />
+
+      {/* Compile Diagnostics Strip */}
+      {diagnostics.length > 0 && (
+        <div
+          style={{
+            maxHeight: 84,
+            overflowY: 'auto',
+            borderTop: '1px solid var(--border-hairline)',
+            background: 'var(--bg-well)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 11,
+          }}
+        >
+          {diagnostics.map((d, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => jumpToDiagnostic(d)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                width: '100%',
+                textAlign: 'left',
+                padding: '3px 8px',
+                border: 'none',
+                borderBottom: '1px solid var(--border-hairline)',
+                background: 'transparent',
+                color:
+                  d.severity === 'error'
+                    ? 'var(--accent-danger)'
+                    : d.severity === 'warning'
+                      ? 'var(--accent-warn)'
+                      : 'var(--ink-secondary)',
+                cursor: 'pointer',
+              }}
+            >
+              <span style={{ fontWeight: 700, textTransform: 'uppercase' }}>{d.severity}</span>
+              <span>
+                {d.file}:{d.line}:{d.column}
+              </span>
+              <span style={{ color: 'var(--ink-primary)' }}>{d.message}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
