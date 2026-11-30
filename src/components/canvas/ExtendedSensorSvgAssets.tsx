@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ComponentDefinition } from '../../types/catalog';
-import type { PlacedComponent } from '../../types/simulator';
+import type { ComponentRuntimeVisual, PlacedComponent } from '../../types/simulator';
 
 /**
  * Hardware-authentic inline vector SVG illustrations for Wave 7 sensors,
@@ -11,6 +11,7 @@ export function renderExtendedHardwareSvg(
   _def: ComponentDefinition,
   w: number,
   h: number,
+  visual?: ComponentRuntimeVisual,
 ): React.ReactElement | null {
   const t = part.type;
   const cx = w / 2;
@@ -270,12 +271,19 @@ export function renderExtendedHardwareSvg(
     const dieR = domeR * 0.28;
     const leadY = cy + domeR * 0.7;
     const leads = [-12, -4, 4, 12];
+    const rB = visual?.leds?.[0]?.brightness ?? 0;
+    const gB = visual?.leds?.[1]?.brightness ?? 0;
+    const bB = visual?.leds?.[2]?.brightness ?? 0;
+    const anyLit = rB > 0.05 || gB > 0.05 || bB > 0.05;
+    const domeFill = anyLit
+      ? `rgb(${Math.min(255, Math.round(60 + rB * 195))}, ${Math.min(255, Math.round(60 + gB * 195))}, ${Math.min(255, Math.round(60 + bB * 195))})`
+      : '#e2e8f0';
     return (
       <g>
-        <circle cx={cx} cy={cy - 4} r={domeR} fill="#e2e8f0" stroke="#94a3b8" strokeWidth={1.4} opacity={0.92} />
-        <circle cx={cx - dieR * 1.3} cy={cy - 4} r={dieR} fill="#ef4444" opacity={0.9} />
-        <circle cx={cx} cy={cy - 4 - dieR * 0.9} r={dieR} fill="#22c55e" opacity={0.9} />
-        <circle cx={cx + dieR * 1.3} cy={cy - 4} r={dieR} fill="#3b82f6" opacity={0.9} />
+        <circle cx={cx} cy={cy - 4} r={domeR} fill={domeFill} stroke="#94a3b8" strokeWidth={1.4} opacity={anyLit ? 0.96 : 0.9} />
+        <circle cx={cx - dieR * 1.3} cy={cy - 4} r={dieR} fill="#ef4444" opacity={0.25 + 0.75 * rB} />
+        <circle cx={cx} cy={cy - 4 - dieR * 0.9} r={dieR} fill="#22c55e" opacity={0.25 + 0.75 * gB} />
+        <circle cx={cx + dieR * 1.3} cy={cy - 4} r={dieR} fill="#3b82f6" opacity={0.25 + 0.75 * bB} />
         {leads.map((lx) => (
           <line key={lx} x1={cx + lx} y1={leadY} x2={cx + lx} y2={h - 2} stroke="#94a3b8" strokeWidth={1.8} strokeLinecap="round" />
         ))}
@@ -294,12 +302,25 @@ export function renderExtendedHardwareSvg(
     const gap = 2;
     const barW = (innerW - gap * 9) / 10;
     const colors = ['#22c55e', '#22c55e', '#22c55e', '#22c55e', '#22c55e', '#22c55e', '#eab308', '#eab308', '#ef4444', '#ef4444'];
+    const hasLive = Boolean(visual?.leds && visual.leds.length > 0);
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={3} fill="#0f172a" stroke="#475569" strokeWidth={1.3} />
         {colors.map((c, i) => {
           const bx = padX + i * (barW + gap);
-          return <rect key={i} x={bx} y={padY} width={barW} height={innerH} rx={1} fill={c} opacity={0.92} />;
+          const br = hasLive ? (visual?.leds?.[i]?.brightness ?? 0) : 0.92;
+          return (
+            <rect
+              key={i}
+              x={bx}
+              y={padY}
+              width={barW}
+              height={innerH}
+              rx={1}
+              fill={br > 0.05 ? c : '#1e293b'}
+              opacity={br > 0.05 ? 0.35 + 0.65 * br : 0.9}
+            />
+          );
         })}
         <text x={cx} y={h - 4} textAnchor="middle" fontSize={6} fontWeight="700" fill="#94a3b8" fontFamily="var(--font-mono)">
           BAR

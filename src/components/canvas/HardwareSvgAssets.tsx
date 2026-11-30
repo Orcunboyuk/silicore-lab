@@ -1160,7 +1160,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     );
   }
 
-  const extSvg = renderExtendedHardwareSvg(part, def, w, h);
+  const extSvg = renderExtendedHardwareSvg(part, def, w, h, visual);
   if (extSvg) return extSvg;
 
   // 17. IC PACKAGES (555, 74HC*, etc.) & GENERIC MODULES

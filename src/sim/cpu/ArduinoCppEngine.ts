@@ -1003,7 +1003,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['shiftOut'] = (dataPin: any, clockPin: any, bitOrder: any, val: any) => {};
     g['attachInterrupt'] = (pin: any, isr: any, mode: any) => {
       const p = resolvePin(pin);
-      self.interrupts.push({ pin: p, isr, mode: String(mode), lastLevel: false });
+      const curV =
+        self.externalVoltages.get(p) ??
+        (self.pinModes.get(p) === 'INPUT_PULLUP' ? self.specs.ioVoltage : 0);
+      const initLevel = curV > self.specs.ioVoltage * 0.45;
+      self.interrupts = self.interrupts.filter((it) => it.pin !== p);
+      self.interrupts.push({ pin: p, isr, mode: String(mode), lastLevel: initLevel });
     };
     g['detachInterrupt'] = (pin: any) => {
       const p = resolvePin(pin);

@@ -532,7 +532,7 @@ export class SimulationEngine {
 
     for (const part of this.parts) {
       const branch = this.lastBranches.get(part.id);
-      if (part.type === 'led' || part.type === 'led-rgb') {
+      if (part.type === 'led') {
         const color = String(part.attrs.color ?? 'red');
         const currentMa = branch?.currentMa ?? 0;
         const burned = branch?.burnedOut ?? false;
@@ -540,6 +540,51 @@ export class SimulationEngine {
         visuals.set(part.id, {
           partId: part.id,
           leds: [{ color, brightness, burned }],
+          tempC: branch?.tempC ?? this.ambientTempC,
+          smoke: burned || (branch?.stressed ?? false),
+        });
+      } else if (part.type === 'led-rgb') {
+        const burned = branch?.burnedOut ?? false;
+        const commonAnode = Boolean(part.attrs.commonAnode);
+        const comNetId = this.netlist.pinToNet.get(pinKey(part.id, 'COM'));
+        const comNode = comNetId ? this.lastNodes.get(comNetId) : undefined;
+        const vCom = comNode?.voltage ?? 0;
+        const chBrightness = (pinId: string, vf: number): number => {
+          if (burned || !comNode || comNode.isFloating) return 0;
+          const pNetId = this.netlist.pinToNet.get(pinKey(part.id, pinId));
+          const pNode = pNetId ? this.lastNodes.get(pNetId) : undefined;
+          if (!pNode || pNode.isFloating) return 0;
+          const dv = commonAnode ? vCom - pNode.voltage : pNode.voltage - vCom;
+          return Math.min(1, Math.max(0, (dv - vf * 0.8) / 1.2));
+        };
+        visuals.set(part.id, {
+          partId: part.id,
+          leds: [
+            { color: '#ef4444', brightness: chBrightness('R', 1.85), burned },
+            { color: '#22c55e', brightness: chBrightness('G', 2.1), burned },
+            { color: '#3b82f6', brightness: chBrightness('B', 3.0), burned },
+          ],
+          tempC: branch?.tempC ?? this.ambientTempC,
+          smoke: burned || (branch?.stressed ?? false),
+        });
+      } else if (part.type === 'led-bargraph') {
+        const burned = branch?.burnedOut ?? false;
+        const comNetId = this.netlist.pinToNet.get(pinKey(part.id, 'COM'));
+        const comNode = comNetId ? this.lastNodes.get(comNetId) : undefined;
+        const vCom = comNode?.voltage ?? 0;
+        const leds = Array.from({ length: 10 }, (_, idx) => {
+          const pNetId = this.netlist.pinToNet.get(pinKey(part.id, `A${idx + 1}`));
+          const pNode = pNetId ? this.lastNodes.get(pNetId) : undefined;
+          const connected = !burned && Boolean(comNode && !comNode.isFloating && pNode && !pNode.isFloating);
+          const brightness = connected
+            ? Math.min(1, Math.max(0, (pNode!.voltage - vCom - 1.4) / 1.4))
+            : 0;
+          const color = idx >= 8 ? '#ef4444' : idx >= 6 ? '#eab308' : '#22c55e';
+          return { color, brightness, burned };
+        });
+        visuals.set(part.id, {
+          partId: part.id,
+          leds,
           tempC: branch?.tempC ?? this.ambientTempC,
           smoke: burned || (branch?.stressed ?? false),
         });

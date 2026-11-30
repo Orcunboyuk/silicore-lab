@@ -1077,6 +1077,19 @@ export class CircuitSolver {
           continue;
         }
 
+        case 'led-bargraph': {
+          const common =
+            findPin(pins, 'k', 'cathode', 'common', 'com', '-') ?? pins[pins.length - 1];
+          for (let i = 1; i <= 10; i++) {
+            const p = findPin(pins, `a${i}`, String(i));
+            if (!p) continue;
+            const color = i >= 9 ? 'red' : i >= 7 ? 'yellow' : 'green';
+            const vf = LED_FORWARD_VOLTAGE[color] ?? 2.0;
+            pushDiode(part.id, n(p), n(common), vf, LED_DYNAMIC_RESISTANCE, 'led', color);
+          }
+          continue;
+        }
+
         case 'diode-1n4148':
         case 'diode': {
           const { anode, cathode } = diodeAnodeCathode(pins);

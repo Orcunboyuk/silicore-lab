@@ -19,6 +19,7 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
     [snapshot],
   );
   const [selectedMcu, setSelectedMcu] = useState('');
+  const [pinFilter, setPinFilter] = useState<'all' | 'out' | 'in' | 'pwm'>('all');
 
   useEffect(() => {
     if (mcuIds.length > 0 && (!selectedMcu || !mcuIds.includes(selectedMcu))) {
@@ -47,6 +48,17 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
     const def = CATALOG_MAP[part.type];
     return def ? def.pins : [];
   }, [parts, selectedMcu]);
+
+  const filteredCatalogPins = useMemo(() => {
+    return catalogPins.filter((pin) => {
+      if (pinFilter === 'all') return true;
+      const st = tel?.pinStates[pin.id];
+      if (pinFilter === 'out') return st?.digitalOut === true || st?.mode === 'OUTPUT';
+      if (pinFilter === 'in') return st?.mode === 'INPUT' || st?.mode === 'INPUT_PULLUP';
+      if (pinFilter === 'pwm') return (st?.pwmFreqHz ?? 0) > 0 || st?.mode === 'PWM';
+      return true;
+    });
+  }, [catalogPins, tel, pinFilter]);
 
   if (!tel) {
     return (
@@ -151,61 +163,82 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
 
       {/* Live Pin Matrix (Catalog Pins + Electrical Nodes + MCU States) */}
       {catalogPins.length > 0 && (
-        <div
-          data-testid="silicon-gpio-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(106px, 1fr))',
-            gap: 4,
-            padding: '6px 8px',
-            borderBottom: '1px solid var(--border-hairline)',
-            fontFamily: 'var(--font-mono)',
-            fontSize: 10.5,
-          }}
-        >
-          {catalogPins.map((pin) => {
-            const st = tel.pinStates[pin.id];
-            const netV = netVoltageMap.get(pin.id);
-            const v = st?.voltage ?? netV;
-            const isHigh = v !== undefined ? v >= 1.8 : st?.logicLevel === 1;
-            const isPwm = (st?.pwmFreqHz ?? 0) > 0;
-            const dotColor = isPwm
-              ? 'var(--accent-copper)'
-              : isHigh
-                ? 'var(--accent-signal)'
-                : '#475569';
-            return (
-              <div
-                key={pin.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '2px 5px',
-                  borderRadius: 3,
-                  background: 'var(--bg-well)',
-                  border: '1px solid var(--border-hairline)',
-                }}
+        <>
+          <div style={{ padding: '4px 8px 0', display: 'flex', alignItems: 'center', gap: 4 }}>
+            {([
+              { key: 'all' as const, testId: 'gpio-filter-all', label: `${lang === 'tr' ? 'Tümü' : 'All'} (${catalogPins.length})` },
+              { key: 'out' as const, testId: 'gpio-filter-out', label: 'OUT' },
+              { key: 'in' as const, testId: 'gpio-filter-in', label: 'IN' },
+              { key: 'pwm' as const, testId: 'gpio-filter-pwm', label: 'PWM' },
+            ]).map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                data-testid={f.testId}
+                className={`wb-pill ${pinFilter === f.key ? 'active' : ''}`}
+                onClick={() => setPinFilter(f.key)}
+                style={{ height: 22, fontSize: 10, cursor: 'pointer' }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}>
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: dotColor,
-                      display: 'inline-block',
-                    }}
-                  />
-                  {pin.name}
-                </span>
-                <span style={{ color: isHigh ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
-                  {v !== undefined ? `${v.toFixed(1)}V` : 'Z'}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div
+            data-testid="silicon-gpio-grid"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(106px, 1fr))',
+              gap: 4,
+              padding: '6px 8px',
+              borderBottom: '1px solid var(--border-hairline)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10.5,
+            }}
+          >
+            {filteredCatalogPins.map((pin) => {
+              const st = tel.pinStates[pin.id];
+              const netV = netVoltageMap.get(pin.id);
+              const v = st?.voltage ?? netV;
+              const isHigh = v !== undefined ? v >= 1.8 : st?.logicLevel === 1;
+              const isPwm = (st?.pwmFreqHz ?? 0) > 0;
+              const dotColor = isPwm
+                ? 'var(--accent-copper)'
+                : isHigh
+                  ? 'var(--accent-signal)'
+                  : '#475569';
+              return (
+                <div
+                  key={pin.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '2px 5px',
+                    borderRadius: 3,
+                    background: 'var(--bg-well)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}>
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: dotColor,
+                        display: 'inline-block',
+                      }}
+                    />
+                    {pin.name}
+                  </span>
+                  <span style={{ color: isHigh ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                    {v !== undefined ? `${v.toFixed(1)}V` : 'Z'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {/* GPIO Matrix */}
