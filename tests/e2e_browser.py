@@ -191,10 +191,19 @@ def main():
                 elif tab_id == "tab-serial":
                     page.wait_for_selector('[data-testid="btn-serial-csv"]')
 
-            # 6. Test DMM Tool overlay
+            # 6. Test DMM Tool overlay + HOLD + diagram.json Format/Copy
             page.click('[data-testid="btn-dmm-tool"]')
             page.wait_for_selector('[data-testid="dmm-overlay"]')
+            page.wait_for_selector('[data-testid="btn-dmm-hold"]')
+            page.click('[data-testid="btn-dmm-hold"]')
+            page.click('[data-testid="btn-dmm-hold"]')
             page.click('[data-testid="btn-dmm-tool"]')
+
+            page.click('[data-testid="tab-diagram"]')
+            page.wait_for_selector('[data-testid="btn-diagram-format"]')
+            page.wait_for_selector('[data-testid="btn-diagram-copy"]')
+            page.click('[data-testid="btn-diagram-format"]')
+            page.click('[data-testid="tab-code"]')
 
             # 7. Test Catalog Add + Undo button + localStorage save
             initial_status = page.locator('[data-testid="statusbar"]').inner_text()

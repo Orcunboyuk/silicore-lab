@@ -25,11 +25,13 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const onApplyRef = useRef<() => void>(() => {});
 
   const generated = JSON.stringify(toWokwiDiagramJson(parts, wires), null, 2);
   const [draft, setDraft] = useState(generated);
   const [dirty, setDirty] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!dirty) {
@@ -53,7 +55,17 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
             '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)' },
           }),
           ...(theme === 'dark' ? [oneDark] : []),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          keymap.of([
+            ...defaultKeymap,
+            ...historyKeymap,
+            {
+              key: 'Mod-s',
+              run: () => {
+                onApplyRef.current();
+                return true;
+              },
+            },
+          ]),
           EditorView.updateListener.of((upd) => {
             if (upd.docChanged) {
               setDirty(true);
@@ -91,6 +103,7 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
     setDirty(false);
     onApplyDiagram(res.parts, res.wires);
   };
+  onApplyRef.current = handleApply;
 
   const handleReset = () => {
     setDirty(false);
@@ -113,6 +126,30 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleFormat = () => {
+    try {
+      const parsed = JSON.parse(draft);
+      const formatted = JSON.stringify(parsed, null, 2);
+      setDraft(formatted);
+      setErrorMsg(null);
+      setDirty(formatted !== generated);
+      const view = viewRef.current;
+      if (view) {
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: formatted } });
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? 'Invalid JSON');
+    }
+  };
+
+  const handleCopy = () => {
+    try {
+      void navigator.clipboard?.writeText(draft);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {}
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <div className="wb-inst-toolbar" style={{ justifyContent: 'space-between' }}>
@@ -132,6 +169,12 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
             onClick={handleApply}
           >
             {lang === 'tr' ? 'Sahneye Uygula' : 'Apply to Canvas'}
+          </button>
+          <button type="button" className="wb-mini-btn" data-testid="btn-diagram-format" onClick={handleFormat}>
+            {lang === 'tr' ? 'Biçimle' : 'Format'}
+          </button>
+          <button type="button" className="wb-mini-btn" data-testid="btn-diagram-copy" onClick={handleCopy}>
+            {copied ? (lang === 'tr' ? 'Kopyalandı' : 'Copied') : (lang === 'tr' ? 'Kopyala' : 'Copy')}
           </button>
           <button type="button" className="wb-mini-btn" onClick={handleDownload}>
             .json
