@@ -911,13 +911,14 @@ void loop() {
     ],
     files: [
       {
-        name: 'main.cpp',
+        name: 'esp/main.cpp',
         language: 'cpp',
         content: `#include <SPI.h>
 #include <mcp2515.h>
 
 MCP2515 mcp2515(5);
-struct can_frame frame;
+struct can_frame txFrame;
+struct can_frame rxFrame;
 
 void setup() {
   Serial.begin(115200);
@@ -928,11 +929,44 @@ void setup() {
 }
 
 void loop() {
-  frame.can_id = 0x100;
-  frame.can_dlc = 8;
-  for (int i = 0; i < 8; i++) frame.data[i] = i;
-  mcp2515.sendMessage(&frame);
-  delay(1000);
+  txFrame.can_id = 0x200;
+  txFrame.can_dlc = 8;
+  for (int i = 0; i < 8; i++) txFrame.data[i] = i;
+  mcp2515.sendMessage(&txFrame);
+  if (mcp2515.readMessage(&rxFrame) == ERROR_OK) {
+    Serial.println("ESP_CAN_RX");
+  }
+  delay(200);
+}
+`,
+      },
+      {
+        name: 'uno/main.cpp',
+        language: 'cpp',
+        content: `#include <SPI.h>
+#include <mcp2515.h>
+
+MCP2515 mcp2515(10);
+struct can_frame txFrame;
+struct can_frame rxFrame;
+
+void setup() {
+  Serial.begin(115200);
+  SPI.begin();
+  mcp2515.reset();
+  mcp2515.setBitrate(CAN_500KBPS, MCP_8MHZ);
+  mcp2515.setNormalMode();
+}
+
+void loop() {
+  txFrame.can_id = 0x100;
+  txFrame.can_dlc = 8;
+  for (int i = 0; i < 8; i++) txFrame.data[i] = 0xA0 + i;
+  mcp2515.sendMessage(&txFrame);
+  if (mcp2515.readMessage(&rxFrame) == ERROR_OK) {
+    Serial.println("UNO_CAN_RX");
+  }
+  delay(200);
 }
 `,
       },

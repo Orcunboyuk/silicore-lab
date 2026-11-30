@@ -1324,6 +1324,46 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['MCP_CAN'] = MCP_CAN;
     g['CAN'] = MCP_CAN;
 
+    // autowp-mcp2515 library compat (MCP2515 + struct can_frame)
+    function can_frame(this: any) {
+      this.can_id = 0;
+      this.can_dlc = 8;
+      this.data = new Uint8Array(8);
+    }
+    g['can_frame'] = can_frame;
+    g['struct can_frame'] = can_frame;
+    function MCP2515(this: any, cs: any) { this.cs = resolvePin(cs); }
+    MCP2515.prototype.reset = function() { return 0; };
+    MCP2515.prototype.setBitrate = function(_bps?: any, _clk?: any) { return 0; };
+    MCP2515.prototype.setNormalMode = function() { return 0; };
+    MCP2515.prototype.setListenOnlyMode = function() { return 0; };
+    MCP2515.prototype.sendMessage = function(frameArg: any) {
+      const fr = frameArg && frameArg.__ptr ? frameArg.get() : frameArg;
+      if (!fr) return 1;
+      const rawId = Number(fr.can_id ?? 0);
+      const ext = (rawId & 0x80000000) !== 0 || rawId > 0x7ff;
+      const id = rawId & (ext ? 0x1fffffff : 0x7ff);
+      const dlc = Math.max(0, Math.min(8, Number(fr.can_dlc ?? 8)));
+      const arr = new Uint8Array(dlc);
+      for (let i = 0; i < dlc; i++) arr[i] = (fr.data?.[i] ?? 0) & 0xff;
+      return self.hooks?.canSend?.(id, ext, arr) ? 0 : 1;
+    };
+    MCP2515.prototype.readMessage = function(frameArg: any) {
+      const p = self.hooks?.canRead?.();
+      if (!p) return 5;
+      const fr = frameArg && frameArg.__ptr ? frameArg.get() : frameArg;
+      if (fr) {
+        fr.can_id = p.id;
+        fr.can_dlc = p.data.length;
+        if (!fr.data) fr.data = new Uint8Array(8);
+        for (let i = 0; i < p.data.length && i < 8; i++) fr.data[i] = p.data[i];
+      }
+      return 0;
+    };
+    g['MCP2515'] = MCP2515;
+    g['CAN_500KBPS'] = 500; g['CAN_250KBPS'] = 250; g['CAN_1000KBPS'] = 1000;
+    g['MCP_8MHZ'] = 8; g['MCP_16MHZ'] = 16; g['ERROR_OK'] = 0;
+
     // RS485
     const RS485 = {
       begin: (baud: any) => {},
@@ -1560,12 +1600,46 @@ export class ArduinoCppEngine implements IMcuRuntime {
     Keypad.prototype.getKey = function() { return 0; };
     Keypad.prototype.getKeys = function() { return []; };
     g['Keypad'] = Keypad;
-    // MCP2515 alias
-    g['MCP2515'] = MCP_CAN;
-    // ModbusMaster minimal
-    function ModbusMaster(this: any, id: any) { this.id = id; }
-    ModbusMaster.prototype.begin = function() {};
-    ModbusMaster.prototype.readHoldingRegisters = function() { return 0; };
+    // ModbusMaster RTU over RS-485
+    function modbusCrc16(buf: number[]): number {
+      let crc = 0xffff;
+      for (const b of buf) {
+        crc ^= b & 0xff;
+        for (let i = 0; i < 8; i++) {
+          crc = (crc & 1) ? ((crc >> 1) ^ 0xa001) : (crc >> 1);
+        }
+      }
+      return crc & 0xffff;
+    }
+    function ModbusMaster(this: any, id?: any) {
+      this.id = Number(id ?? 1);
+      this.buf = [0, 0, 0, 0];
+      this.ku8MBSuccess = 0;
+    }
+    ModbusMaster.prototype.begin = function(id: any, _serial?: any) {
+      if (id !== undefined) this.id = Number(id);
+    };
+    ModbusMaster.prototype.preTransmission = function(cb: any) { this._preTx = cb; };
+    ModbusMaster.prototype.postTransmission = function(cb: any) { this._postTx = cb; };
+    ModbusMaster.prototype.readHoldingRegisters = function(reg: any, count: any) {
+      const r = Number(reg ?? 0);
+      const c = Number(count ?? 1);
+      const pdu = [this.id & 0xff, 0x03, (r >> 8) & 0xff, r & 0xff, (c >> 8) & 0xff, c & 0xff];
+      const crc = modbusCrc16(pdu);
+      const frame = new Uint8Array([...pdu, crc & 0xff, (crc >> 8) & 0xff]);
+      self.hooks?.rs485Send?.('D2', frame);
+      return 0;
+    };
+    ModbusMaster.prototype.writeSingleRegister = function(reg: any, val: any) {
+      const r = Number(reg ?? 0);
+      const v = Number(val ?? 0);
+      const pdu = [this.id & 0xff, 0x06, (r >> 8) & 0xff, r & 0xff, (v >> 8) & 0xff, v & 0xff];
+      const crc = modbusCrc16(pdu);
+      const frame = new Uint8Array([...pdu, crc & 0xff, (crc >> 8) & 0xff]);
+      self.hooks?.rs485Send?.('D2', frame);
+      return 0;
+    };
+    ModbusMaster.prototype.getResponseBuffer = function(idx: any) { return this.buf[idx] ?? 0; };
     g['ModbusMaster'] = ModbusMaster;
     // IN A219
     function Adafruit_INA219(this: any, addr?: any) { this.addr = addr ?? 0x40; }

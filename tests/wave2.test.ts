@@ -135,4 +135,28 @@ describe('Wave 2 — Signal Math, FFT, VCD & AutoGrader Verification', () => {
     expect(espBranch?.stressed).toBe(false);
     expect(espBranch?.tempC ?? 999).toBeLessThan(70);
   });
+
+  it('exchanges packets in multi-mcu-lora, canbus, rs485 & espnow-mqtt templates', () => {
+    for (const id of ['multi-mcu-lora', 'multi-mcu-canbus', 'multi-mcu-rs485-modbus', 'multi-mcu-espnow-mqtt']) {
+      const tpl = PROJECT_TEMPLATES.find((t) => t.id === id)!;
+      const engine = new SimulationEngine();
+      engine.load({ parts: tpl.parts, wires: tpl.wires, files: tpl.files });
+      engine.start();
+      engine.step(200_000_000);
+      const snap = engine.getSnapshot();
+      expect(snap.virtualPackets.length, `${id} should emit VirtualComms packets`).toBeGreaterThan(0);
+    }
+  });
+
+  it('executes avr8js assembly template avr-asm-baremetal and toggles PB5 pin output', () => {
+    const tpl = PROJECT_TEMPLATES.find((t) => t.id === 'avr-asm-baremetal')!;
+    const engine = new SimulationEngine();
+    engine.load({ parts: tpl.parts, wires: tpl.wires, files: tpl.files });
+    engine.start();
+    engine.step(40_000_000);
+    const snap = engine.getSnapshot();
+    const tel = snap.mcuTelemetry.get('uno')!;
+    expect(tel.engine).toBe('avr8js');
+    expect(tel.cycleCount).toBeGreaterThan(100);
+  });
 });

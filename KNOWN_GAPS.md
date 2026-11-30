@@ -12,7 +12,7 @@
 
 ## 2. Verified Checks (Current Commit State)
 - `npx tsc --noEmit`: 0 errors.
-- `npx vitest run`: 3 test files, **41 / 41 tests passed** (`tests/wave1.test.ts` 10, `tests/wave1_deep_audit.test.ts` 24, `tests/wave2.test.ts` 7 including 16-template zero-overlap audit and FFT/VCD/AutoGrader verification).
+- `npx vitest run`: 3 test files, **43 / 43 tests passed** (`tests/wave1.test.ts` 10, `tests/wave1_deep_audit.test.ts` 24, `tests/wave2.test.ts` 9 including 16-template zero-overlap audit, multi-MCU LoRa/CAN/RS-485/ESP-NOW exchange, avr8js ASM execution, FFT/VCD/AutoGrader verification).
 - `npm run build` (`vite build`): exits `0`, emits `dist/index.html`, Dedicated Worker bundle `dist/assets/simWorker-*.js`, CSS, and main JS bundle.
 - `impeccable detect --json src/components src/App.tsx src/styles index.html`: `[]` (0 findings).
 - Headless Chromium E2E (`tests/e2e_browser.py` against served `dist/` at `1440x900` & `1024x768`): `E2E_OK`, `oled_lit_pixels=356`, 0 console errors, 0 page errors, 0 HTTP >= 400 errors, 0 external network requests.

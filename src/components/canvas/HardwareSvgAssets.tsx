@@ -677,6 +677,65 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     );
   }
 
+  // 16B. INTERACTIVE SLIDE SWITCH, RELAY & BATTERY
+  if (t.includes('slide-switch')) {
+    const pos = Number(part.attrs.position ?? (part.attrs.closed ? 1 : 0)) === 1 ? 1 : 0;
+    return (
+      <g
+        style={{ cursor: 'pointer' }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onInteractiveToggle?.(part, { position: pos ? 0 : 1, closed: !pos });
+        }}
+      >
+        <rect x={2} y={4} width={w - 4} height={h - 8} rx={3} fill="#1f2937" stroke="#64748b" strokeWidth={1.2} />
+        <rect x={8} y={h / 2 - 5} width={w - 16} height={10} rx={2} fill="#0b0f14" />
+        <rect
+          x={pos ? w / 2 : 9}
+          y={h / 2 - 4}
+          width={Math.max(10, w / 2 - 9)}
+          height={8}
+          rx={1.5}
+          fill="#f59e0b"
+        />
+      </g>
+    );
+  }
+
+  if (t.includes('relay')) {
+    const closed = Boolean(visual?.relayClosed);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke={closed ? '#22c55e' : '#38bdf8'} strokeWidth={1.4} />
+        <rect x={8} y={8} width={w - 16} height={h - 22} rx={2} fill="#0b2d4d" />
+        <line x1={16} y1={h / 2} x2={w / 2 - 8} y2={h / 2} stroke="#cbd5e1" strokeWidth={1.8} />
+        <line
+          x1={w / 2 - 8}
+          y1={h / 2}
+          x2={w / 2 + 12}
+          y2={closed ? h / 2 - 2 : h / 2 - 11}
+          stroke={closed ? '#22c55e' : '#f59e0b'}
+          strokeWidth={2}
+        />
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={7} fill="#e2e8f0" fontFamily="var(--font-mono)">
+          {closed ? 'NO CLOSED' : 'RELAY'}
+        </text>
+      </g>
+    );
+  }
+
+  if (t.startsWith('battery')) {
+    return (
+      <g>
+        <rect x={4} y={6} width={w - 8} height={h - 12} rx={4} fill="#1f2937" stroke="#f59e0b" strokeWidth={1.4} />
+        <rect x={4} y={6} width={Math.min(18, w * 0.25)} height={h - 12} rx={3} fill="#b45309" />
+        <text x={w / 2 + 4} y={h / 2 + 3} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          {def.shortName}
+        </text>
+      </g>
+    );
+  }
+
   // 17. IC PACKAGES (555, 74HC*, etc.) & MODULES (LoRa, CAN, RS485, GPS, Sensors)
   const isIc = t.startsWith('ic-');
   const modFill = isIc

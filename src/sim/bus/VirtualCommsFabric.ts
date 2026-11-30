@@ -160,11 +160,17 @@ export class VirtualCommsFabric {
       if (!(t.includes('mcp2515') || t.includes('can'))) continue;
       if (isMcu(t)) continue;
       const mcuId = this.findAttachedMcu(part);
+      const rawFilter = part.attrs.filter ?? part.attrs.filterIdHex;
+      const hasFilter = rawFilter !== undefined && rawFilter !== '';
+      const filterVal = hasFilter
+        ? numericAttr(part.attrs, 'filter', numericAttr(part.attrs, 'filterIdHex', 0))
+        : 0;
+      const maskVal = hasFilter ? numericAttr(part.attrs, 'mask', 0x7ff) : 0;
       this.canModules.push({
         part,
         mcuId,
-        mask: clampInt(numericAttr(part.attrs, 'mask', 0x7ff), 0, 0x1fffffff),
-        filter: clampInt(numericAttr(part.attrs, 'filter', 0), 0, 0x1fffffff),
+        mask: clampInt(maskVal, 0, 0x1fffffff),
+        filter: clampInt(filterVal, 0, 0x1fffffff),
       });
     }
 
@@ -183,16 +189,17 @@ export class VirtualCommsFabric {
   }
 
   private findAttachedMcu(part: PlacedComponent): string | null {
-    // find MCU whose SPI CS net matches part's CS net
-    const csPin = resolvePin(this.env.netlist, part.id, [...PIN_CANDIDATES.cs]);
-    if (csPin === undefined) return null;
-    const partCsNet = this.env.netlist.netOf(part.id, csPin);
-    if (partCsNet === undefined) return null;
+    // find MCU whose SPI CS or RS-485 DE/DI/TX net matches part's control/data net
+    const controlPin =
+      resolvePin(this.env.netlist, part.id, [...PIN_CANDIDATES.cs]) ??
+      resolvePin(this.env.netlist, part.id, ['DE', 'DI', 'RO', 'RE', ...PIN_CANDIDATES.tx]);
+    if (controlPin === undefined) return null;
+    const partControlNet = this.env.netlist.netOf(part.id, controlPin);
+    if (partControlNet === undefined) return null;
     for (const mcuId of this.mcuPartIds) {
-      // check any cs-like pin on mcu with same net
       for (const pin of this.env.netlist.pinsOfPart(mcuId)) {
         const n = this.env.netlist.netOf(mcuId, pin.pinId);
-        if (n !== undefined && n === partCsNet) return mcuId;
+        if (n !== undefined && n === partControlNet) return mcuId;
       }
     }
     return null;
@@ -293,7 +300,7 @@ export class VirtualCommsFabric {
     // deliver to modules whose filter matches
     for (const mod of this.canModules) {
       if (mod.mcuId === null || mod.mcuId === srcMcuId) continue;
-      const mask = mod.mask || 0x7ff;
+      const mask = mod.mask;
       const filter = mod.filter || 0;
       const idMasked = (id >>> 0) & mask;
       const filterMasked = filter & mask;
