@@ -923,14 +923,24 @@ export class ArduinoCppEngine implements IMcuRuntime {
     const resolvePin = (raw: any) => self.resolvePin(raw);
 
     // global functions
-    g['pinMode'] = (pin: any, mode: any) => { self.pinModes.set(resolvePin(pin), String(mode)); };
+    g['pinMode'] = (pin: any, mode: any) => {
+      const norm =
+        mode === 1 || mode === 'OUTPUT'
+          ? 'OUTPUT'
+          : mode === 2 || mode === 'INPUT_PULLUP'
+            ? 'INPUT_PULLUP'
+            : mode === 0 || mode === 'INPUT'
+              ? 'INPUT'
+              : String(mode);
+      self.pinModes.set(resolvePin(pin), norm);
+    };
     g['digitalWrite'] = (pin: any, val: any) => { const p = resolvePin(pin); self.pinValues.set(p, val ? 1 : 0); self.lastOutputPin = p; };
     g['digitalRead'] = (pin: any) => {
       const p = resolvePin(pin);
       const ext = self.externalVoltages.get(p);
       if (ext !== undefined) return ext > self.specs.ioVoltage * 0.45 ? 1 : 0;
       const mode = self.pinModes.get(p);
-      if (mode === 'INPUT_PULLUP') return 1;
+      if (mode === 'INPUT_PULLUP' || mode === '2') return 1;
       return self.pinValues.get(p) ?? 0;
     };
     g['analogRead'] = (pin: any) => {
@@ -2466,6 +2476,26 @@ export class ArduinoCppEngine implements IMcuRuntime {
           if (callee.name === 'delay') yield { type: 'delay', ms: args[0] };
           else if (callee.name === 'delayMicroseconds') yield { type: 'delay', us: args[0] };
           else yield { type: 'delay', ticks: args[0] };
+          return 0;
+        }
+        if (callee.type === 'Identifier' && callee.name === 'shiftOut') {
+          const sArgs: any[] = [];
+          for (const a of node.args) sArgs.push(yield* this.evalExpr(a, env));
+          const dPin = this.resolvePin(sArgs[0]);
+          const cPin = this.resolvePin(sArgs[1]);
+          const msbFirst = Number(sArgs[2]) !== 0;
+          const byteVal = Number(sArgs[3]) & 0xff;
+          this.pinModes.set(dPin, 'OUTPUT');
+          this.pinModes.set(cPin, 'OUTPUT');
+          for (let i = 0; i < 8; i++) {
+            const bit = msbFirst ? ((byteVal >> (7 - i)) & 1) : ((byteVal >> i) & 1);
+            this.pinValues.set(dPin, bit);
+            this.pinValues.set(cPin, 0);
+            yield { type: 'delay', ms: 1 };
+            this.pinValues.set(cPin, 1);
+            yield { type: 'delay', ms: 1 };
+          }
+          this.pinValues.set(cPin, 0);
           return 0;
         }
         // sizeof? no

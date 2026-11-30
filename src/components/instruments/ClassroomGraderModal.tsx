@@ -115,6 +115,27 @@ const BUILTIN_SCENARIOS: AutoGraderScenario[] = [
   },
 ];
 
+export function buildGraderReportJson(
+  result: AutoGraderResult,
+  rubricId: string,
+  rubricTitle: string,
+): string {
+  return JSON.stringify(
+    {
+      generatedAt: new Date().toISOString(),
+      rubricId,
+      rubricTitle,
+      passed: result.passed,
+      score: result.score,
+      maxScore: result.maxScore,
+      durationMs: result.durationMs,
+      checks: result.checks,
+    },
+    null,
+    2,
+  );
+}
+
 export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
   open,
   lang,
@@ -327,7 +348,31 @@ export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
                 >
                   {result.passed ? 'PASS' : 'FAIL'} · {result.score}/{result.maxScore}
                 </strong>
-                <span style={{ color: 'var(--ink-secondary)' }}>{result.durationMs} ms sim</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: 'var(--ink-secondary)' }}>{result.durationMs} ms sim</span>
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    data-testid="btn-grader-export-json"
+                    style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+                    onClick={() => {
+                      const json = buildGraderReportJson(
+                        result,
+                        scenario.id,
+                        lang === 'tr' ? scenario.titleTr : scenario.titleEn,
+                      );
+                      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `silicore-grade-${scenario.id}.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    JSON
+                  </button>
+                </div>
               </div>
               <table className="wb-table">
                 <thead>

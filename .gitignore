@@ -3,3 +3,4 @@ dist
 .vite
 screenshots
 *.log
+tests/e2e_*.png
