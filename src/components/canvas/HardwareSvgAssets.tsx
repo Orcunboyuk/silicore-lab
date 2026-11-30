@@ -1129,7 +1129,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         <line x1={w - 39} y1={h / 2 - 2} x2={w - 33} y2={h / 2 - 2} stroke="#334155" strokeWidth={1} />
         <circle cx={w - 20} cy={h / 2 - 2} r={4.5} fill="#cbd5e1" stroke="#475569" strokeWidth={0.7} />
         <line x1={w - 23} y1={h / 2 - 2} x2={w - 17} y2={h / 2 - 2} stroke="#334155" strokeWidth={1} />
-        <text x={w / 2} y={h - 22} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
+        <text x={w / 2} y={h - 22} textAnchor="middle" fontSize={7.6} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
           TI INA219B · 0x40
         </text>
       </g>
@@ -1185,7 +1185,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         <circle cx={20} cy={32} r={8} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
         <rect x={w - 24} y={22} width={10} height={10} rx={2} fill="#eab308" stroke="#a16207" strokeWidth={0.8} />
         <circle cx={14} cy={h - 14} r={2.6} fill="#22c55e" stroke="#14532d" strokeWidth={0.6} />
-        <text x={w / 2} y={h - 17} textAnchor="middle" fontSize={6.6} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+        <text x={w / 2} y={h - 17} textAnchor="middle" fontSize={7.2} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
           u-blox NEO-6M-0-001
         </text>
         <text x={w / 2} y={h - 7} textAnchor="middle" fontSize={5.5} fill="#bfdbfe" fontFamily="var(--font-mono)">
@@ -1212,7 +1212,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         <text x={w / 2} y={34} textAnchor="middle" fontSize={5.2} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
           microSD PUSH-PUSH
         </text>
-        <text x={w / 2} y={h - 21} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
+        <text x={w / 2} y={h - 21} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
           MicroSD SPI · 74LVC125A
         </text>
       </g>

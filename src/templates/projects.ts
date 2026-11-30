@@ -538,9 +538,9 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'esp', type: 'esp32-devkit', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'gps', type: 'gps-neo6m', x: 450, y: 40, rotation: 0, attrs: {} },
-      { id: 'sd', type: 'microsd-card', x: 450, y: 210, rotation: 0, attrs: {} },
-      { id: 'ina', type: 'ina219', x: 450, y: 380, rotation: 0, attrs: {} },
+      { id: 'gps', type: 'gps-neo6m', x: 470, y: 40, rotation: 0, scale: 1.25, attrs: {} },
+      { id: 'sd', type: 'microsd-card', x: 470, y: 230, rotation: 0, scale: 1.25, attrs: {} },
+      { id: 'ina', type: 'ina219', x: 470, y: 420, rotation: 0, scale: 1.25, attrs: {} },
     ],
     wires: [
       W('w1', 'esp', '3V3', 'gps', 'VCC', '#e74c3c'),

@@ -27,6 +27,7 @@ export interface WorkbenchCanvasProps {
   onSelectWire: (wireId: string | null) => void;
   onMovePart: (partId: string, x: number, y: number) => void;
   onRotatePart: (partId: string) => void;
+  onScalePart?: (partId: string, scale: number) => void;
   onDeletePart: (partId: string) => void;
   onAddWire: (wire: WireConnection) => void;
   onDeleteWire: (wireId: string) => void;
@@ -47,6 +48,13 @@ interface WorldPoint {
 const GRID_STEP = 10;
 const MIN_ZOOM = 0.22;
 const MAX_ZOOM = 3.5;
+export const MIN_PART_SCALE = 0.5;
+export const MAX_PART_SCALE = 2.5;
+
+export function getPartScale(part: PlacedComponent): number {
+  const s = typeof part.scale === 'number' && Number.isFinite(part.scale) ? part.scale : 1;
+  return Math.max(MIN_PART_SCALE, Math.min(MAX_PART_SCALE, s));
+}
 
 function snap(val: number, step = GRID_STEP): number {
   return Math.round(val / step) * step;
@@ -63,8 +71,9 @@ export function getPinWorldPos(
 ): WorldPoint {
   const cx = def.width / 2;
   const cy = def.height / 2;
-  const dx = pin.x - cx;
-  const dy = pin.y - cy;
+  const s = getPartScale(part);
+  const dx = (pin.x - cx) * s;
+  const dy = (pin.y - cy) * s;
   let rx = dx;
   let ry = dy;
   switch (part.rotation) {
@@ -89,10 +98,11 @@ export function getPinWorldPos(
   };
 }
 
-function getPartBounds(part: PlacedComponent, def: ComponentDefinition) {
+export function getPartBounds(part: PlacedComponent, def: ComponentDefinition) {
+  const s = getPartScale(part);
   const rotated = part.rotation === 90 || part.rotation === 270;
-  const w = rotated ? def.height : def.width;
-  const h = rotated ? def.width : def.height;
+  const w = (rotated ? def.height : def.width) * s;
+  const h = (rotated ? def.width : def.height) * s;
   const cx = part.x + def.width / 2;
   const cy = part.y + def.height / 2;
   return {
@@ -415,6 +425,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   onSelectWire,
   onMovePart,
   onRotatePart,
+  onScalePart,
   onDeletePart,
   onAddWire,
   onDeleteWire,
@@ -459,6 +470,14 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     wpIndex: number;
   } | null>(null);
 
+  const resizePartRef = useRef<{
+    partId: string;
+    centerX: number;
+    centerY: number;
+    startDist: number;
+    origScale: number;
+  } | null>(null);
+
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{
     dist: number;
@@ -475,6 +494,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const [hoveredPin, setHoveredPin] = useState<{ partId: string; pin: PinDefinition } | null>(null);
   const [dmmNextSlot, setDmmNextSlot] = useState<'red' | 'black'>('red');
   const [showVoltages, setShowVoltages] = useState(false);
+  const [showPartLabels, setShowPartLabels] = useState(true);
   const [pinContextMenu, setPinContextMenu] = useState<{
     x: number;
     y: number;
@@ -511,13 +531,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       const def = CATALOG_MAP[part.type];
       if (!def) continue;
       const b = getPartBounds(part, def);
-      // Inflate slightly so wires steer cleanly outside display/IC housings
+      // Inflate safely so small scaled parts stay valid and wires steer cleanly outside housings
+      const insetX = Math.min(4, (b.maxX - b.minX) * 0.08);
+      const insetY = Math.min(4, (b.maxY - b.minY) * 0.08);
       boxes.push({
         partId: part.id,
-        minX: b.minX + 4,
-        minY: b.minY + 4,
-        maxX: b.maxX - 4,
-        maxY: b.maxY - 4,
+        minX: b.minX + insetX,
+        minY: b.minY + insetY,
+        maxX: b.maxX - insetX,
+        maxY: b.maxY - insetY,
       });
       for (const pin of def.pins) {
         pMap.set(`${part.id}:${pin.id}`, {
@@ -627,6 +649,12 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     });
   }, [zoomDeltaSignal]);
 
+  const selectedPartObj = useMemo(
+    () => (selectedPartId ? parts.find((p) => p.id === selectedPartId) ?? null : null),
+    [parts, selectedPartId],
+  );
+  const selectedPartScale = selectedPartObj ? getPartScale(selectedPartObj) : 1;
+
   // Global keyboard shortcuts when focus isn't inside an input/editor
   useEffect(() => {
     const isEditable = (target: EventTarget | null) => {
@@ -671,6 +699,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         fitView();
+      } else if (e.key === '[' && selectedPartId && onScalePart && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        onScalePart(selectedPartId, Math.max(MIN_PART_SCALE, +(selectedPartScale - 0.1).toFixed(2)));
+      } else if (e.key === ']' && selectedPartId && onScalePart && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        onScalePart(selectedPartId, Math.min(MAX_PART_SCALE, +(selectedPartScale + 0.1).toFixed(2)));
+      } else if (e.key === '0' && selectedPartId && onScalePart && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        onScalePart(selectedPartId, 1);
       }
     };
 
@@ -688,7 +725,9 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     wiringFrom,
     selectedPartId,
     selectedWireId,
+    selectedPartScale,
     onRotatePart,
+    onScalePart,
     onDeletePart,
     onDeleteWire,
     onSelectPart,
@@ -735,6 +774,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         panRef.current = null;
         dragPartRef.current = null;
         dragWpRef.current = null;
+        resizePartRef.current = null;
         pinchRef.current = {
           dist,
           midX,
@@ -848,6 +888,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       return;
     }
 
+    if (resizePartRef.current && onScalePart) {
+      const r = resizePartRef.current;
+      const curDist = Math.hypot(worldPt.x - r.centerX, worldPt.y - r.centerY);
+      const rawScale = r.origScale * (curDist / Math.max(10, r.startDist));
+      const nextScale = Math.round(Math.max(MIN_PART_SCALE, Math.min(MAX_PART_SCALE, rawScale)) * 20) / 20;
+      onScalePart(r.partId, nextScale);
+      return;
+    }
+
     if (dragPartRef.current) {
       const d = dragPartRef.current;
       const screenDist = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY);
@@ -867,6 +916,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     panRef.current = null;
     dragPartRef.current = null;
     dragWpRef.current = null;
+    resizePartRef.current = null;
     try {
       if ((e.currentTarget as Element).hasPointerCapture(e.pointerId)) {
         (e.currentTarget as Element).releasePointerCapture(e.pointerId);
@@ -1100,13 +1150,14 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             const selected = selectedPartId === part.id;
             const w = def.width;
             const h = def.height;
+            const s = getPartScale(part);
             const isBreadboard = part.type.toLowerCase().startsWith('breadboard');
 
             return (
               <g
                 key={part.id}
                 data-part-id={part.id}
-                transform={`translate(${part.x}, ${part.y}) rotate(${part.rotation}, ${w / 2}, ${h / 2})`}
+                transform={`translate(${part.x + w / 2}, ${part.y + h / 2}) rotate(${part.rotation}) scale(${s}) translate(${-w / 2}, ${-h / 2})`}
                 onPointerDown={(e) => {
                   if (e.button !== 0 || spacePressed) return;
                   e.stopPropagation();
@@ -1133,8 +1184,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   onInteractiveToggle={(p, patch) => onSetPartAttrs(p.id, patch)}
                 />
 
-                {/* Custom User Label */}
-                {part.label && part.label.trim().length > 0 && (() => {
+                {/* Custom User Label Fallback (when global adaptive labels are toggled off) */}
+                {!showPartLabels && part.label && part.label.trim().length > 0 && (() => {
                   const lbl = part.label.trim();
                   const pillW = Math.max(26, lbl.length * 5.2 + 10);
                   return (
@@ -1214,15 +1265,67 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   />
                 )}
 
-                {/* CAD Corner Selection Brackets */}
-                {selected && (
-                  <g pointerEvents="none" stroke="var(--accent-copper)" strokeWidth={1.8} fill="none">
-                    <path d="M-4,4 L-4,-4 L4,-4" />
-                    <path d={`M${w - 4},-4 L${w + 4},-4 L${w + 4},4`} />
-                    <path d={`M-4,${h - 4} L-4,${h + 4} L4,${h + 4}`} />
-                    <path d={`M${w - 4},${h + 4} L${w + 4},${h + 4} L${w + 4},${h - 4}`} />
-                  </g>
-                )}
+                {/* CAD Corner Selection Brackets + Interactive Resize Handles */}
+                {selected && (() => {
+                  const hr = Math.max(3.5, Math.min(8, 5.2 / s));
+                  const corners: Array<{ key: string; x: number; y: number; cursor: string }> = [
+                    { key: 'nw', x: -4, y: -4, cursor: 'nwse-resize' },
+                    { key: 'ne', x: w + 4, y: -4, cursor: 'nesw-resize' },
+                    { key: 'sw', x: -4, y: h + 4, cursor: 'nesw-resize' },
+                    { key: 'se', x: w + 4, y: h + 4, cursor: 'nwse-resize' },
+                  ];
+                  return (
+                    <g>
+                      <g pointerEvents="none" stroke="var(--accent-copper)" strokeWidth={1.8} fill="none">
+                        <path d="M-4,4 L-4,-4 L4,-4" />
+                        <path d={`M${w - 4},-4 L${w + 4},-4 L${w + 4},4`} />
+                        <path d={`M-4,${h - 4} L-4,${h + 4} L4,${h + 4}`} />
+                        <path d={`M${w - 4},${h + 4} L${w + 4},${h + 4} L${w + 4},${h - 4}`} />
+                      </g>
+                      {onScalePart &&
+                        corners.map((c) => (
+                          <g
+                            key={c.key}
+                            data-testid={`part-resize-${part.id}-${c.key}`}
+                            style={{ cursor: c.cursor }}
+                            onPointerDown={(e) => {
+                              if (e.button !== 0) return;
+                              e.stopPropagation();
+                              const worldPt = clientToWorld(e.clientX, e.clientY);
+                              const centerX = part.x + w / 2;
+                              const centerY = part.y + h / 2;
+                              const startDist = Math.max(
+                                12,
+                                Math.hypot(worldPt.x - centerX, worldPt.y - centerY),
+                              );
+                              resizePartRef.current = {
+                                partId: part.id,
+                                centerX,
+                                centerY,
+                                startDist,
+                                origScale: s,
+                              };
+                              try {
+                                svgRef.current?.setPointerCapture(e.pointerId);
+                              } catch {
+                                // Ignore capture errors on synthetic events
+                              }
+                            }}
+                          >
+                            <circle cx={c.x} cy={c.y} r={hr + 4 / s} fill="transparent" />
+                            <circle
+                              cx={c.x}
+                              cy={c.y}
+                              r={hr}
+                              fill="var(--accent-copper)"
+                              stroke="#0b0f14"
+                              strokeWidth={Math.max(0.8, 1.2 / s)}
+                            />
+                          </g>
+                        ))}
+                    </g>
+                  );
+                })()}
 
                 {/* Interactive Pin Sockets */}
                 {def.pins.map((pin) => {
@@ -1338,11 +1441,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                           x={labelX}
                           y={labelY}
                           textAnchor={anchor}
-                          fontSize={5.8}
-                          fontWeight="600"
-                          fill="#cbd5e1"
-                          opacity={0.85}
+                          fontSize={6.8}
+                          fontWeight="700"
+                          fill="#f1f5f9"
+                          opacity={0.96}
                           fontFamily="var(--font-mono)"
+                          paintOrder="stroke"
+                          stroke="#0b0f14"
+                          strokeWidth={1.6}
+                          strokeLinejoin="round"
                           pointerEvents="none"
                         >
                           {pin.name}
@@ -1550,6 +1657,70 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             );
           })}
 
+          {/* Layer 4.5: Adaptive Zoom-Compensated Readable Component Labels */}
+          {showPartLabels &&
+            parts.map((part) => {
+              const def = CATALOG_MAP[part.type];
+              if (!def || part.type.toLowerCase().startsWith('breadboard')) return null;
+              const b = getPartBounds(part, def);
+              const selected = selectedPartId === part.id;
+              const rawTitle = part.label?.trim() || def.sponsor?.partNumber || def.name;
+              const badgeText = rawTitle.length > 26 ? `${rawTitle.slice(0, 24)}…` : rawTitle;
+              const effZoom = Math.max(0.32, cam.zoom);
+              const fontSize = Math.max(8.5, Math.min(18, 11 / effZoom));
+              const pillH = fontSize + 6;
+              const pillW = Math.max(36, badgeText.length * fontSize * 0.62 + 12);
+              let topPins = 0;
+              let bottomPins = 0;
+              for (const pin of def.pins) {
+                const pw = pinWorldMap.get(`${part.id}:${pin.id}`);
+                if (!pw) continue;
+                if (pw.point.y <= b.minY + 14) topPins++;
+                else if (pw.point.y >= b.maxY - 14) bottomPins++;
+              }
+              const cx = (b.minX + b.maxX) / 2;
+              const py = topPins > bottomPins ? b.maxY + 4 : b.minY - pillH - 4;
+              const strokeW = Math.max(0.8, 1 / effZoom);
+              return (
+                <g
+                  key={`lbl_${part.id}`}
+                  data-testid={`part-label-${part.id}`}
+                  transform={`translate(${cx}, ${py})`}
+                  style={{ cursor: 'pointer' }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectPart(part.id);
+                    onSelectWire(null);
+                  }}
+                >
+                  <rect
+                    x={-pillW / 2}
+                    y={0}
+                    width={pillW}
+                    height={pillH}
+                    rx={3.5}
+                    fill="#0b111b"
+                    fillOpacity={0.9}
+                    stroke={selected ? 'var(--accent-copper)' : '#475569'}
+                    strokeWidth={strokeW}
+                  />
+                  <text
+                    x={0}
+                    y={pillH / 2 + fontSize * 0.34}
+                    textAnchor="middle"
+                    fontSize={fontSize}
+                    fontWeight="700"
+                    fill="#f8fafc"
+                    fontFamily="var(--font-mono)"
+                    pointerEvents="none"
+                  >
+                    {badgeText}
+                  </text>
+                </g>
+              );
+            })}
+
           {/* Layer 5: Optional Wired-Pin Voltage Overlays */}
           {showVoltages &&
             parts.map((part) => {
@@ -1687,16 +1858,32 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         >
           V
         </button>
+        <button
+          type="button"
+          className="wb-mini-btn"
+          data-testid="btn-toggle-labels"
+          title={lang === 'tr' ? 'Bileşen Etiketlerini Göster/Gizle' : 'Toggle Readable Component Labels'}
+          style={
+            showPartLabels
+              ? { background: 'var(--accent-copper-dim)', borderColor: 'var(--accent-copper)', color: 'var(--accent-copper)' }
+              : undefined
+          }
+          onClick={() => setShowPartLabels((v) => !v)}
+        >
+          Aa
+        </button>
       </div>
 
-      {/* Bottom-Right Quick Selection Action Pill (touch-friendly Rotate / Inspect / Delete) */}
-      {(selectedPartId || selectedWireId) && (
+      {/* Quick Selection Action Pill (moves top-right on narrow mobile screens to avoid zoom bar overlap) */}
+      {(selectedPartId || selectedWireId) && (() => {
+        const isNarrow = (containerRef.current?.clientWidth ?? 800) < 520;
+        return (
         <div
           data-testid="canvas-selection-actions"
           style={{
             position: 'absolute',
             right: 10,
-            bottom: 10,
+            ...(isNarrow ? { top: wiringFrom || toolMode === 'dmm' ? 42 : 10 } : { bottom: 10 }),
             display: 'flex',
             alignItems: 'center',
             gap: 4,
@@ -1714,15 +1901,58 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             {selectedPartId ?? selectedWireId}
           </span>
           {selectedPartId && (
-            <button
-              type="button"
-              className="wb-mini-btn"
-              data-testid="btn-canvas-rotate"
-              title={lang === 'tr' ? '90° Döndür (R)' : 'Rotate 90° (R)'}
-              onClick={() => onRotatePart(selectedPartId)}
-            >
-              ↻
-            </button>
+            <>
+              <button
+                type="button"
+                className="wb-mini-btn"
+                data-testid="btn-canvas-rotate"
+                title={lang === 'tr' ? '90° Döndür (R)' : 'Rotate 90° (R)'}
+                onClick={() => onRotatePart(selectedPartId)}
+              >
+                ↻
+              </button>
+              {onScalePart && (
+                <>
+                  <button
+                    type="button"
+                    className="wb-mini-btn"
+                    data-testid="btn-canvas-scale-down"
+                    title={lang === 'tr' ? 'Küçült ([)' : 'Shrink ([)'}
+                    onClick={() =>
+                      onScalePart(
+                        selectedPartId,
+                        Math.max(MIN_PART_SCALE, +(selectedPartScale - 0.15).toFixed(2)),
+                      )
+                    }
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-mini-btn"
+                    data-testid="btn-canvas-scale-reset"
+                    title={lang === 'tr' ? 'Boyutu Sıfırla (0)' : 'Reset Size (0)'}
+                    onClick={() => onScalePart(selectedPartId, 1)}
+                  >
+                    {Math.round(selectedPartScale * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-mini-btn"
+                    data-testid="btn-canvas-scale-up"
+                    title={lang === 'tr' ? 'Büyüt (])' : 'Enlarge (])'}
+                    onClick={() =>
+                      onScalePart(
+                        selectedPartId,
+                        Math.min(MAX_PART_SCALE, +(selectedPartScale + 0.15).toFixed(2)),
+                      )
+                    }
+                  >
+                    +
+                  </button>
+                </>
+              )}
+            </>
           )}
           {onInspectSelected && (
             <button
@@ -1754,7 +1984,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             ✕
           </button>
         </div>
-      )}
+        );
+      })()}
 
       {/* Top-Left Contextual Canvas Hint while Wiring or Probing */}
       {(wiringFrom || toolMode === 'dmm') && (

@@ -15,6 +15,7 @@ export function toWokwiDiagramJson(
       top: Math.round(p.y),
       left: Math.round(p.x),
       rotate: p.rotation || undefined,
+      scale: p.scale && Math.abs(p.scale - 1) > 0.001 ? Number(p.scale.toFixed(2)) : undefined,
       attrs: Object.keys(p.attrs).length ? { ...p.attrs } : undefined,
     })),
     connections: wires.map((w) => [
@@ -36,18 +37,26 @@ export function fromWokwiDiagramJson(jsonText: string): {
     if (!Array.isArray(parsed.parts) || !Array.isArray(parsed.connections)) {
       return { parts: [], wires: [], error: 'Invalid diagram.json: parts and connections arrays required.' };
     }
-    const parts: PlacedComponent[] = parsed.parts.map((p, idx) => ({
-      id: String(p.id || `part_${idx}`),
-      type: String(p.type || 'resistor'),
-      x: Number(p.left ?? 100),
-      y: Number(p.top ?? 100),
-      rotation: ([0, 90, 180, 270].includes(Number(p.rotate)) ? Number(p.rotate) : 0) as
-        | 0
-        | 90
-        | 180
-        | 270,
-      attrs: p.attrs ? { ...p.attrs } : {},
-    }));
+    const parts: PlacedComponent[] = parsed.parts.map((p, idx) => {
+      const rawScale = Number(p.scale);
+      const clampedScale =
+        Number.isFinite(rawScale) && rawScale > 0
+          ? Math.round(Math.max(0.5, Math.min(2.5, rawScale)) * 100) / 100
+          : 1;
+      return {
+        id: String(p.id || `part_${idx}`),
+        type: String(p.type || 'resistor'),
+        x: Number(p.left ?? 100),
+        y: Number(p.top ?? 100),
+        rotation: ([0, 90, 180, 270].includes(Number(p.rotate)) ? Number(p.rotate) : 0) as
+          | 0
+          | 90
+          | 180
+          | 270,
+        ...(Math.abs(clampedScale - 1) > 0.001 ? { scale: clampedScale } : {}),
+        attrs: p.attrs ? { ...p.attrs } : {},
+      };
+    });
 
     const wires: WireConnection[] = [];
     parsed.connections.forEach((c, idx) => {

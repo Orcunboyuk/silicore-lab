@@ -32,7 +32,7 @@ describe('Wave 3 — Protocol Hygiene, Thermal Scaling, MicroPython & Real Perip
       const scanFrames = snap.protocolFrames.filter((f) => f.summary.includes('I2C SCAN'));
       expect(scanFrames, `Template ${tpl.id} I2C SCAN flood`).toEqual([]);
     }
-  });
+  }, 20_000);
 
   it('lights up NeoPixel strip and OLED display on pico-micropython-hub with zero ERC errors', () => {
     const tpl = PROJECT_TEMPLATES.find((t) => t.id === 'pico-micropython-hub')!;

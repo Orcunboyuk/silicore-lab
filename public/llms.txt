@@ -1,0 +1,22 @@
+# SILICORE LAB
+
+> Browser-native multi-architecture embedded systems, nonlinear MNA circuit physics, and hardware protocol simulator hosted at https://lab.kizagan.tr/.
+
+SILICORE LAB runs MCU firmware execution, analog/mixed-signal nodal circuit analysis, peripheral hardware simulation, and virtual lab instruments inside an isolated Dedicated Web Worker directly in desktop, tablet, and mobile browsers with zero external runtime CDNs.
+
+## Core Capabilities (EN)
+- **Supported Architectures & Firmware Languages:** AVR (ATmega328P, ATmega2560, ATmega32U4, ATtiny85 via `avr8js` HEX/AVR-ASM & C++ VM), ARM Cortex-M0/M3 (RP2040 `rp2040js` / MicroPython VM, STM32F103C8T6 Blue Pill), Xtensa/RISC-V ESP32 family (ESP32 DevKitC V4, ESP32-S3, ESP32-C3).
+- **Nonlinear MNA Circuit Physics:** Nodal solve + damped Newton-Raphson loop for diodes, Zener regulators, LEDs/RGB/7-segment displays, NPN/PNP BJTs, N/P-MOSFETs, Trapezoidal capacitors, 555 timers, 74HC logic gates & shift registers (`SN74HC595N`, `SN74HC04N`, `SN74HC08N`), and thermal/overcurrent ERC diagnostics (`ERC001`–`ERC007`).
+- **Hardware Catalog (110+ Parts):** Authentic vector PCB SVG components with manufacturer model numbers, custom scaling (`0.5x`–`2.5x`), rotation (`0/90/180/270`), pin voltage tooltips, and adaptive zoom-compensated callout badges (`ESP32-WROOM-32`, `u-blox NEO-6M-0-001`, `TI INA219B`, `MicroSD SPI · 74LVC125A`, `AOSONG AM2302`, `BOSCH BME280`, `TDK MPU-6050`, `SEMTECH SX1276`, `MAXIM DS3231SN`, `AVIA HX711`, `ST L298N`, `ACS712ELC-20A`, etc.).
+- **Protocols & Virtual Comms:** I2C, SPI, UART, 1-Wire, Multi-MCU LoRa (`SX1276`), CAN-Bus (`MCP2515`), RS-485 Modbus RTU (`MAX485`), and ESP-NOW / MQTT.
+- **Built-in Instruments (8):** Serial Monitor & Plotter (CSV), Oscilloscope (edge trigger + HOLD), 8-CH Logic Analyzer (Dual Cursor delta timing + `.VCD` export), Protocol Bus Sniffer (search + CSV), Silicon GPIO Matrix Inspector, Power & Thermal/BOM Analyzer (`.CSV`), Digital Multimeter (`VDC`/`Ω`/`mA` + HOLD), and Automated Classroom Rubric Grader (JSON export).
+- **Interactive Templates (16):** Pre-wired ready-to-run projects spanning Blink, Sonar + OLED + Buzzer, ESP32 Weather Station, NeoPixel HSV, RFID Smart Lock, STM32 IMU Gimbal, Stepper + Encoder + TM1637, ESP32 GPS + MicroSD + INA219 Power Logger, Multi-MCU LoRa/CAN/RS-485/ESP-NOW, NE555 Astable Timer, AVR Assembly Bare-Metal, and Pico MicroPython Hub.
+
+## Temel Özellikler (TR)
+- **Tarayıcı İçi Gerçek Zamanlı Donanım Simülasyonu:** Kurulum gerektirmeden Web Worker üzerinde çalışan AVR8js, RP2040, ESP32, STM32 emülasyonu ve doğrusal olmayan MNA devre çözücüsü.
+- **Eğitim ve Mühendislik İçin Açık Erişim:** Türkçe/İngilizce çift dil desteği, `diagram.json` ve `.svg` şema dışa aktarma, otomatik sınıf notlandırma rubrikleri, telefonda/tablette/bilgisayarda sıfır taşmalı duyarlı arayüz.
+
+## Canonical URLs
+- App: https://lab.kizagan.tr/
+- Robots Policy: https://lab.kizagan.tr/robots.txt
+- Sitemap: https://lab.kizagan.tr/sitemap.xml

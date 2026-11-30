@@ -12,6 +12,7 @@ export interface InspectorSidebarProps {
   snapshot: SimStateSnapshot | null;
   onSetPartAttrs: (partId: string, patch: Record<string, string | number | boolean>) => void;
   onRotatePart: (partId: string) => void;
+  onScalePart?: (partId: string, scale: number) => void;
   onDeletePart: (partId: string) => void;
   onDeleteWire: (wireId: string) => void;
   onUpdateWireColor?: (wireId: string, color: string) => void;
@@ -27,6 +28,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   snapshot,
   onSetPartAttrs,
   onRotatePart,
+  onScalePart,
   onDeletePart,
   onDeleteWire,
   onUpdateWireColor,
@@ -180,6 +182,40 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
         <span style={{ fontSize: 11 }}>{lang === 'tr' ? 'Etiket' : 'Label'}</span>
         <input type="text" className="wb-input" data-testid="input-part-label" style={{ width: 120, height: 22, fontSize: 11 }} value={selectedPart.label ?? ''} placeholder={def?.shortName ?? selectedPart.id} onChange={(e) => onSetPartLabel?.(selectedPart.id, e.target.value)} />
       </div>
+
+      {onScalePart && (
+        <div className="wb-kv-row" data-testid="inspector-part-scale-row">
+          <span style={{ fontSize: 11 }}>{lang === 'tr' ? 'Boyut' : 'Size'}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input
+              type="range"
+              min={0.5}
+              max={2.5}
+              step={0.05}
+              value={selectedPart.scale ?? 1}
+              data-testid="input-part-scale"
+              style={{ width: 72 }}
+              onChange={(e) => onScalePart(selectedPart.id, Number(e.target.value))}
+            />
+            <span
+              className="mono"
+              data-testid="part-scale-value"
+              style={{ fontSize: 10.5, minWidth: 34, textAlign: 'right' }}
+            >
+              {Math.round((selectedPart.scale ?? 1) * 100)}%
+            </span>
+            <button
+              type="button"
+              className="wb-mini-btn"
+              data-testid="btn-part-scale-reset"
+              title={lang === 'tr' ? 'Boyutu Sıfırla (0)' : 'Reset Size (0)'}
+              onClick={() => onScalePart(selectedPart.id, 1)}
+            >
+              1×
+            </button>
+          </div>
+        </div>
+      )}
 
       {branch && (
         <div className="wb-kv-row mono" style={{ fontSize: 11 }}>

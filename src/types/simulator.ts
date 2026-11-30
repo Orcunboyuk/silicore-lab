@@ -6,6 +6,7 @@ export interface PlacedComponent {
   x: number;
   y: number;
   rotation: 0 | 90 | 180 | 270;
+  scale?: number;
   attrs: Record<string, string | number | boolean>;
   label?: string;
 }

@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { CATALOG_MAP } from '../src/catalog';
+import { getPartBounds } from '../src/components/canvas/WorkbenchCanvas';
 import { HardwareBodySvg } from '../src/components/canvas/HardwareSvgAssets';
 import { PROJECT_TEMPLATES } from '../src/templates/projects';
 
@@ -12,12 +13,14 @@ describe('Wave 23 — Board Spacing, Visible Wires & Full Manufacturer Model Num
         const a = tpl.parts[i];
         const da = CATALOG_MAP[a.type];
         expect(da, `Missing catalog def for ${a.type}`).toBeTruthy();
+        const ba = getPartBounds(a, da);
         for (let j = i + 1; j < tpl.parts.length; j++) {
           const b = tpl.parts[j];
           const db = CATALOG_MAP[b.type];
           expect(db, `Missing catalog def for ${b.type}`).toBeTruthy();
-          const gapX = Math.max(b.x - (a.x + da.width), a.x - (b.x + db.width));
-          const gapY = Math.max(b.y - (a.y + da.height), a.y - (b.y + db.height));
+          const bb = getPartBounds(b, db);
+          const gapX = Math.max(bb.minX - ba.maxX, ba.minX - bb.maxX);
+          const gapY = Math.max(bb.minY - ba.maxY, ba.minY - bb.maxY);
           expect(
             gapX >= 50 || gapY >= 40,
             `${tpl.id}: ${a.id} and ${b.id} too close gap=(${gapX}, ${gapY})`,

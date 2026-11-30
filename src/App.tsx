@@ -547,6 +547,7 @@ export const App: React.FC = () => {
       x: orig.x + 30,
       y: orig.y + 30,
       rotation: orig.rotation,
+      ...(orig.scale !== undefined ? { scale: orig.scale } : {}),
       attrs: { ...orig.attrs },
     };
     pushCircuitUpdate([...parts, dup], wires);
@@ -630,6 +631,22 @@ export const App: React.FC = () => {
       pushCircuitUpdate(next, wires);
     },
     [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+  );
+
+  const handleScalePart = useCallback(
+    (partId: string, nextScale: number) => {
+      const clamped = Math.round(Math.max(0.5, Math.min(2.5, nextScale)) * 100) / 100;
+      const now = Date.now();
+      if (now - lastMoveHistoryTsRef.current > 450) {
+        recordHistorySnapshot(parts, wires);
+      }
+      lastMoveHistoryTsRef.current = now;
+      const normalized = Math.abs(clamped - 1) < 0.001 ? undefined : clamped;
+      const next = parts.map((p) => (p.id === partId ? { ...p, scale: normalized } : p));
+      setParts(next);
+      workerRef.current?.send({ type: 'updateCircuit', parts: next, wires });
+    },
+    [parts, wires, recordHistorySnapshot],
   );
 
   const handleDeletePart = useCallback(
@@ -937,6 +954,7 @@ export const App: React.FC = () => {
             snapshot={snapshot}
             onSetPartAttrs={handleSetPartAttrs}
             onRotatePart={handleRotatePart}
+            onScalePart={handleScalePart}
             onDeletePart={handleDeletePart}
             onDuplicatePart={() => handleDuplicateSelected()}
             onSetPartLabel={handleSetPartLabel}
@@ -964,6 +982,7 @@ export const App: React.FC = () => {
               onSelectWire={setSelectedWireId}
               onMovePart={handleMovePart}
               onRotatePart={handleRotatePart}
+              onScalePart={handleScalePart}
               onDeletePart={handleDeletePart}
               onAddWire={handleAddWire}
               onDeleteWire={handleDeleteWire}
