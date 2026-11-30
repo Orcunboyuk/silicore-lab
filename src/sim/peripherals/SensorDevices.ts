@@ -530,11 +530,11 @@ export function analogReading(
     return { voltage: potentiometerVoltage(alpha, vcc), extra: { position: alpha } };
   }
   if (t.includes('acs712')) {
-    const current = numericAttr(attrs, 'currentAmps', 0);
+    const current = numericAttr(attrs, 'currentA', numericAttr(attrs, 'currentAmps', 0));
     const variant = stringAttr(attrs, 'variant', '20A');
     return {
       voltage: acs712Voltage(current, variant, vcc),
-      extra: { currentAmps: current },
+      extra: { currentA: current, currentAmps: current },
     };
   }
   return null;

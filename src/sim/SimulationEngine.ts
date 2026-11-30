@@ -196,7 +196,11 @@ export class SimulationEngine {
       }
 
       const mcuDrives = this.collectMcuPinDrives();
+      const sensorDrives = this.collectSensorPinDrives();
       const combinedDrives = new Map<string, PinDriveSource>(logicDrives);
+      for (const [k, v] of sensorDrives) {
+        if (!combinedDrives.has(k)) combinedDrives.set(k, v);
+      }
       for (const [k, v] of mcuDrives) {
         combinedDrives.set(k, v);
       }
@@ -350,6 +354,8 @@ export class SimulationEngine {
     this.autoAssignDefaultProbes();
     this.solveOneElectricalSlice(1e-3);
     this.rebuildPeripherals();
+    this.peripherals?.sensors.update(this.simTimeNs, 0);
+    this.solveOneElectricalSlice(1e-3);
   }
 
   private syncMcuRoster(): void {
@@ -410,6 +416,8 @@ export class SimulationEngine {
       CATALOG_BY_TYPE
     );
     const mcuDrives = this.collectMcuPinDrives();
+    const sensorDrives = this.collectSensorPinDrives();
+    for (const [k, v] of sensorDrives) if (!logicDrives.has(k)) logicDrives.set(k, v);
     for (const [k, v] of mcuDrives) logicDrives.set(k, v);
 
     const solved = this.solver.solve(this.parts, this.netlist, CATALOG_BY_TYPE, {
@@ -477,6 +485,81 @@ export class SimulationEngine {
             resistanceOhm: 25,
             mode: 'voltage',
             label: `${mcuId}.${canonical}`,
+          });
+        }
+      }
+    }
+    return drives;
+  }
+
+  private collectSensorPinDrives(): Map<string, PinDriveSource> {
+    const drives = new Map<string, PinDriveSource>();
+    if (!this.peripherals) return drives;
+
+    for (const part of this.parts) {
+      const t = part.type.toLowerCase();
+      if (
+        t === 'potentiometer' ||
+        t === 'slide-pot' ||
+        t === 'ldr' ||
+        t.includes('ntc') ||
+        t.includes('thermistor') ||
+        t.includes('rotary-encoder')
+      ) {
+        continue;
+      }
+      const def = CATALOG_BY_TYPE.get(part.type);
+      if (!def) continue;
+      const ioV = def.electrical?.nominalVoltage ?? 5;
+
+      if (t.includes('joystick')) {
+        const rawX = Number(part.attrs.x ?? 512);
+        const rawY = Number(part.attrs.y ?? 512);
+        const isNormalized =
+          rawX < 0 ||
+          rawY < 0 ||
+          (rawX > -1 && rawX < 1 && rawX !== 0) ||
+          (rawY > -1 && rawY < 1 && rawY !== 0);
+        const vx = isNormalized
+          ? ((Math.min(1, Math.max(-1, rawX)) + 1) / 2) * ioV
+          : (Math.min(1023, Math.max(0, rawX)) / 1023) * ioV;
+        const vy = isNormalized
+          ? ((Math.min(1, Math.max(-1, rawY)) + 1) / 2) * ioV
+          : (Math.min(1023, Math.max(0, rawY)) / 1023) * ioV;
+        const pressed = Boolean(part.attrs.pressed);
+        drives.set(pinKey(part.id, 'VRX'), { voltage: vx, resistanceOhm: 100, mode: 'voltage', label: `${part.id}.VRX` });
+        drives.set(pinKey(part.id, 'VRY'), { voltage: vy, resistanceOhm: 100, mode: 'voltage', label: `${part.id}.VRY` });
+        drives.set(pinKey(part.id, 'SW'), {
+          voltage: pressed ? 0 : ioV,
+          resistanceOhm: pressed ? 100 : 10_000,
+          mode: 'voltage',
+          label: `${part.id}.SW`,
+        });
+        continue;
+      }
+
+      const reading = this.peripherals.sensors.get(part.id);
+      if (!reading) continue;
+
+      if (reading.analogVoltage !== undefined) {
+        const analogPin = def.pins.find((p) => p.id === 'AO' || (p.id === 'OUT' && p.type === 'analog'));
+        if (analogPin) {
+          drives.set(pinKey(part.id, analogPin.id), {
+            voltage: reading.analogVoltage,
+            resistanceOhm: 100,
+            mode: 'voltage',
+            label: `${part.id}.${analogPin.id}`,
+          });
+        }
+      }
+      if (reading.digitalLevel !== undefined) {
+        const digitalPin = def.pins.find((p) => p.id === 'DO' || (p.id === 'OUT' && p.type !== 'analog'));
+        if (digitalPin) {
+          drives.set(pinKey(part.id, digitalPin.id), {
+            voltage: reading.digitalLevel ? ioV : 0,
+            resistanceOhm: 100,
+            mode: 'voltage',
+            label: `${part.id}.${digitalPin.id}`,
           });
         }
       }

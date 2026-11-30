@@ -1022,6 +1022,10 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['LSBFIRST'] = 0; g['MSBFIRST'] = 1;
     g['PI'] = Math.PI;
     g['LED_BUILTIN'] = 13;
+    for (let i = 0; i <= 15; i++) g[`A${i}`] = `A${i}`;
+    for (let i = 0; i <= 15; i++) g[`D${i}`] = `D${i}`;
+    g['SDA'] = 'SDA'; g['SCL'] = 'SCL';
+    g['MOSI'] = 'MOSI'; g['MISO'] = 'MISO'; g['SCK'] = 'SCK'; g['SS'] = 'SS';
 
     // LEDC
     g['ledcSetup'] = (ch: any, freq: any, res: any) => { self.ledcChannels.set(ch, { freq, res, pin: null }); };

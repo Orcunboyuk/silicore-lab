@@ -93,8 +93,10 @@ export const MultimeterOverlay: React.FC<MultimeterOverlayProps> = ({
   const [dmmMode, setDmmMode] = useState<'vdc' | 'ohm' | 'ma'>('vdc');
   const [held, setHeld] = useState(false);
   const [heldSnapshot, setHeldSnapshot] = useState<{ deltaV: number | null; sameNet: boolean; resistanceLabel: string; branchCurrentMa: number | null } | null>(null);
+  const [minMax, setMinMax] = useState<{ min: number | null; max: number | null }>({ min: null, max: null });
   const live = { deltaV, sameNet, resistanceLabel, branchCurrentMa };
   const shown = held && heldSnapshot ? heldSnapshot : live;
+  const activeNum = dmmMode === 'vdc' ? deltaV : dmmMode === 'ma' ? branchCurrentMa : null;
 
   useEffect(() => {
     if (!visible || !sameNet || !probes.red || !probes.black) return;
@@ -104,6 +106,20 @@ export const MultimeterOverlay: React.FC<MultimeterOverlayProps> = ({
       onBeepContinuity();
     }
   }, [visible, sameNet, probes.red, probes.black, onBeepContinuity]);
+
+  useEffect(() => {
+    setMinMax({ min: null, max: null });
+  }, [dmmMode, probes.red?.partId, probes.red?.pinId, probes.black?.partId, probes.black?.pinId]);
+
+  useEffect(() => {
+    if (held || activeNum === null || !Number.isFinite(activeNum)) return;
+    setMinMax((prev) => {
+      const nextMin = Math.min(prev.min ?? activeNum, activeNum);
+      const nextMax = Math.max(prev.max ?? activeNum, activeNum);
+      if (prev.min === nextMin && prev.max === nextMax) return prev;
+      return { min: nextMin, max: nextMax };
+    });
+  }, [held, activeNum]);
 
   if (!visible) return null;
 
@@ -194,6 +210,10 @@ export const MultimeterOverlay: React.FC<MultimeterOverlayProps> = ({
           {dmmMode === 'ohm'
             ? `V: ${shown.deltaV !== null ? `${shown.deltaV >= 0 ? '+' : ''}${shown.deltaV.toFixed(3)} V` : '--.--- V'}`
             : `R / CONT: ${shown.resistanceLabel}`}
+        </div>
+        <div data-testid="dmm-minmax" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, fontSize: 10.5, color: 'var(--ink-secondary)', fontFamily: 'var(--font-mono)' }}>
+          <span>{`MIN ${minMax.min !== null ? minMax.min.toFixed(2) : '--'} / MAX ${minMax.max !== null ? minMax.max.toFixed(2) : '--'}`}</span>
+          <button type="button" className="wb-mini-btn" data-testid="btn-dmm-minmax-reset" style={{ height: 18, padding: '0 6px', fontSize: 9.5 }} onClick={() => setMinMax({ min: null, max: null })}>RST</button>
         </div>
       </div>
 
