@@ -342,7 +342,7 @@ LiquidCrystal_I2C lcd(0x27, 16, 2);
 char keys[4][4] = {{'1','2','3','A'},{'4','5','6','B'},{'7','8','9','C'},{'*','0','#','D'}};
 byte rowPins[4] = {4,5,6,7};
 byte colPins[4] = {A0,A1,A2,A3};
-Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, 4, 4);
+Keypad keypad(makeKeymap(keys), rowPins, colPins, 4, 4);
 
 void setup() {
   SPI.begin();
@@ -816,7 +816,7 @@ void loop() {
     ],
     files: [
       {
-        name: 'sketch.ino',
+        name: 'nano1/sketch.ino',
         language: 'cpp',
         content: `#include <SPI.h>
 #include <LoRa.h>
@@ -838,7 +838,35 @@ void loop() {
   LoRa.beginPacket();
   LoRa.print("temp=25.0,hum=50.0");
   LoRa.endPacket();
-  delay(2000);
+  delay(1000);
+}
+`,
+      },
+      {
+        name: 'nano2/sketch.ino',
+        language: 'cpp',
+        content: `#include <SPI.h>
+#include <LoRa.h>
+
+#define SS 10
+#define RST 2
+#define DIO0 3
+
+void setup() {
+  Serial.begin(9600);
+  SPI.begin();
+  LoRa.setPins(SS, RST, DIO0);
+  LoRa.begin(868E6);
+  LoRa.setSpreadingFactor(9);
+  LoRa.setSignalBandwidth(125E3);
+}
+
+void loop() {
+  int packetSize = LoRa.parsePacket();
+  if (packetSize > 0) {
+    Serial.println("rx");
+  }
+  delay(100);
 }
 `,
       },
@@ -988,24 +1016,48 @@ void loop() {
     wires: [],
     files: [
       {
-        name: 'main.cpp',
+        name: 'esp1/main.cpp',
         language: 'cpp',
         content: `#include <WiFi.h>
 #include <esp_now.h>
 #include <PubSubClient.h>
 
-const char* ssid = "lab";
-const char* mqttServer = "192.168.1.10";
+PubSubClient mqtt;
 
 void setup() {
   Serial.begin(115200);
-  WiFi.mode(WIFI_STA);
-  esp_now_init();
-  // register peer and send packets...
+  esp_now.init();
+  mqtt.setServer("192.168.1.10", 1883);
+  mqtt.connect("esp1");
 }
 
 void loop() {
-  // ESP-NOW send + MQTT publish to "lab/telemetry"
+  byte data[3] = { 1, 2, 3 };
+  esp_now.send("FF:FF:FF:FF:FF:FF", data, 3);
+  mqtt.publish("lab/telemetry", "hello");
+  mqtt.loop();
+  delay(1000);
+}
+`,
+      },
+      {
+        name: 'esp2/main.cpp',
+        language: 'cpp',
+        content: `#include <WiFi.h>
+#include <esp_now.h>
+#include <PubSubClient.h>
+
+PubSubClient mqtt;
+
+void setup() {
+  Serial.begin(115200);
+  mqtt.setServer("192.168.1.10", 1883);
+  mqtt.connect("esp2");
+  mqtt.subscribe("lab/telemetry");
+}
+
+void loop() {
+  mqtt.loop();
   delay(1000);
 }
 `,

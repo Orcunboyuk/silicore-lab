@@ -17,6 +17,30 @@ const sevSegPins = (prefix = ''): Pin[] => [
   pin('COM','COM', 70, 60, 'power'),
 ];
 
+const makeBreadboardPins = (cols: number, width: number, height: number): Pin[] => {
+  const pins: Pin[] = [];
+  const pitch = Math.max(6, Math.floor((width - 20) / cols));
+  const startX = 10;
+  const topY0 = 10;
+  const botY0 = Math.max(topY0 + 60, Math.floor(height / 2) + 10);
+  for (let c = 0; c < cols; c++) {
+    const x = startX + c * pitch;
+    for (let i = 0; i < 5; i++) {
+      const letter = String.fromCharCode(97 + i); // a-e
+      pins.push(pin(`${c + 1}${letter}`, `${c + 1}${letter}`, x, topY0 + i * 10, 'passive'));
+    }
+    for (let i = 0; i < 5; i++) {
+      const letter = String.fromCharCode(102 + i); // f-j
+      pins.push(pin(`${c + 1}${letter}`, `${c + 1}${letter}`, x, botY0 + i * 10, 'passive'));
+    }
+  }
+  pins.push(pin('tp-top+', 'tp-top+', startX, 0, 'power'));
+  pins.push(pin('tp-top-', 'tp-top-', startX, height - 5, 'gnd'));
+  pins.push(pin('tp-bot+', 'tp-bot+', startX + pitch, 0, 'power'));
+  pins.push(pin('tp-bot-', 'tp-bot-', startX + pitch, height - 5, 'gnd'));
+  return pins;
+};
+
 export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
   // LEDs
   mk('led', 'LED (Red)', 'LED', 'display', 60, 40, [pin('A','A', 10, 0, 'passive'), pin('K','K', 50, 0, 'passive')], [
@@ -146,9 +170,9 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
   mk('pca9685', 'PCA9685 16-ch PWM', 'PCA9685', 'comm', 140, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('V+','V+', 20, 80, 'power'), pin('OE','OE', 50, 80, 'gpio')], [], ['comm', 'pwm', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 10, i2cDefaultAddr: 0x40 }),
 
   // Logic / Passives / Power
-  mk('breadboard-400', 'Breadboard 400', 'Breadboard 400', 'passive', 320, 120, [], [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
+  mk('breadboard-400', 'Breadboard 400', 'Breadboard 400', 'passive', 320, 120, makeBreadboardPins(30, 320, 120), [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
 
-  mk('breadboard-830', 'Breadboard 830', 'Breadboard 830', 'passive', 560, 120, [], [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
+  mk('breadboard-830', 'Breadboard 830', 'Breadboard 830', 'passive', 560, 120, makeBreadboardPins(63, 560, 120), [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
 
   mk('resistor', 'Resistor', 'Resistor', 'passive', 80, 30, [pin('P1','P1', 10, 15, 'passive'), pin('P2','P2', 70, 15, 'passive')], [
     { key: 'resistanceOhm', labelTr: 'Direnc', labelEn: 'Resistance', kind: 'slider', min: 1, max: 1000000, step: 1, unit: 'Ω', defaultValue: 1000 },

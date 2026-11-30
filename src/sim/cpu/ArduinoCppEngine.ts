@@ -8,6 +8,7 @@
 import type { CompileDiagnostic, McuTelemetry, PinElectricalState, ProjectFile } from '../../types/simulator';
 import type { McuSpecs } from '../../types/catalog';
 import type { IMcuRuntime, McuBusHooks, McuPinOutput } from './McuRuntimeManager';
+import { FONT_5X7, drawText5x7 } from '../peripherals/DisplayDevices';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -24,6 +25,74 @@ function isTypeStart(tok: Token | undefined): boolean {
   if (TYPE_KW.has(tok.value)) return true;
   // struct/class name followed by identifier
   return false;
+}
+
+function formatPrintf(fmt: string, args: any[]): string {
+  let out = '';
+  let ai = 0;
+  let i = 0;
+  while (i < fmt.length) {
+    if (fmt[i] !== '%') { out += fmt[i]; i++; continue; }
+    i++; // skip %
+    if (i >= fmt.length) break;
+    if (fmt[i] === '%') { out += '%'; i++; continue; }
+    let zero = false;
+    while (i < fmt.length && (fmt[i] === '0' || fmt[i] === '-' || fmt[i] === '+' || fmt[i] === ' ')) {
+      if (fmt[i] === '0') zero = true;
+      i++;
+    }
+    let width = 0;
+    while (i < fmt.length && /[0-9]/.test(fmt[i])) { width = width * 10 + parseInt(fmt[i], 10); i++; }
+    let prec = -1;
+    if (i < fmt.length && fmt[i] === '.') {
+      i++;
+      prec = 0;
+      while (i < fmt.length && /[0-9]/.test(fmt[i])) { prec = prec * 10 + parseInt(fmt[i], 10); i++; }
+    }
+    if (i < fmt.length && fmt[i] === 'l') i++;
+    const conv = i < fmt.length ? fmt[i] : '';
+    i++;
+    const arg = args[ai++];
+    let val = '';
+    switch (conv) {
+      case 'd':
+      case 'i':
+        val = String(Math.trunc(Number(arg)));
+        break;
+      case 'u':
+        val = String(Number(arg) >>> 0);
+        break;
+      case 'o':
+        val = (Number(arg) >>> 0).toString(8);
+        break;
+      case 'x':
+        val = (Number(arg) >>> 0).toString(16);
+        break;
+      case 'X':
+        val = (Number(arg) >>> 0).toString(16).toUpperCase();
+        break;
+      case 'f': {
+        const p = prec >= 0 ? prec : 6;
+        val = Number(arg).toFixed(p);
+        break;
+      }
+      case 's':
+        val = String(arg ?? '');
+        break;
+      case 'c':
+        val = typeof arg === 'number' ? String.fromCharCode(arg) : String(arg ?? '');
+        break;
+      default:
+        val = '%' + conv;
+        break;
+    }
+    if (width > val.length) {
+      const padChar = zero ? '0' : ' ';
+      val = padChar.repeat(width - val.length) + val;
+    }
+    out += val;
+  }
+  return out;
 }
 
 function parseNum(s: string): number {
@@ -82,7 +151,18 @@ function tokenize(src: string): Token[] {
     if (c === '"') {
       let j = i + 1; let s = '';
       while (j < src.length && src[j] !== '"') {
-        if (src[j] === '\\') { s += src[j+1]; j += 2; } else { s += src[j]; j++; }
+        if (src[j] === '\\') {
+          const e = src[j+1];
+          if (e === 'n') s += '\n';
+          else if (e === 'r') s += '\r';
+          else if (e === 't') s += '\t';
+          else if (e === '\\') s += '\\';
+          else if (e === '"') s += '"';
+          else if (e === "'") s += "'";
+          else if (e === '0') s += '\0';
+          else s += e ?? '';
+          j += 2;
+        } else { s += src[j]; j++; }
       }
       toks.push({ type: 'str', value: s, line, col });
       i = j + 1; continue;
@@ -90,7 +170,18 @@ function tokenize(src: string): Token[] {
     if (c === "'") {
       let j = i + 1; let s = '';
       while (j < src.length && src[j] !== "'") {
-        if (src[j] === '\\') { s += src[j+1]; j += 2; } else { s += src[j]; j++; }
+        if (src[j] === '\\') {
+          const e = src[j+1];
+          if (e === 'n') s += '\n';
+          else if (e === 'r') s += '\r';
+          else if (e === 't') s += '\t';
+          else if (e === '\\') s += '\\';
+          else if (e === '"') s += '"';
+          else if (e === "'") s += "'";
+          else if (e === '0') s += '\0';
+          else s += e ?? '';
+          j += 2;
+        } else { s += src[j]; j++; }
       }
       const ch = s.length ? s.charCodeAt(0) : 0;
       toks.push({ type: 'num', value: String(ch), line, col });
@@ -98,7 +189,21 @@ function tokenize(src: string): Token[] {
     }
     if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i+1] || ''))) {
       let j = i;
-      while (j < src.length && /[0-9a-fA-FxX.oOeE+\-]/.test(src[j])) j++;
+      while (j < src.length) {
+        const ch = src[j];
+        if (/[0-9a-fA-FxX.oO]/.test(ch)) { j++; continue; }
+        if (ch === 'e' || ch === 'E') {
+          // consume e/E and optional sign
+          j++;
+          if (src[j] === '+' || src[j] === '-') j++;
+          continue;
+        }
+        // allow + or - only if previous char was e/E
+        if ((ch === '+' || ch === '-') && j > i && (src[j-1] === 'e' || src[j-1] === 'E')) {
+          j++; continue;
+        }
+        break;
+      }
       toks.push({ type: 'num', value: src.slice(i, j), line, col });
       i = j; continue;
     }
@@ -177,6 +282,10 @@ class Parser {
     }
     const t = this.next();
     let type = t.value;
+    // struct/class name
+    if ((t.value === 'struct' || t.value === 'class') && this.peek().type === 'id') {
+      type += ' ' + this.next().value;
+    }
     while (this.check('*') || this.check('&')) { this.next(); type += '*'; }
     return (q + type).trim();
   }
@@ -184,7 +293,17 @@ class Parser {
   parseProgram(): Node {
     const prog: Node = { type: 'Program', stmts: [], funcs: [], structs: [], classes: [] };
     while (!this.isEof()) {
-      if (this.check('struct')) { const s = this.parseStruct(); prog.structs.push(s); this.structs.add(s.name); continue; }
+      if (this.check('struct')) {
+        // look ahead: only parse struct definition if followed by { or : or <
+        let isDef = false;
+        if (this.peek(1).type === 'id' && (this.peek(2).value === '{' || this.peek(2).value === ':' || this.peek(2).value === '<')) isDef = true;
+        if (this.peek(1).value === '{' || this.peek(1).value === ':' || this.peek(1).value === '<') isDef = true;
+        if (isDef) { const s = this.parseStruct(); prog.structs.push(s); this.structs.add(s.name); continue; }
+        // otherwise treat as VarDecl
+        const vd = this.parseVarDecl();
+        prog.stmts.push(vd);
+        continue;
+      }
       if (this.check('class')) { const c = this.parseClass(); prog.classes.push(c); this.classes.add(c.name); continue; }
       if (this.check('enum')) { this.parseEnum(); continue; }
       if (this.check('typedef')) { this.parseTypedef(); continue; }
@@ -375,8 +494,13 @@ class Parser {
       let ptr = false;
       while (this.check('*') || this.check('&')) { ptr = true; this.next(); }
       const name = this.expectId();
-      let arraySize: Node | null = null;
-      if (this.check('[')) { this.next(); arraySize = this.check(']') ? { type: 'Number', value: '0' } : this.parseExpr(); this.expect(']'); }
+      const arrayDims: Node[] = [];
+      while (this.check('[')) {
+        this.next();
+        arrayDims.push(this.check(']') ? { type: 'Number', value: '0' } : this.parseExpr());
+        this.expect(']');
+      }
+      const arraySize = arrayDims.length ? arrayDims[0] : null;
       let init: Node | null = null;
       if (this.check('(')) {
         this.next();
@@ -387,7 +511,7 @@ class Parser {
         this.expect(')');
         init = { type: 'Call', callee: { type: 'Identifier', name }, args: cargs };
       } else if (this.check('=')) { this.next(); init = this.parseInitializer(); }
-      declarators.push({ name, ptr, arraySize, init });
+      declarators.push({ name, ptr, arraySize, arrayDims, init });
     } while (this.match(','));
     this.expect(';');
     return { type: 'VarDecl', varType: type, declarators };
@@ -415,6 +539,16 @@ class Parser {
 
   parseStatement(): Node | null {
     const t = this.peek();
+    if (t.value === 'struct') {
+      let isDef = false;
+      if (this.peek(1).type === 'id' && (this.peek(2).value === '{' || this.peek(2).value === ':' || this.peek(2).value === '<')) isDef = true;
+      if (this.peek(1).value === '{' || this.peek(1).value === ':' || this.peek(1).value === '<') isDef = true;
+      if (isDef) {
+        const s = this.parseStruct();
+        this.structs.add(s.name);
+        return s;
+      }
+    }
     if (t.type === 'op' && t.value === ';') { this.next(); return null; }
     if (t.value === '{') return this.parseBlock();
     if (t.value === 'if') return this.parseIf();
@@ -580,6 +714,21 @@ class Parser {
     return left;
   }
   parseUnary(): Node {
+    // C-style cast: (type)expr
+    if (this.check('(')) {
+      const saved = this.pos;
+      const savedErrors = this.errors.length;
+      this.next();
+      if (this.isTypeStart()) {
+        this.parseType();
+        if (this.check(')')) {
+          this.next();
+          return this.parseUnary();
+        }
+      }
+      this.pos = saved;
+      this.errors.length = savedErrors;
+    }
     if (this.check('!') || this.check('~') || this.check('-') || this.check('+')) {
       const op = this.next().value; const operand = this.parseUnary(); return { type: 'UnaryOp', op, operand };
     }
@@ -681,6 +830,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
   private pinModes = new Map<string, string>();
   private pinValues = new Map<string, number>();
+  private lastOutputPin: string | null = null;
   private pwmDuty = new Map<string, number>();
   private pwmFreq = new Map<string, number>();
   private ledcChannels = new Map<number, { freq: number; res: number; pin: string | null }>();
@@ -771,7 +921,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     // global functions
     g['pinMode'] = (pin: any, mode: any) => { self.pinModes.set(resolvePin(pin), String(mode)); };
-    g['digitalWrite'] = (pin: any, val: any) => { const p = resolvePin(pin); self.pinValues.set(p, val ? 1 : 0); };
+    g['digitalWrite'] = (pin: any, val: any) => { const p = resolvePin(pin); self.pinValues.set(p, val ? 1 : 0); self.lastOutputPin = p; };
     g['digitalRead'] = (pin: any) => {
       const p = resolvePin(pin);
       const ext = self.externalVoltages.get(p);
@@ -820,7 +970,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['randomSeed'] = (s: any) => { self.randomSeed = s >>> 0; };
     g['tone'] = (pin: any, freq: any, dur?: any) => { self.hooks?.toneChange(resolvePin(pin), freq, true); };
     g['noTone'] = (pin: any) => { self.hooks?.toneChange(resolvePin(pin), 0, false); };
-    g['pulseIn'] = (pin: any, state: any, timeout?: any) => 0;
+    g['pulseIn'] = (pin: any, state: any, timeout?: any) => {
+      const echo = resolvePin(pin);
+      const trig = self.lastOutputPin ?? echo;
+      return self.hooks?.ultrasonicTrigger(trig, echo) ?? 0;
+    };
     g['shiftOut'] = (dataPin: any, clockPin: any, bitOrder: any, val: any) => {};
     g['attachInterrupt'] = (pin: any, isr: any, mode: any) => {
       const p = resolvePin(pin);
@@ -929,9 +1083,26 @@ export class ArduinoCppEngine implements IMcuRuntime {
       // share engine serialRx via closure over self.serialRx
       return {
         begin: (baud: any) => {},
-        print: (v: any) => { self.serialTxBuffer += String(v ?? ''); self.flushSerial(); },
-        println: (v?: any) => { self.serialTxBuffer += (v === undefined ? '' : String(v)) + '\n'; self.flushSerial(); },
+        print: (v: any, fmtOrDigits?: any) => {
+          const text =
+            typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
+              ? v.toFixed(typeof fmtOrDigits === 'number' ? fmtOrDigits : 2)
+              : String(v ?? '');
+          self.serialTxBuffer += text;
+          self.flushSerial();
+        },
+        println: (v?: any, fmtOrDigits?: any) => {
+          const text =
+            v === undefined
+              ? ''
+              : typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
+                ? v.toFixed(typeof fmtOrDigits === 'number' ? fmtOrDigits : 2)
+                : String(v);
+          self.serialTxBuffer += text + '\n';
+          self.flushSerial();
+        },
         write: (v: any) => { self.serialTxBuffer += typeof v === 'number' ? String.fromCharCode(v) : String(v); self.flushSerial(); },
+        printf: (fmt: any, ...args: any[]) => { self.serialTxBuffer += formatPrintf(String(fmt ?? ''), args); self.flushSerial(); },
         available: () => self.serialRx.length,
         read: () => self.serialRx.length ? self.serialRx.shift()! : -1,
         readString: () => '',
@@ -951,48 +1122,142 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['Servo'] = Servo;
 
     // LiquidCrystal_I2C
+    const sendLcdNibble = (self2: any, addr: any, nibble: number, rs: boolean, backlight: boolean) => {
+      const base = ((nibble & 0x0f) << 4) | (backlight ? 0x08 : 0) | (rs ? 0x01 : 0);
+      self.hooks?.i2cWriteByte(addr, base | 0x04);
+      self.hooks?.i2cWriteByte(addr, base);
+    };
+    const sendLcdByte = (addr: any, value: number, rs: boolean, backlight: boolean) => {
+      sendLcdNibble(null, addr, (value >> 4) & 0x0f, rs, backlight);
+      sendLcdNibble(null, addr, value & 0x0f, rs, backlight);
+    };
     function LiquidCrystal_I2C(this: any, addr: any, cols: any, rows: any) {
-      this.addr = addr; this.cols = cols; this.rows = rows; this.lines = Array(rows).fill(''); this.cx = 0; this.cy = 0; this.backlight = true;
+      // template may pass (addr, cols, rows) or (addr, rows?); normalize
+      this.addr = addr & 0x7f;
+      // if cols/rows look swapped (rows small), handle
+      this.cols = typeof cols === 'number' ? cols : 16;
+      this.rows = typeof rows === 'number' ? rows : 2;
+      this._backlight = true;
+      this._init = () => {
+        const h = self.hooks; if (!h) return;
+        // 4-bit init
+        const initCmds = [0x33, 0x32, 0x28, 0x0C, 0x06, 0x01];
+        for (const cmd of initCmds) {
+          h.i2cBeginTransmission(this.addr);
+          sendLcdByte(this.addr, cmd, false, this._backlight);
+          h.i2cEndTransmission(this.addr);
+        }
+      };
     }
-    LiquidCrystal_I2C.prototype.init = function() {};
-    LiquidCrystal_I2C.prototype.begin = function() {};
-    LiquidCrystal_I2C.prototype.backlight = function() { this.backlight = true; };
-    LiquidCrystal_I2C.prototype.noBacklight = function() { this.backlight = false; };
-    LiquidCrystal_I2C.prototype.clear = function() { this.lines = Array(this.rows).fill(''); this.cx = 0; this.cy = 0; };
-    LiquidCrystal_I2C.prototype.setCursor = function(c: any, r: any) { this.cx = c; this.cy = r; };
-    LiquidCrystal_I2C.prototype.print = function(v: any) {
-      const s = String(v);
-      const row = this.lines[this.cy] ?? '';
-      this.lines[this.cy] = row.slice(0, this.cx) + s + row.slice(this.cx + s.length);
-      this.cx += s.length;
+    LiquidCrystal_I2C.prototype.init = function() { this._init(); };
+    LiquidCrystal_I2C.prototype.begin = function() { this._init(); };
+    LiquidCrystal_I2C.prototype.backlight = function() {
+      this._backlight = true;
+      const h = self.hooks; if (!h) return;
+      h.i2cBeginTransmission(this.addr);
+      h.i2cWriteByte(this.addr, 0x08);
+      h.i2cEndTransmission(this.addr);
+    };
+    LiquidCrystal_I2C.prototype.noBacklight = function() {
+      this._backlight = false;
+      const h = self.hooks; if (!h) return;
+      h.i2cBeginTransmission(this.addr);
+      h.i2cWriteByte(this.addr, 0x00);
+      h.i2cEndTransmission(this.addr);
+    };
+    LiquidCrystal_I2C.prototype.clear = function() {
+      const h = self.hooks; if (!h) return;
+      h.i2cBeginTransmission(this.addr);
+      sendLcdByte(this.addr, 0x01, false, this._backlight);
+      h.i2cEndTransmission(this.addr);
+    };
+    LiquidCrystal_I2C.prototype.home = function() {
+      const h = self.hooks; if (!h) return;
+      h.i2cBeginTransmission(this.addr);
+      sendLcdByte(this.addr, 0x02, false, this._backlight);
+      h.i2cEndTransmission(this.addr);
+    };
+    LiquidCrystal_I2C.prototype.setCursor = function(c: any, r: any) {
+      const h = self.hooks; if (!h) return;
+      const rowOffsets = [0x00, 0x40, 0x14, 0x54];
+      const off = rowOffsets[Math.max(0, Math.min(3, r || 0))] ?? 0x00;
+      h.i2cBeginTransmission(this.addr);
+      sendLcdByte(this.addr, 0x80 | ((off + (c || 0)) & 0x7f), false, this._backlight);
+      h.i2cEndTransmission(this.addr);
+    };
+    LiquidCrystal_I2C.prototype.print = function(v: any, digits?: any) {
+      const h = self.hooks; if (!h) return;
+      const s =
+        typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
+          ? v.toFixed(typeof digits === 'number' ? digits : 2)
+          : String(v ?? '');
+      h.i2cBeginTransmission(this.addr);
+      for (let i = 0; i < s.length; i++) sendLcdByte(this.addr, s.charCodeAt(i), true, this._backlight);
+      h.i2cEndTransmission(this.addr);
     };
     LiquidCrystal_I2C.prototype.createChar = function() {};
     g['LiquidCrystal_I2C'] = LiquidCrystal_I2C;
-    // LiquidCrystal (parallel) alias
     g['LiquidCrystal'] = LiquidCrystal_I2C;
 
     // NeoPixel
+    function hsvToRgb(h: number, s: number, v: number) {
+      h = h % 65536; s = Math.max(0, Math.min(255, s)); v = Math.max(0, Math.min(255, v));
+      if (s === 0) return [v, v, v];
+      const region = Math.floor((h / 65536) * 6);
+      const rem = (h / 65536) * 6 - region;
+      const p = (v * (255 - s)) >> 8;
+      const q = (v * (255 - Math.floor(s * rem))) >> 8;
+      const t = (v * (255 - Math.floor(s * (1 - rem)))) >> 8;
+      switch (region % 6) {
+        case 0: return [v, t, p];
+        case 1: return [q, v, p];
+        case 2: return [p, v, t];
+        case 3: return [p, q, v];
+        case 4: return [t, p, v];
+        default: return [v, p, q];
+      }
+    }
     function Adafruit_NeoPixel(this: any, n: any, pin: any, t: any) {
       this.n = n; this.pin = resolvePin(pin); this.type = t; this.buf = new Uint8Array(n * 3);
     }
     Adafruit_NeoPixel.prototype.begin = function() {};
-    Adafruit_NeoPixel.prototype.setPixelColor = function(i: any, r: any, g: any, b: any) {
+    Adafruit_NeoPixel.prototype.setPixelColor = function(i: any, r: any, g?: any, b?: any) {
       if (i < 0 || i >= this.n) return;
-      this.buf[i*3] = g & 0xff; this.buf[i*3+1] = r & 0xff; this.buf[i*3+2] = b & 0xff;
+      let rr = 0, gg = 0, bb = 0;
+      if (g === undefined) {
+        const color = (r >>> 0);
+        rr = (color >> 16) & 0xff; gg = (color >> 8) & 0xff; bb = color & 0xff;
+      } else {
+        rr = r & 0xff; gg = g & 0xff; bb = b & 0xff;
+      }
+      this.buf[i*3] = gg; this.buf[i*3+1] = rr; this.buf[i*3+2] = bb;
     };
     Adafruit_NeoPixel.prototype.setBrightness = function() {};
     Adafruit_NeoPixel.prototype.show = function() { self.hooks?.neoPixelShow(this.pin, this.buf); };
+    Adafruit_NeoPixel.prototype.clear = function() { this.buf.fill(0); };
+    Adafruit_NeoPixel.prototype.numPixels = function() { return this.n; };
+    Adafruit_NeoPixel.prototype.fill = function(c: any, first?: any, count?: any) {
+      const start = first ?? 0;
+      const cnt = count ?? (this.n - start);
+      for (let i = start; i < start + cnt && i < this.n; i++) this.setPixelColor(i, c);
+    };
     Adafruit_NeoPixel.prototype.Color = (r: any, g: any, b: any) => (r << 16) | (g << 8) | b;
+    Adafruit_NeoPixel.prototype.ColorHSV = function(hue: any, sat?: any, val?: any) {
+      const s = sat === undefined ? 255 : sat;
+      const v = val === undefined ? 255 : val;
+      const rgb = hsvToRgb(Number(hue), Number(s), Number(v));
+      return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+    };
     g['Adafruit_NeoPixel'] = Adafruit_NeoPixel;
+    g['NEO_GRB'] = 0x0601; g['NEO_RGB'] = 0x0600; g['NEO_KHZ800'] = 0x0800;
 
     // DHT
     function DHT(this: any, pin: any, type: any) { this.pin = resolvePin(pin); this.type = type; }
     DHT.prototype.begin = function() {};
-    DHT.prototype.readTemperature = function() { const r = self.hooks?.dhtRead(this.pin, 'DHT22'); return r && r.ok ? r.tempC : NaN; };
-    DHT.prototype.readHumidity = function() { const r = self.hooks?.dhtRead(this.pin, 'DHT22'); return r && r.ok ? r.humidity : NaN; };
+    DHT.prototype.readTemperature = function() { const kind = this.type == 11 ? 'DHT11' : 'DHT22'; const r = self.hooks?.dhtRead(this.pin, kind); return r && r.ok ? r.tempC : NaN; };
+    DHT.prototype.readHumidity = function() { const kind = this.type == 11 ? 'DHT11' : 'DHT22'; const r = self.hooks?.dhtRead(this.pin, kind); return r && r.ok ? r.humidity : NaN; };
     g['DHT'] = DHT;
-    g['DHT11'] = (pin: any) => { const d: any = Object.create(DHT.prototype); DHT.call(d, resolvePin(pin), 11); return d; };
-    g['DHT22'] = (pin: any) => { const d: any = Object.create(DHT.prototype); DHT.call(d, resolvePin(pin), 22); return d; };
+    g['DHT11'] = 11; g['DHT22'] = 22;
 
     // LoRa
     const LoRaState = { freq: 915e6, sf: 7, bw: 125e3, txBuf: [] as number[] };
@@ -1103,16 +1368,60 @@ export class ArduinoCppEngine implements IMcuRuntime {
     TM1637Display.prototype.clear = function() {};
     g['TM1637Display'] = TM1637Display;
 
-    // MPU6050 / BME280 / MFRC522 / SD / TinyGPS / OneWire / DallasTemperature minimal stubs
-    function MPU6050(this: any) {}
+    // MPU6050
+    function MPU6050(this: any) { this.addr = 0x68; }
     MPU6050.prototype.initialize = function() {};
-    MPU6050.prototype.getMotion6 = function() { return [0,0,16384,0,0,0]; };
+    MPU6050.prototype.getMotion6 = function(axPtr: any, ayPtr: any, azPtr: any, gxPtr: any, gyPtr: any, gzPtr: any) {
+      const addr = this.addr;
+      const h = self.hooks; if (!h) return;
+      h.i2cBeginTransmission(addr);
+      h.i2cWriteByte(addr, 0x3b);
+      h.i2cEndTransmission(addr);
+      const data = h.i2cRequestFrom(addr, 14);
+      const rd = (i: number) => ((data[i] ?? 0) << 8) | (data[i+1] ?? 0);
+      const toSigned = (v: number) => (v & 0x8000) ? v - 0x10000 : v;
+      const ax = toSigned(rd(0)); const ay = toSigned(rd(2)); const az = toSigned(rd(4));
+      const gx = toSigned(rd(8)); const gy = toSigned(rd(10)); const gz = toSigned(rd(12));
+      if (axPtr && axPtr.set) axPtr.set(ax);
+      if (ayPtr && ayPtr.set) ayPtr.set(ay);
+      if (azPtr && azPtr.set) azPtr.set(az);
+      if (gxPtr && gxPtr.set) gxPtr.set(gx);
+      if (gyPtr && gyPtr.set) gyPtr.set(gy);
+      if (gzPtr && gzPtr.set) gzPtr.set(gz);
+    };
     g['MPU6050'] = MPU6050;
-    function Adafruit_BME280(this: any) {}
-    Adafruit_BME280.prototype.begin = function() { return true; };
-    Adafruit_BME280.prototype.readTemperature = function() { return 25; };
-    Adafruit_BME280.prototype.readPressure = function() { return 101325; };
-    Adafruit_BME280.prototype.readHumidity = function() { return 50; };
+
+    // Adafruit_BME280
+    function bmeTempFromAdc(adc: number) {
+      const var1 = ((((adc >> 3) - (28000 << 1)) * 26500) >> 11);
+      const var2 = (((((adc >> 4) - 28000) * ((adc >> 4) - 28000)) >> 12) * 50) >> 14;
+      const tFine = var1 + var2;
+      return ((tFine * 5 + 128) >> 8) / 100;
+    }
+    function Adafruit_BME280(this: any) { this.addr = 0x76; }
+    Adafruit_BME280.prototype.begin = function(addr?: any) { if (addr !== undefined) this.addr = addr & 0x7f; return true; };
+    Adafruit_BME280.prototype._readBytes = function() {
+      const h = self.hooks; if (!h) return new Array(8).fill(0);
+      h.i2cBeginTransmission(this.addr);
+      h.i2cWriteByte(this.addr, 0xf7);
+      h.i2cEndTransmission(this.addr);
+      return h.i2cRequestFrom(this.addr, 8);
+    };
+    Adafruit_BME280.prototype.readTemperature = function() {
+      const data = this._readBytes();
+      const adcT = ((data[3] ?? 0) << 12) | ((data[4] ?? 0) << 4) | ((data[5] ?? 0) >> 4);
+      return bmeTempFromAdc(adcT);
+    };
+    Adafruit_BME280.prototype.readPressure = function() {
+      const data = this._readBytes();
+      const adcP = ((data[0] ?? 0) << 12) | ((data[1] ?? 0) << 4) | ((data[2] ?? 0) >> 4);
+      return 30000 + (adcP / 1048575) * 80000;
+    };
+    Adafruit_BME280.prototype.readHumidity = function() {
+      const data = this._readBytes();
+      const adcH = ((data[6] ?? 0) << 8) | (data[7] ?? 0);
+      return (adcH / 65535) * 100;
+    };
     g['Adafruit_BME280'] = Adafruit_BME280;
     g['Adafruit_BMP280'] = Adafruit_BME280;
     function MFRC522(this: any) {}
@@ -1120,7 +1429,14 @@ export class ArduinoCppEngine implements IMcuRuntime {
     MFRC522.prototype.PICC_IsNewCardPresent = function() { return false; };
     MFRC522.prototype.PICC_ReadCardSerial = function() { return false; };
     g['MFRC522'] = MFRC522;
-    const SD = { begin: () => true, open: () => null };
+    function File(this: any, name: any, mode: any) { this.name = name; this.mode = mode; this.buf = ''; }
+    File.prototype.print = function(v: any) { this.buf += String(v ?? ''); };
+    File.prototype.println = function(v?: any) { this.buf += (v === undefined ? '' : String(v)) + '\n'; };
+    File.prototype.printf = function(fmt: any, ...args: any[]) { this.buf += formatPrintf(String(fmt ?? ''), args); };
+    File.prototype.write = function(v: any) { this.buf += typeof v === 'number' ? String.fromCharCode(v) : String(v); };
+    File.prototype.close = function() {};
+    const SD = { begin: () => true, open: (name: any, mode?: any) => new (File as any)(name, mode) };
+    g['File'] = File;
     g['SD'] = SD;
     function TinyGPSPlus(this: any) { this.location = { isValid: () => false, lat: () => 0, lng: () => 0 }; }
     g['TinyGPSPlus'] = TinyGPSPlus;
@@ -1132,17 +1448,70 @@ export class ArduinoCppEngine implements IMcuRuntime {
     DallasTemperature.prototype.getTempCByIndex = function() { return 25; };
     g['DallasTemperature'] = DallasTemperature;
 
-    // Adafruit SSD1306 / ILI9341 / TFT_eSPI minimal
-    function Adafruit_SSD1306(this: any, w: any, h: any, bus: any, reset: any) { this.w = w; this.h = h; }
-    Adafruit_SSD1306.prototype.begin = function() { return true; };
-    Adafruit_SSD1306.prototype.clearDisplay = function() {};
-    Adafruit_SSD1306.prototype.display = function() {};
-    Adafruit_SSD1306.prototype.drawPixel = function() {};
-    Adafruit_SSD1306.prototype.setTextSize = function() {};
-    Adafruit_SSD1306.prototype.setTextColor = function() {};
-    Adafruit_SSD1306.prototype.setCursor = function() {};
-    Adafruit_SSD1306.prototype.print = function() {};
-    Adafruit_SSD1306.prototype.println = function() {};
+    // Adafruit SSD1306
+    function Adafruit_SSD1306(this: any, w: any, h: any, bus: any, reset: any) {
+      this.w = w || 128; this.h = h || 64; this.bus = bus; this.reset = reset;
+      this.buffer = new Uint8Array(this.w * this.h / 8);
+      this.textSize = 1; this.textColor = 1; this.cursorX = 0; this.cursorY = 0;
+      this.addr = 0x3C;
+    }
+    Adafruit_SSD1306.prototype.begin = function(mode?: any, addr?: any) { if (addr !== undefined) this.addr = addr & 0x7f; return true; };
+    Adafruit_SSD1306.prototype.clearDisplay = function() { this.buffer.fill(0); };
+    Adafruit_SSD1306.prototype.display = function() {
+      const h = self.hooks; if (!h) return;
+      const addr = this.addr;
+      h.i2cBeginTransmission(addr);
+      h.i2cWriteByte(addr, 0x00);
+      for (const b of [0x20, 0x00, 0x21, 0, this.w - 1, 0x22, 0, (this.h >> 3) - 1, 0xaf]) {
+        h.i2cWriteByte(addr, b);
+      }
+      h.i2cEndTransmission(addr);
+      let offset = 0;
+      const chunk = 16;
+      while (offset < this.buffer.length) {
+        h.i2cBeginTransmission(addr);
+        h.i2cWriteByte(addr, 0x40);
+        for (let j = 0; j < chunk && offset + j < this.buffer.length; j++) h.i2cWriteByte(addr, this.buffer[offset + j]);
+        h.i2cEndTransmission(addr);
+        offset += chunk;
+      }
+    };
+    Adafruit_SSD1306.prototype.drawPixel = function(x: any, y: any, color?: any) {
+      x = x | 0; y = y | 0;
+      if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+      const idx = (y >> 3) * this.w + x;
+      const bit = 1 << (y & 7);
+      if (color) this.buffer[idx] |= bit; else this.buffer[idx] &= ~bit;
+    };
+    Adafruit_SSD1306.prototype.setTextSize = function(s: any) { this.textSize = s || 1; };
+    Adafruit_SSD1306.prototype.setTextColor = function(c: any) { this.textColor = c; };
+    Adafruit_SSD1306.prototype.setCursor = function(x: any, y: any) { this.cursorX = x | 0; this.cursorY = y | 0; };
+    const ssdSink = (disp: any) => (x: number, y: number, on: boolean) => {
+      if (x < 0 || y < 0 || x >= disp.w || y >= disp.h) return;
+      const idx = (y >> 3) * disp.w + x;
+      const bit = 1 << (y & 7);
+      if (on) { if (disp.textColor) disp.buffer[idx] |= bit; }
+      else { if (!disp.textColor) disp.buffer[idx] &= ~bit; }
+    };
+    Adafruit_SSD1306.prototype.print = function(v: any, digits?: any) {
+      const s =
+        typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
+          ? v.toFixed(typeof digits === 'number' ? digits : 2)
+          : String(v ?? '');
+      const lines = s.split('\n');
+      for (let li = 0; li < lines.length; li++) {
+        if (li > 0) { this.cursorX = 0; this.cursorY += 8 * this.textSize; }
+        const adv = drawText5x7(lines[li], this.cursorX, this.cursorY, ssdSink(this), this.textSize);
+        this.cursorX += adv;
+      }
+    };
+    Adafruit_SSD1306.prototype.println = function(v?: any) { if (v !== undefined) this.print(v); this.cursorX = 0; this.cursorY += 8 * this.textSize; };
+    // simple shape helpers (minimal)
+    Adafruit_SSD1306.prototype.drawLine = function() {};
+    Adafruit_SSD1306.prototype.drawRect = function() {};
+    Adafruit_SSD1306.prototype.fillRect = function() {};
+    Adafruit_SSD1306.prototype.drawCircle = function() {};
+    Adafruit_SSD1306.prototype.fillCircle = function() {};
     g['Adafruit_SSD1306'] = Adafruit_SSD1306;
     g['Adafruit_ILI9341'] = Adafruit_SSD1306;
     g['TFT_eSPI'] = Adafruit_SSD1306;
@@ -1151,7 +1520,48 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     // map constants for SSD1306
     g['SSD1306_SWITCHCAPVCC'] = 0x02;
+    g['SSD1306_WHITE'] = 1; g['SSD1306_BLACK'] = 0;
     g['WHITE'] = 1; g['BLACK'] = 0;
+
+    // HardwareSerial
+    g['HardwareSerial'] = makeSerial;
+    // makeKeymap
+    g['makeKeymap'] = (keys: any) => keys;
+    // Keypad
+    function Keypad(this: any, keymap: any, rowPins: any, colPins: any, rows: any, cols: any) {
+      this.keymap = keymap; this.rowPins = rowPins; this.colPins = colPins; this.rows = rows; this.cols = cols;
+    }
+    Keypad.prototype.getKey = function() { return 0; };
+    Keypad.prototype.getKeys = function() { return []; };
+    g['Keypad'] = Keypad;
+    // MCP2515 alias
+    g['MCP2515'] = MCP_CAN;
+    // ModbusMaster minimal
+    function ModbusMaster(this: any, id: any) { this.id = id; }
+    ModbusMaster.prototype.begin = function() {};
+    ModbusMaster.prototype.readHoldingRegisters = function() { return 0; };
+    g['ModbusMaster'] = ModbusMaster;
+    // IN A219
+    function Adafruit_INA219(this: any, addr?: any) { this.addr = addr ?? 0x40; }
+    Adafruit_INA219.prototype.begin = function() { return true; };
+    Adafruit_INA219.prototype.getBusVoltage_V = function() {
+      const h = self.hooks; if (!h) return 5;
+      h.i2cBeginTransmission(this.addr); h.i2cWriteByte(this.addr, 0x02); h.i2cEndTransmission(this.addr);
+      const data = h.i2cRequestFrom(this.addr, 2);
+      const raw = ((data[0] ?? 0) << 8) | (data[1] ?? 0);
+      return (raw >> 3) * 0.004;
+    };
+    Adafruit_INA219.prototype.getCurrent_mA = function() {
+      const h = self.hooks; if (!h) return 100;
+      h.i2cBeginTransmission(this.addr); h.i2cWriteByte(this.addr, 0x04); h.i2cEndTransmission(this.addr);
+      const data = h.i2cRequestFrom(this.addr, 2);
+      const raw = ((data[0] ?? 0) << 8) | (data[1] ?? 0);
+      return (raw & 0x8000) ? raw - 0x10000 : raw;
+    };
+    g['Adafruit_INA219'] = Adafruit_INA219;
+    // STM32 pin constants
+    for (let i = 0; i <= 15; i++) { g['PA' + i] = 'PA' + i; g['PB' + i] = 'PB' + i; }
+    g['PC13'] = 'PC13'; g['PC14'] = 'PC14'; g['PC15'] = 'PC15';
   }
 
   /* ---------------- resolvePin ---------------- */
@@ -1331,6 +1741,31 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
   private newScope(env: any): any { return Object.create(env); }
 
+  private allocateMultiArray(sizes: number[], idx: number, varType: string): any {
+    const n = sizes[idx] > 0 ? sizes[idx] : 1;
+    const arr = new Array(n);
+    const def = this.defaultForType(varType);
+    if (idx === sizes.length - 1) {
+      for (let i = 0; i < n; i++) arr[i] = def;
+    } else {
+      for (let i = 0; i < n; i++) arr[i] = this.allocateMultiArray(sizes, idx + 1, varType);
+    }
+    return arr;
+  }
+
+  private *evalArrayInit(node: Node, env: any): Generator<any, any, unknown> {
+    if (!node) return undefined;
+    if (node.type !== 'ArrayInit') {
+      return yield* this.evalExpr(node, env);
+    }
+    const arr: any[] = [];
+    for (const v of node.values || []) {
+      if (v && v.type === 'ArrayInit') arr.push(yield* this.evalArrayInit(v, env));
+      else arr.push(yield* this.evalExpr(v, env));
+    }
+    return arr;
+  }
+
   private defaultForType(t: string): any {
     if (t.includes('*')) return null;
     if (t.includes('float') || t.includes('double')) return 0;
@@ -1429,13 +1864,25 @@ export class ArduinoCppEngine implements IMcuRuntime {
         return;
       }
       case 'VarDecl': {
+        const builtinCtor = this.globalEnv[node.varType];
+        const isBuiltinClass = typeof builtinCtor === 'function';
         const isStruct = this.structs.has(node.varType) || this.classes.has(node.varType);
         for (const d of node.declarators) {
           let value: any = this.defaultForType(node.varType);
-          if (d.arraySize) {
-            const sz = (yield* this.evalExpr(d.arraySize, env)) as number;
-            const n = (typeof sz === 'number' && sz > 0) ? sz : 1;
-            value = new Array(n).fill(this.defaultForType(node.varType));
+          const dims = d.arrayDims && d.arrayDims.length ? d.arrayDims : (d.arraySize ? [d.arraySize] : []);
+          if (dims.length > 0) {
+            const sizes = [];
+            for (const dim of dims) {
+              const sz = (yield* this.evalExpr(dim, env)) as number;
+              sizes.push((typeof sz === 'number' && sz > 0) ? sz : 1);
+            }
+            if (d.init && d.init.type === 'ArrayInit') {
+              value = yield* this.evalArrayInit(d.init, env);
+            } else if (d.init) {
+              value = yield* this.evalExpr(d.init, env);
+            } else {
+              value = this.allocateMultiArray(sizes, 0, node.varType);
+            }
           } else if (isStruct) {
             let args: any[] = [];
             if (d.init && d.init.type === 'Call') {
@@ -1447,6 +1894,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
               args = [vals];
             }
             value = this.createInstance(node.varType, args);
+          } else if (isBuiltinClass && (!d.init || (d.init.type === 'Call' && d.init.callee?.type === 'Identifier' && d.init.callee.name === d.name))) {
+            const cargs: any[] = [];
+            if (d.init && d.init.type === 'Call') {
+              for (const a of d.init.args || []) cargs.push(yield* this.evalExpr(a, env));
+            }
+            try { value = new builtinCtor(...cargs); } catch { value = builtinCtor(...cargs); }
           } else if (d.init) {
             if (d.init.type === 'ArrayInit') {
               const arr: any[] = [];
@@ -1456,7 +1909,6 @@ export class ArduinoCppEngine implements IMcuRuntime {
               value = yield* this.evalExpr(d.init, env);
             }
           }
-          // pointer declarator: store as value (no special)
           env[d.name] = value;
         }
         return;
@@ -1719,7 +2171,9 @@ export class ArduinoCppEngine implements IMcuRuntime {
           }
           if (callee.name in this.globalEnv) {
             const v = this.globalEnv[callee.name];
-            if (typeof v === 'function') return v.apply(null, args);
+            if (typeof v === 'function') {
+              try { return new (v as any)(...args); } catch { return v.apply(null, args); }
+            }
           }
           return 0;
         }

@@ -7,8 +7,9 @@ import { I2CBusRouter } from '../bus/I2CBusRouter';
 import { SpiBusRouter } from '../bus/SpiBusRouter';
 import { UartBusRouter } from '../bus/UartBusRouter';
 import { VirtualCommsFabric } from '../bus/VirtualCommsFabric';
-import { SensorBank } from './SensorDevices';
+import { SensorBank, classifySensor } from './SensorDevices';
 import { ActuatorBank } from './ActuatorDevices';
+import { NeoPixelStrip, SevenSegmentDisplay } from './DisplayDevices';
 
 /* ============================================================================
  * SILICORE LAB — PeripheralCoordinator
@@ -68,6 +69,8 @@ export class PeripheralCoordinator {
   readonly fabric: VirtualCommsFabric;
   readonly sensors: SensorBank;
   readonly actuators: ActuatorBank;
+  readonly neopixels = new Map<string, NeoPixelStrip>();
+  readonly sevenSegments = new Map<string, SevenSegmentDisplay>();
 
   private lastTickNs = 0;
 
@@ -96,6 +99,7 @@ export class PeripheralCoordinator {
     this.fabric = new VirtualCommsFabric(this.env, { mcuPartIds: this.mcuPartIds });
     this.sensors = new SensorBank(this.env);
     this.actuators = new ActuatorBank(this.env);
+    this.rebuildDisplays();
 
     // register runtimes
     for (const mcuId of this.mcuPartIds) {
@@ -114,9 +118,58 @@ export class PeripheralCoordinator {
     this.fabric.rebuild();
     this.sensors.rebuild();
     this.actuators.rebuild();
+    this.rebuildDisplays();
+  }
+
+  updateNodes(nodes: Map<string, import('../../types/simulator').ElectricalNode>): void {
+    this.env.netlist = buildNetlistIndex(nodes);
+  }
+
+  private rebuildDisplays(): void {
+    this.neopixels.clear();
+    this.sevenSegments.clear();
+    for (const part of this.env.components) {
+      const t = part.type.toLowerCase();
+      if (t.startsWith('neopixel-')) {
+        let count = 1;
+        let layout: 'strip' | 'ring' | 'matrix' = 'strip';
+        let matrixCols = 8;
+        if (t === 'neopixel-strip8') {
+          count = 8;
+        } else if (t === 'neopixel-ring16') {
+          count = 16;
+          layout = 'ring';
+        } else if (t === 'neopixel-matrix8x8') {
+          count = 64;
+          layout = 'matrix';
+          matrixCols = 8;
+        } else if (t === 'neopixel-single') {
+          count = 1;
+        }
+        this.neopixels.set(part.id, new NeoPixelStrip(count, layout, matrixCols));
+      }
+      if (t === 'tm1637' || t.startsWith('seven-seg')) {
+        let digits = 4;
+        if (t === 'seven-seg-1') digits = 1;
+        if (t.includes('seven-seg-4')) digits = 4;
+        if (t === 'tm1637') digits = 4;
+        this.sevenSegments.set(part.id, new SevenSegmentDisplay(digits));
+      }
+    }
   }
 
   tick(dtNs: number): void {
+    // Lazy (re)discovery: routers built before the first electrical solve may
+    // have seen an empty netlist. Rebuild once real nodes are available.
+    const nodes = this.env.netlist.nodes;
+    const needsRebuild =
+      nodes.size > 0 &&
+      Array.from(this.i2cRouters.values()).every((r) => r.devices.length === 0);
+    if (needsRebuild) {
+      for (const r of this.i2cRouters.values()) r.rebuild();
+      for (const r of this.spiRouters.values()) r.rebuild();
+    }
+
     const now = this.env.nowNs();
     if (this.lastTickNs === 0) this.lastTickNs = now;
     const dtSec = Math.max(0, dtNs) / 1e9;
@@ -164,18 +217,66 @@ export class PeripheralCoordinator {
         return new Array<number>(rxLen).fill(0);
       },
       dhtRead(pin: string, kind: 'DHT11' | 'DHT22') {
-        // find sensor part by pin? Use first dht sensor
+        const sensorKind = kind === 'DHT11' ? 'dht11' : 'dht22';
+        let partId: string | undefined;
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        if (mcuNet) {
+          for (const part of coord.env.components) {
+            if (classifySensor(part.type) !== sensorKind) continue;
+            const dataNet = coord.env.netlist.netOf(part.id, 'DATA');
+            if (dataNet && dataNet === mcuNet) {
+              partId = part.id;
+              break;
+            }
+          }
+        }
+        if (!partId) {
+          for (const part of coord.env.components) {
+            if (classifySensor(part.type) === sensorKind) {
+              partId = part.id;
+              break;
+            }
+          }
+        }
+        if (partId) {
+          const r = coord.sensors.get(partId);
+          if (r) return { tempC: r.temperatureC ?? 0, humidity: r.humidity ?? 0, ok: true };
+        }
+        // fallback first matching sensor
         const reading = coord.sensors.all();
         for (const [, r] of reading) {
-          if (r.kind === (kind === 'DHT11' ? 'dht11' : 'dht22')) {
+          if (r.kind === sensorKind) {
             return { tempC: r.temperatureC ?? 0, humidity: r.humidity ?? 0, ok: true };
           }
         }
         void pin;
         return { tempC: 0, humidity: 0, ok: false };
       },
-      ultrasonicTrigger(_trigPin: string, _echoPin: string) {
-        // return echo us from first hcsr04
+      ultrasonicTrigger(trigPin: string, _echoPin: string) {
+        let partId: string | undefined;
+        const trigNet = coord.env.netlist.netOf(mcuId, trigPin);
+        if (trigNet) {
+          for (const part of coord.env.components) {
+            if (classifySensor(part.type) !== 'hcsr04') continue;
+            const partTrigNet = coord.env.netlist.netOf(part.id, 'TRIG');
+            if (partTrigNet && partTrigNet === trigNet) {
+              partId = part.id;
+              break;
+            }
+          }
+        }
+        if (!partId) {
+          for (const part of coord.env.components) {
+            if (classifySensor(part.type) === 'hcsr04') {
+              partId = part.id;
+              break;
+            }
+          }
+        }
+        if (partId) {
+          const r = coord.sensors.get(partId);
+          if (r) return r.echoUs ?? 0;
+        }
         for (const [, r] of coord.sensors.all()) {
           if (r.kind === 'hcsr04') return r.echoUs ?? 0;
         }
@@ -195,9 +296,28 @@ export class PeripheralCoordinator {
         }
         return null;
       },
-      neoPixelShow(_pin: string, grbBytes: Uint8Array) {
-        // no-op routing; display handled by SPI/I2C
-        void grbBytes;
+      neoPixelShow(pin: string, grbBytes: Uint8Array) {
+        let targetId: string | undefined;
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        if (mcuNet) {
+          for (const part of coord.env.components) {
+            if (!part.type.toLowerCase().startsWith('neopixel-')) continue;
+            const partNet = coord.env.netlist.netOf(part.id, 'DIN');
+            if (partNet && partNet === mcuNet) {
+              targetId = part.id;
+              break;
+            }
+          }
+        }
+        if (!targetId) {
+          const neoParts = coord.env.components.filter((p) => p.type.toLowerCase().startsWith('neopixel-'));
+          if (neoParts.length === 1) targetId = neoParts[0].id;
+          else if (coord.neopixels.size === 1) targetId = [...coord.neopixels.keys()][0];
+        }
+        if (targetId) {
+          const strip = coord.neopixels.get(targetId);
+          if (strip) strip.writeBytes(grbBytes);
+        }
       },
       toneChange(pin: string, freqHz: number, active: boolean) {
         // route to first buzzer
@@ -272,6 +392,8 @@ export class PeripheralCoordinator {
     merge(this.fabric.visuals());
     merge(this.sensors.visuals());
     merge(this.actuators.visuals());
+    for (const [id, strip] of this.neopixels) out.set(id, strip.visual(id));
+    for (const [id, seg] of this.sevenSegments) out.set(id, seg.visual(id));
     return out;
   }
 

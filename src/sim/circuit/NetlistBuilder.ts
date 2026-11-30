@@ -658,17 +658,32 @@ export function buildNetlist(
   // 4) breadboard internal busbars
   const breadboardGroups = new Map<string, string[]>();
   for (const [partId, pinIds] of breadboardPins) {
-    const grouped = new Map<string, string[]>();
+    const part = partMap.get(partId);
+    const activeGroups = new Set<string>();
     for (const pinId of pinIds) {
       const group = breadboardGroupKey(pinId);
-      if (!group) continue;
+      if (group) activeGroups.add(group);
+    }
+    const grouped = new Map<string, string[]>();
+    const addToGroup = (pinId: string) => {
+      const group = breadboardGroupKey(pinId);
+      if (!group || !activeGroups.has(group)) return;
       const gid = `${partId}::${group}`;
       let list = grouped.get(gid);
       if (!list) {
         list = [];
         grouped.set(gid, list);
       }
-      list.push(pinId);
+      if (!list.includes(pinId)) {
+        list.push(pinId);
+        uf.add(pinKey(partId, pinId));
+      }
+    };
+    for (const pinId of pinIds) addToGroup(pinId);
+    if (part) {
+      for (const defPin of resolvePartPins(part, catalogMap)) {
+        addToGroup(defPin.id);
+      }
     }
     for (const [gid, pinIdsInGroup] of grouped) {
       breadboardGroups.set(gid, pinIdsInGroup.map((p) => pinKey(partId, p)));

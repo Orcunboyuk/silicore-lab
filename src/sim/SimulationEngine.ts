@@ -101,8 +101,8 @@ export class SimulationEngine {
     this.wires = wires.map((w) => ({ ...w }));
     this.netlist = buildNetlist(this.parts, this.wires, CATALOG_BY_TYPE);
     this.syncMcuRoster();
-    this.rebuildPeripherals();
     this.solveOneElectricalSlice(1e-3);
+    this.rebuildPeripherals();
   }
 
   public setPartAttrs(partId: string, attrs: Record<string, string | number | boolean>): void {
@@ -220,10 +220,7 @@ export class SimulationEngine {
       this.totalPowerMw = solved.totalPowerMw;
 
       if (this.peripherals) {
-        this.peripherals.env.netlist.nodes.clear();
-        for (const [nid, node] of solved.nodes) {
-          this.peripherals.env.netlist.nodes.set(nid, node);
-        }
+        this.peripherals.updateNodes(solved.nodes);
         this.peripherals.tick(sliceNs);
       }
 
@@ -306,8 +303,8 @@ export class SimulationEngine {
     }
 
     this.autoAssignDefaultProbes();
-    this.rebuildPeripherals();
     this.solveOneElectricalSlice(1e-3);
+    this.rebuildPeripherals();
   }
 
   private syncMcuRoster(): void {
@@ -383,6 +380,7 @@ export class SimulationEngine {
     this.lastPinVoltages = solved.pinVoltages;
     this.totalCurrentMa = solved.totalCurrentMa;
     this.totalPowerMw = solved.totalPowerMw;
+    this.peripherals?.updateNodes(solved.nodes);
     this.lastErc = runErcCheck(this.netlist, solved, this.parts, CATALOG_BY_TYPE);
   }
 

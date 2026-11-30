@@ -4,6 +4,7 @@
 import type { CompileDiagnostic, McuTelemetry, PinElectricalState, ProjectFile } from '../../types/simulator';
 import type { McuSpecs } from '../../types/catalog';
 import type { IMcuRuntime, McuBusHooks, McuPinOutput } from './McuRuntimeManager';
+import { drawText5x7 } from '../peripherals/DisplayDevices';
 
 interface PyYield { type: string; ms?: number; us?: number; }
 
@@ -292,6 +293,7 @@ function parsePyBlock(lines: PyLine[], start: number, baseIndent: number): { stm
       stmts.push({ type: 'Block', stmts: sub.stmts });
       continue;
     }
+    if (text.startsWith('import ') || text.startsWith('from ')) { i++; continue; }
     const parts = text.split(';').map((p) => p.trim()).filter(Boolean);
     for (const p of parts) {
       if (p === 'pass' || p === 'break' || p === 'continue') {
@@ -631,6 +633,46 @@ export class MicroPythonEngine implements IMcuRuntime {
 
     // machine module already has Pin etc; also expose ADC etc at top? MicroPython uses machine.ADC
     g['ADC'] = ADC;
+
+    const SSD1306_I2C = (width: any, height: any, i2c: any, addr?: any) => {
+      const w = width || 128; const h = height || 64;
+      const a = (addr ?? 0x3c) & 0x7f;
+      const buf = new Uint8Array(w * h / 8);
+      const obj: any = { width: w, height: h, i2c, addr: a, buf };
+      obj.fill = (c: any) => { buf.fill(c ? 0xff : 0); };
+      obj.pixel = (x: any, y: any, c?: any) => {
+        x = x | 0; y = y | 0;
+        if (x < 0 || y < 0 || x >= w || y >= h) return;
+        const idx = (y >> 3) * w + x;
+        const bit = 1 << (y & 7);
+        if (c) buf[idx] |= bit; else buf[idx] &= ~bit;
+      };
+      obj.text = (s: any, x: any, y: any) => {
+        drawText5x7(String(s ?? ''), x | 0, y | 0, (px, py, on) => {
+          if (px < 0 || py < 0 || px >= w || py >= h) return;
+          const idx = (py >> 3) * w + px;
+          const bit = 1 << (py & 7);
+          if (on) buf[idx] |= bit;
+        });
+      };
+      obj.show = () => {
+        if (!i2c) return;
+        i2c.writeto(a, [0x00, 0x21, 0, 127, 0x22, 0, 7]);
+        let offset = 0;
+        const chunk = 16;
+        while (offset < buf.length) {
+          const slice = [0x40];
+          for (let j = 0; j < chunk && offset + j < buf.length; j++) slice.push(buf[offset + j]);
+          i2c.writeto(a, slice);
+          offset += chunk;
+        }
+      };
+      return obj;
+    };
+    g['SSD1306_I2C'] = SSD1306_I2C;
+
+    // ssd1306 module
+    g['ssd1306'] = { SSD1306_I2C };
   }
 
   callPyCallable(fn: any, args: any[]): any {
@@ -899,6 +941,10 @@ export class MicroPythonEngine implements IMcuRuntime {
             if (name === 'sleep') { const s = args[0] ?? 0; yield { type: 'delay', ms: s * 1000 }; return null; }
             if (name === 'sleep_ms') { const ms = args[0] ?? 0; yield { type: 'delay', ms }; return null; }
             if (name === 'sleep_us') { const us = args[0] ?? 0; yield { type: 'delay', us }; return null; }
+          }
+          if (typeof base === 'string' && name === 'format') {
+            let idx = 0;
+            return String(base).replace(/\{\}/g, () => (idx < args.length ? String(args[idx++]) : ''));
           }
           if (base && typeof base[name] === 'function') {
             return base[name].apply(base, args);

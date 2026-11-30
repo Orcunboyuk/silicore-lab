@@ -291,7 +291,7 @@ class Bme280Model extends RegDevice {
   private ensureData(ctx: I2CDeviceContext): void {
     const attrs = this.attrs();
     const tempC = numericAttr(attrs, 'temperature', ctx.ambientTempC);
-    const pressureHpa = numericAttr(attrs, 'pressure', 1013.25);
+    const pressureHpa = numericAttr(attrs, 'pressure', numericAttr(attrs, 'pressureHpa', 1013.25));
     const humidity = numericAttr(attrs, 'humidity', 45);
 
     const adcT = bmeAdcForTemp(tempC);
@@ -1300,6 +1300,8 @@ export class I2CBusRouter {
   private readonly models: I2CSlaveModel[] = [];
   private readonly byAddress = new Map<number, I2CSlaveModel>();
   private mcuPartId?: string;
+  private readonly explicitSdaPin?: string;
+  private readonly explicitSclPin?: string;
   private sdaPin?: string;
   private sclPin?: string;
   private sdaNet?: string;
@@ -1312,6 +1314,8 @@ export class I2CBusRouter {
     options: I2CBusRouterOptions = {},
   ) {
     this.mcuPartId = options.mcuPartId;
+    this.explicitSdaPin = options.sdaPin;
+    this.explicitSclPin = options.sclPin;
     this.sdaPin = options.sdaPin;
     this.sclPin = options.sclPin;
     this.clockHz = options.clockHz ?? 400_000;
@@ -1327,11 +1331,31 @@ export class I2CBusRouter {
 
     const netlist = this.env.netlist;
     this.mcuPartId = this.mcuPartId ?? this.detectMcu();
+    const mcuSdaNets = new Set<string>();
+    const mcuSclNets = new Set<string>();
     if (this.mcuPartId) {
-      this.sdaPin =
-        this.sdaPin ?? resolvePin(netlist, this.mcuPartId, [...PIN_CANDIDATES.sda]);
-      this.sclPin =
-        this.sclPin ?? resolvePin(netlist, this.mcuPartId, [...PIN_CANDIDATES.scl]);
+      if (this.explicitSdaPin !== undefined) {
+        this.sdaPin = this.explicitSdaPin;
+        const n = netlist.netOf(this.mcuPartId, this.explicitSdaPin);
+        if (n) mcuSdaNets.add(n);
+      } else {
+        this.sdaPin = resolvePin(netlist, this.mcuPartId, [...PIN_CANDIDATES.sda]);
+        for (const cand of PIN_CANDIDATES.sda) {
+          const n = netlist.netOf(this.mcuPartId, cand);
+          if (n) mcuSdaNets.add(n);
+        }
+      }
+      if (this.explicitSclPin !== undefined) {
+        this.sclPin = this.explicitSclPin;
+        const n = netlist.netOf(this.mcuPartId, this.explicitSclPin);
+        if (n) mcuSclNets.add(n);
+      } else {
+        this.sclPin = resolvePin(netlist, this.mcuPartId, [...PIN_CANDIDATES.scl]);
+        for (const cand of PIN_CANDIDATES.scl) {
+          const n = netlist.netOf(this.mcuPartId, cand);
+          if (n) mcuSclNets.add(n);
+        }
+      }
       this.sdaNet =
         this.sdaPin !== undefined ? netlist.netOf(this.mcuPartId, this.sdaPin) : undefined;
       this.sclNet =
@@ -1348,10 +1372,14 @@ export class I2CBusRouter {
       if (sda === undefined || scl === undefined) continue;
 
       let connected = true;
-      if (this.sdaNet !== undefined && this.sclNet !== undefined) {
+      if (mcuSdaNets.size > 0 && mcuSclNets.size > 0) {
+        const pSdaNet = netlist.netOf(part.id, sda);
+        const pSclNet = netlist.netOf(part.id, scl);
         connected =
-          netlist.netOf(part.id, sda) === this.sdaNet &&
-          netlist.netOf(part.id, scl) === this.sclNet;
+          pSdaNet !== undefined &&
+          pSclNet !== undefined &&
+          mcuSdaNets.has(pSdaNet) &&
+          mcuSclNets.has(pSclNet);
       }
 
       const powered = isPowered(this.env, part.id);
