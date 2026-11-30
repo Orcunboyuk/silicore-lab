@@ -190,7 +190,7 @@ function checkVoltageDomains(ctx: Ctx): void {
       if (voltage === undefined) continue;
       const limit =
         pin.maxVoltage ??
-        (pin.type === 'power' && /^(vin|vbus|5v)$/i.test(pin.id) ? 12 : mcuLimit);
+        (pin.type === 'power' && /^(vin|vbus|5v|vsys)$/i.test(pin.id) ? 12 : mcuLimit);
       if (limit === undefined) continue;
       if (voltage <= limit + 0.2) continue;
       const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
@@ -211,7 +211,11 @@ function checkVoltageDomains(ctx: Ctx): void {
 /* ERC004 — floating inputs                                                  */
 /* -------------------------------------------------------------------------- */
 
+const PASSIVE_SWITCH_TYPE = /^(pushbutton|slide-switch|dip-switch|reed-switch|toggle-switch)/i;
+const ACTIVE_PERIPHERAL_CAT = new Set(['sensor', 'display', 'actuator', 'comm', 'input']);
+
 function checkFloatingInputs(ctx: Ctx): void {
+  const partMap = new Map(ctx.parts.map((p) => [p.id, p]));
   for (const part of ctx.parts) {
     if (!MCU_TYPE.test(part.type) && !LOGIC_TYPE.test(part.type)) continue;
     const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
@@ -223,6 +227,14 @@ function checkFloatingInputs(ctx: Ctx): void {
       const node = ctx.result.nodes.get(netId);
       if (!node || !node.isFloating) continue;
       if (MCU_TYPE.test(part.type) && node.pins.length <= 1) continue;
+      const drivenByModule = node.pins.some((ep) => {
+        if (ep.partId === part.id) return false;
+        const other = partMap.get(ep.partId);
+        if (!other || PASSIVE_SWITCH_TYPE.test(other.type)) return false;
+        const def = getCatalogDef(ctx.catalogMap, other.type);
+        return def ? ACTIVE_PERIPHERAL_CAT.has(def.category) : false;
+      });
+      if (drivenByModule) continue;
       emit(
         ctx,
         'ERC004',

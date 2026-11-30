@@ -3,6 +3,8 @@ import { CATALOG_MAP } from '../../catalog';
 import { UI_TEXT, type Lang } from '../../i18n';
 import type { PlacedComponent, SimStateSnapshot, WireConnection } from '../../types/simulator';
 
+const WIRE_COLORS = ['#ef4444', '#1e293b', '#22c55e', '#38bdf8', '#eab308', '#a855f7', '#f8fafc'];
+
 export interface InspectorSidebarProps {
   lang: Lang;
   selectedPart: PlacedComponent | null;
@@ -12,6 +14,8 @@ export interface InspectorSidebarProps {
   onRotatePart: (partId: string) => void;
   onDeletePart: (partId: string) => void;
   onDeleteWire: (wireId: string) => void;
+  onUpdateWireColor?: (wireId: string, color: string) => void;
+  onClearWireWaypoints?: (wireId: string) => void;
 }
 
 export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
@@ -23,6 +27,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   onRotatePart,
   onDeletePart,
   onDeleteWire,
+  onUpdateWireColor,
+  onClearWireWaypoints,
 }) => {
   const t = UI_TEXT[lang];
 
@@ -55,6 +61,30 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
         <div className="wb-kv-row">
           <span>Color</span>
           <span className="mono">{selectedWire.color}</span>
+        </div>
+        {selectedWire.waypoints && selectedWire.waypoints.length > 0 && onClearWireWaypoints && (
+          <div style={{ padding: '0 10px 8px' }}>
+            <button
+              type="button"
+              className="wb-mini-btn"
+              onClick={() => onClearWireWaypoints(selectedWire.id)}
+            >
+              {lang === 'tr' ? 'Rotayı Sıfırla' : 'Reset Route'}
+            </button>
+          </div>
+        )}
+        <div style={{ padding: '0 10px 10px' }}>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            {WIRE_COLORS.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                className={`wb-wire-swatch ${selectedWire.color === hex ? 'active' : ''}`}
+                style={{ backgroundColor: hex }}
+                onClick={() => onUpdateWireColor?.(selectedWire.id, hex)}
+              />
+            ))}
+          </div>
         </div>
       </div>
     );

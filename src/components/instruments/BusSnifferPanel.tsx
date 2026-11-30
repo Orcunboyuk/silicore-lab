@@ -111,6 +111,49 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
           </tbody>
         </table>
       </div>
+
+      <div className="wb-section-head" style={{ padding: '5px 8px' }}>
+        <span>{lang === 'tr' ? 'Sanal MicroSD Dosyaları' : 'Virtual MicroSD Files'}</span>
+        <span className="mono" style={{ color: 'var(--accent-signal)' }}>
+          {snapshot?.sdFiles?.length ?? 0}
+        </span>
+      </div>
+
+      {snapshot?.sdFiles && snapshot.sdFiles.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '0 8px 8px' }}>
+          {snapshot.sdFiles.map((f) => (
+            <div key={f.name} style={{ border: '1px solid var(--border-hairline)', padding: '5px 8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                <span style={{ fontWeight: 700, fontSize: 11 }}>{f.name}</span>
+                <span className="mono" style={{ color: 'var(--ink-muted)', fontSize: 10 }}>
+                  {f.size} {lang === 'tr' ? 'bayt' : 'bytes'}
+                </span>
+              </div>
+              <pre
+                className="mono"
+                style={{
+                  margin: '4px 0 0',
+                  fontSize: 10.5,
+                  maxHeight: 96,
+                  overflow: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  border: '1px solid var(--border-hairline)',
+                  borderRadius: 3,
+                  padding: '4px 6px',
+                  color: 'var(--ink-muted)',
+                }}
+              >
+                {f.content.trim() || '(empty)'}
+              </pre>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div style={{ padding: '4px 8px 10px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 11 }}>
+          {lang === 'tr' ? 'Henüz SD dosya yazımı yok.' : 'No Virtual MicroSD files written yet.'}
+        </div>
+      )}
     </div>
   );
 };

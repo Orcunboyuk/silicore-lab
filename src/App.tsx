@@ -37,6 +37,90 @@ import { TopBar } from './components/layout/TopBar';
 type UpperTab = 'code' | 'diagram';
 type LowerTab = 'serial' | 'plotter' | 'logic' | 'scope' | 'silicon' | 'bus' | 'power';
 
+const STORAGE_KEY_PROJECT = 'silicore_lab_project_v1';
+const STORAGE_KEY_LAYOUT = 'silicore_lab_layout_v1';
+
+interface CircuitHistoryEntry {
+  parts: PlacedComponent[];
+  wires: WireConnection[];
+}
+
+function cloneCircuit(
+  parts: PlacedComponent[],
+  wires: WireConnection[],
+): CircuitHistoryEntry {
+  return {
+    parts: parts.map((p) => ({ ...p, attrs: { ...p.attrs } })),
+    wires: wires.map((w) => ({
+      ...w,
+      from: { ...w.from },
+      to: { ...w.to },
+      waypoints: w.waypoints ? w.waypoints.map((wp) => ({ ...wp })) : undefined,
+    })),
+  };
+}
+
+interface SavedProjectPayload {
+  templateId: string;
+  parts: PlacedComponent[];
+  wires: WireConnection[];
+  files: ProjectFile[];
+}
+
+function loadSavedProject(): SavedProjectPayload | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(STORAGE_KEY_PROJECT);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Partial<SavedProjectPayload>;
+    if (
+      !data ||
+      !Array.isArray(data.parts) ||
+      data.parts.length === 0 ||
+      !Array.isArray(data.wires) ||
+      !Array.isArray(data.files) ||
+      data.files.length === 0
+    ) {
+      return null;
+    }
+    if (!data.parts.every((p) => p && typeof p.type === 'string' && Boolean(CATALOG_MAP[p.type]))) {
+      return null;
+    }
+    return {
+      templateId: typeof data.templateId === 'string' ? data.templateId : 'custom',
+      parts: data.parts,
+      wires: data.wires,
+      files: data.files,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function loadSavedLayout(): { leftOpen: boolean; rightWidth: number; upperPct: number } {
+  const defaultWidth =
+    typeof window !== 'undefined' && window.innerWidth <= 1180 ? 390 : 460;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { leftOpen: true, rightWidth: defaultWidth, upperPct: 46 };
+    }
+    const raw = window.localStorage.getItem(STORAGE_KEY_LAYOUT);
+    if (!raw) return { leftOpen: true, rightWidth: defaultWidth, upperPct: 46 };
+    const d = JSON.parse(raw);
+    return {
+      leftOpen: typeof d.leftOpen === 'boolean' ? d.leftOpen : true,
+      rightWidth:
+        typeof d.rightWidth === 'number'
+          ? Math.max(280, Math.min(740, d.rightWidth))
+          : defaultWidth,
+      upperPct:
+        typeof d.upperPct === 'number' ? Math.max(22, Math.min(75, d.upperPct)) : 46,
+    };
+  } catch {
+    return { leftOpen: true, rightWidth: defaultWidth, upperPct: 46 };
+  }
+}
+
 function pickInitialProbes(
   parts: PlacedComponent[],
   wires: WireConnection[] = [],
@@ -86,31 +170,40 @@ function pickInitialProbes(
 }
 
 export const App: React.FC = () => {
-  const initialTemplate = useMemo(
-    () =>
-      PROJECT_TEMPLATES.find((t) => t.id === 'uno-ultrasonic-oled-buzzer') ?? PROJECT_TEMPLATES[0],
-    [],
-  );
+  const initialProject = useMemo(() => {
+    const saved = loadSavedProject();
+    if (saved) return saved;
+    const tpl =
+      PROJECT_TEMPLATES.find((t) => t.id === 'uno-ultrasonic-oled-buzzer') ?? PROJECT_TEMPLATES[0];
+    return {
+      templateId: tpl.id,
+      parts: tpl.parts.map((p) => ({ ...p, attrs: { ...p.attrs } })),
+      wires: tpl.wires.map((w) => ({ ...w })),
+      files: tpl.files.map((f) => ({ ...f })),
+    };
+  }, []);
+
+  const initialLayout = useMemo(() => loadSavedLayout(), []);
 
   const [lang, setLang] = useState<Lang>('tr');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
-  const [activeTemplateId, setActiveTemplateId] = useState(initialTemplate.id);
-  const [parts, setParts] = useState<PlacedComponent[]>(() =>
-    initialTemplate.parts.map((p) => ({ ...p, attrs: { ...p.attrs } })),
+  const [activeTemplateId, setActiveTemplateId] = useState(initialProject.templateId);
+  const [parts, setParts] = useState<PlacedComponent[]>(() => initialProject.parts);
+  const [wires, setWires] = useState<WireConnection[]>(() => initialProject.wires);
+  const [files, setFiles] = useState<ProjectFile[]>(() => initialProject.files);
+  const [activeFileName, setActiveFileName] = useState(
+    initialProject.files[0]?.name ?? 'sketch.ino',
   );
-  const [wires, setWires] = useState<WireConnection[]>(() =>
-    initialTemplate.wires.map((w) => ({ ...w })),
-  );
-  const [files, setFiles] = useState<ProjectFile[]>(() =>
-    initialTemplate.files.map((f) => ({ ...f })),
-  );
-  const [activeFileName, setActiveFileName] = useState(initialTemplate.files[0]?.name ?? 'sketch.ino');
   const [codeDirty, setCodeDirty] = useState(false);
 
+  const [leftPanelOpen, setLeftPanelOpen] = useState(initialLayout.leftOpen);
+  const [rightDockWidth, setRightDockWidth] = useState(initialLayout.rightWidth);
+  const [upperPanePct, setUpperPanePct] = useState(initialLayout.upperPct);
+
   const initProbes = useMemo(
-    () => pickInitialProbes(initialTemplate.parts, initialTemplate.wires),
-    [initialTemplate],
+    () => pickInitialProbes(initialProject.parts, initialProject.wires),
+    [initialProject],
   );
   const [logicProbes, setLogicProbes] = useState<ProbePinRef[]>(initProbes.logic);
   const [scopeProbes, setScopeProbes] = useState<ProbePinRef[]>(initProbes.scope);
@@ -140,6 +233,65 @@ export const App: React.FC = () => {
   const workerRef = useRef<SimWorkerClient | null>(null);
   const piezoRef = useRef<PiezoSynth | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const rightDockRef = useRef<HTMLElement | null>(null);
+
+  const historyRef = useRef<{ past: CircuitHistoryEntry[]; future: CircuitHistoryEntry[] }>({
+    past: [],
+    future: [],
+  });
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
+  const lastMoveHistoryTsRef = useRef(0);
+  const latestCircuitRef = useRef<CircuitHistoryEntry>({ parts: initialProject.parts, wires: initialProject.wires });
+  latestCircuitRef.current = { parts, wires };
+
+  const syncHistoryFlags = useCallback(() => {
+    setHistoryState({
+      canUndo: historyRef.current.past.length > 0,
+      canRedo: historyRef.current.future.length > 0,
+    });
+  }, []);
+
+  const recordHistorySnapshot = useCallback(
+    (prevParts: PlacedComponent[], prevWires: WireConnection[]) => {
+      const h = historyRef.current;
+      h.past.push(cloneCircuit(prevParts, prevWires));
+      if (h.past.length > 50) h.past.shift();
+      h.future = [];
+      syncHistoryFlags();
+    },
+    [syncHistoryFlags],
+  );
+
+  // Debounced auto-save to localStorage
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage?.setItem(
+          STORAGE_KEY_PROJECT,
+          JSON.stringify({ templateId: activeTemplateId, parts, wires, files }),
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [activeTemplateId, parts, wires, files]);
+
+  useEffect(() => {
+    try {
+      window.localStorage?.setItem(
+        STORAGE_KEY_LAYOUT,
+        JSON.stringify({
+          leftOpen: leftPanelOpen,
+          rightWidth: rightDockWidth,
+          upperPct: upperPanePct,
+        }),
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [leftPanelOpen, rightDockWidth, upperPanePct]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -187,9 +339,9 @@ export const App: React.FC = () => {
 
     client.send({
       type: 'load',
-      parts: initialTemplate.parts,
-      wires: initialTemplate.wires,
-      files: initialTemplate.files,
+      parts: initialProject.parts,
+      wires: initialProject.wires,
+      files: initialProject.files,
     });
     client.send({
       type: 'setProbes',
@@ -225,6 +377,8 @@ export const App: React.FC = () => {
       setDmmProbes({ red: null, black: null });
       setCodeDirty(false);
       if (tplId) setActiveTemplateId(tplId);
+      historyRef.current = { past: [], future: [] };
+      syncHistoryFlags();
 
       const nextProbes = pickInitialProbes(nextParts, nextWires);
       setLogicProbes(nextProbes.logic);
@@ -283,8 +437,72 @@ export const App: React.FC = () => {
     workerRef.current?.send({ type: 'updateCircuit', parts: nextParts, wires: nextWires });
   }, []);
 
+  const handleUndo = useCallback(() => {
+    const h = historyRef.current;
+    if (h.past.length === 0) return;
+    const prev = h.past.pop()!;
+    h.future.push(cloneCircuit(latestCircuitRef.current.parts, latestCircuitRef.current.wires));
+    pushCircuitUpdate(prev.parts, prev.wires);
+    setSelectedPartId(null);
+    setSelectedWireId(null);
+    syncHistoryFlags();
+  }, [pushCircuitUpdate, syncHistoryFlags]);
+
+  const handleRedo = useCallback(() => {
+    const h = historyRef.current;
+    if (h.future.length === 0) return;
+    const next = h.future.pop()!;
+    h.past.push(cloneCircuit(latestCircuitRef.current.parts, latestCircuitRef.current.wires));
+    pushCircuitUpdate(next.parts, next.wires);
+    setSelectedPartId(null);
+    setSelectedWireId(null);
+    syncHistoryFlags();
+  }, [pushCircuitUpdate, syncHistoryFlags]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          Boolean(target.closest('.cm-editor')))
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const handleResetTemplate = useCallback(() => {
+    const tpl =
+      PROJECT_TEMPLATES.find((item) => item.id === activeTemplateId) ??
+      PROJECT_TEMPLATES.find((item) => item.id === 'uno-ultrasonic-oled-buzzer') ??
+      PROJECT_TEMPLATES[0];
+    try {
+      window.localStorage?.removeItem(STORAGE_KEY_PROJECT);
+    } catch {
+      // Ignore storage errors
+    }
+    handleSelectTemplate(tpl);
+  }, [activeTemplateId, handleSelectTemplate]);
+
   const handleAddComponent = useCallback(
     (def: ComponentDefinition) => {
+      recordHistorySnapshot(parts, wires);
       const existingNums = parts
         .filter((p) => p.type === def.type)
         .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
@@ -303,55 +521,64 @@ export const App: React.FC = () => {
       setSelectedPartId(newPart.id);
       setSelectedWireId(null);
     },
-    [parts, wires, pushCircuitUpdate],
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleMovePart = useCallback(
     (partId: string, x: number, y: number) => {
+      const now = Date.now();
+      if (now - lastMoveHistoryTsRef.current > 450) {
+        recordHistorySnapshot(parts, wires);
+      }
+      lastMoveHistoryTsRef.current = now;
       const next = parts.map((p) => (p.id === partId ? { ...p, x, y } : p));
       setParts(next);
       workerRef.current?.send({ type: 'updateCircuit', parts: next, wires });
     },
-    [parts, wires],
+    [parts, wires, recordHistorySnapshot],
   );
 
   const handleRotatePart = useCallback(
     (partId: string) => {
+      recordHistorySnapshot(parts, wires);
       const next = parts.map((p) =>
         p.id === partId ? { ...p, rotation: ((p.rotation + 90) % 360) as 0 | 90 | 180 | 270 } : p,
       );
       pushCircuitUpdate(next, wires);
     },
-    [parts, wires, pushCircuitUpdate],
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleDeletePart = useCallback(
     (partId: string) => {
+      recordHistorySnapshot(parts, wires);
       const nextParts = parts.filter((p) => p.id !== partId);
       const nextWires = wires.filter((w) => w.from.partId !== partId && w.to.partId !== partId);
       pushCircuitUpdate(nextParts, nextWires);
       if (selectedPartId === partId) setSelectedPartId(null);
     },
-    [parts, wires, selectedPartId, pushCircuitUpdate],
+    [parts, wires, selectedPartId, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleAddWire = useCallback(
     (wire: WireConnection) => {
+      recordHistorySnapshot(parts, wires);
       const nextWires = [...wires, wire];
       pushCircuitUpdate(parts, nextWires);
       setSelectedWireId(wire.id);
       setSelectedPartId(null);
     },
-    [parts, wires, pushCircuitUpdate],
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleDeleteWire = useCallback(
     (wireId: string) => {
+      recordHistorySnapshot(parts, wires);
       const nextWires = wires.filter((w) => w.id !== wireId);
       pushCircuitUpdate(parts, nextWires);
       if (selectedWireId === wireId) setSelectedWireId(null);
     },
-    [parts, wires, selectedWireId, pushCircuitUpdate],
+    [parts, wires, selectedWireId, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleUpdateWireWaypoints = useCallback(
@@ -361,6 +588,83 @@ export const App: React.FC = () => {
     },
     [wires],
   );
+
+  const handleUpdateWireColor = useCallback(
+    (wireId: string, color: string) => {
+      recordHistorySnapshot(parts, wires);
+      const nextWires = wires.map((w) => (w.id === wireId ? { ...w, color } : w));
+      pushCircuitUpdate(parts, nextWires);
+    },
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+  );
+
+  const handleClearWireWaypoints = useCallback(
+    (wireId: string) => {
+      recordHistorySnapshot(parts, wires);
+      const nextWires = wires.map((w) => (w.id === wireId ? { ...w, waypoints: undefined } : w));
+      pushCircuitUpdate(parts, nextWires);
+    },
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+  );
+
+  const handleQuickProbeLogic = useCallback(
+    (slot: number, endpoint: WireEndpoint) => {
+      const next = [...logicProbes];
+      while (next.length <= slot) next.push(endpoint);
+      next[slot] = endpoint;
+      setLogicProbes(next);
+      workerRef.current?.send({ type: 'setProbes', logicProbes: next, scopeProbes });
+      setLowerTab('logic');
+    },
+    [logicProbes, scopeProbes],
+  );
+
+  const handleQuickProbeScope = useCallback(
+    (slot: number, endpoint: WireEndpoint) => {
+      const next = [...scopeProbes];
+      while (next.length <= slot) next.push(endpoint);
+      next[slot] = endpoint;
+      setScopeProbes(next);
+      workerRef.current?.send({ type: 'setProbes', logicProbes, scopeProbes: next });
+      setLowerTab('scope');
+    },
+    [logicProbes, scopeProbes],
+  );
+
+  const handleStartResizeRightDock = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = rightDockWidth;
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.min(760, (workspaceRef.current?.clientWidth ?? 1200) - 240);
+      const next = Math.max(280, Math.min(maxW, startWidth + (startX - ev.clientX)));
+      setRightDockWidth(Math.round(next));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [rightDockWidth]);
+
+  const handleStartResizeUpperPane = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const dockEl = rightDockRef.current;
+    if (!dockEl) return;
+    const onMove = (ev: PointerEvent) => {
+      const rect = dockEl.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const pct = ((ev.clientY - rect.top) / rect.height) * 100;
+      setUpperPanePct(Math.max(20, Math.min(76, Math.round(pct))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
 
   const handleSetPartAttrs = useCallback(
     (partId: string, patch: Record<string, string | number | boolean>) => {
@@ -453,6 +757,13 @@ export const App: React.FC = () => {
         wireColor={wireColor}
         activeTemplateTitle={activeTemplateTitle}
         canRotateOrDelete={Boolean(selectedPartId || selectedWireId)}
+        leftPanelOpen={leftPanelOpen}
+        canUndo={historyState.canUndo}
+        canRedo={historyState.canRedo}
+        onToggleLeftPanel={() => setLeftPanelOpen((o) => !o)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onResetTemplate={handleResetTemplate}
         onStartOrResume={handleStartOrResume}
         onPause={() => workerRef.current?.send({ type: 'pause' })}
         onStop={() => {
@@ -497,9 +808,9 @@ export const App: React.FC = () => {
         onImportJsonClick={() => fileInputRef.current?.click()}
       />
 
-      <main className="wb-workspace">
+      <main ref={workspaceRef} className="wb-workspace">
         {/* Left Palette + Part/Wire Inspector */}
-        <aside className="wb-sidebar-left">
+        <aside className={`wb-sidebar-left ${leftPanelOpen ? '' : 'collapsed'}`}>
           <ComponentPalette lang={lang} onAddComponent={handleAddComponent} />
           <InspectorSidebar
             lang={lang}
@@ -510,6 +821,8 @@ export const App: React.FC = () => {
             onRotatePart={handleRotatePart}
             onDeletePart={handleDeletePart}
             onDeleteWire={handleDeleteWire}
+            onUpdateWireColor={handleUpdateWireColor}
+            onClearWireWaypoints={handleClearWireWaypoints}
           />
         </aside>
 
@@ -539,6 +852,8 @@ export const App: React.FC = () => {
               onDmmProbeSelect={(slot, ep) =>
                 setDmmProbes((prev) => ({ ...prev, [slot]: ep }))
               }
+              onQuickProbeLogic={handleQuickProbeLogic}
+              onQuickProbeScope={handleQuickProbeScope}
             />
 
             <MultimeterOverlay
@@ -554,9 +869,16 @@ export const App: React.FC = () => {
           </div>
         </section>
 
+        <div
+          className="wb-splitter-v"
+          role="separator"
+          aria-orientation="vertical"
+          onPointerDown={handleStartResizeRightDock}
+        />
+
         {/* Right Dock: Upper Code/diagram.json + Lower 8 Bench Instruments */}
-        <aside className="wb-right-dock">
-          <section className="wb-dock-upper">
+        <aside ref={rightDockRef} className="wb-right-dock" style={{ width: rightDockWidth }}>
+          <section className="wb-dock-upper" style={{ height: `${upperPanePct}%`, flex: 'none' }}>
             <div className="wb-tabs">
               <button
                 type="button"
@@ -613,6 +935,13 @@ export const App: React.FC = () => {
               )}
             </div>
           </section>
+
+          <div
+            className="wb-splitter-h"
+            role="separator"
+            aria-orientation="horizontal"
+            onPointerDown={handleStartResizeUpperPane}
+          />
 
           <section className="wb-dock-lower">
             <div className="wb-tabs">

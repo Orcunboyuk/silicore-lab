@@ -1122,7 +1122,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
         printf: (fmt: any, ...args: any[]) => { self.serialTxBuffer += formatPrintf(String(fmt ?? ''), args); self.flushSerial(); },
         available: () => self.serialRx.length,
         read: () => self.serialRx.length ? self.serialRx.shift()! : -1,
-        readString: () => '',
+        readString: () => {
+          let s = '';
+          while (self.serialRx.length) s += String.fromCharCode(self.serialRx.shift()!);
+          return s;
+        },
         flush: () => {},
       };
     };
@@ -1406,10 +1410,16 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     // Stepper
     function Stepper(this: any, steps: any, p1: any, p2: any, p3?: any, p4?: any) {
-      this.steps = steps; this.pins = [p1,p2,p3,p4].filter(Boolean); this.pos = 0;
+      this.steps = steps;
+      this.pins = [p1, p2, p3, p4].filter((p) => p !== undefined && p !== null).map((p) => resolvePin(p));
+      this.pos = 0;
     }
-    Stepper.prototype.setSpeed = function(rpm: any) {};
-    Stepper.prototype.step = function(n: any) { this.pos += n; };
+    Stepper.prototype.setSpeed = function(rpm: any) { this.rpm = Number(rpm ?? 60); };
+    Stepper.prototype.step = function(n: any) {
+      const steps = Math.trunc(Number(n ?? 0));
+      this.pos += steps;
+      self.hooks?.stepperStep?.(this.pins[0] ?? 'D8', steps);
+    };
     g['Stepper'] = Stepper;
 
     // HX711
@@ -1423,8 +1433,16 @@ export class ArduinoCppEngine implements IMcuRuntime {
     // TM1637
     function TM1637Display(this: any, clk: any, dio: any) { this.clk = resolvePin(clk); this.dio = resolvePin(dio); }
     TM1637Display.prototype.setBrightness = function() {};
-    TM1637Display.prototype.showNumberDec = function() {};
-    TM1637Display.prototype.clear = function() {};
+    TM1637Display.prototype.showNumberDec = function(num: any, leadingZero?: any, _length?: any, _pos?: any) {
+      void leadingZero;
+      self.hooks?.tm1637Show?.(this.clk, this.dio, Number(num ?? 0), false);
+    };
+    TM1637Display.prototype.showNumberDecEx = function(num: any, dots?: any) {
+      self.hooks?.tm1637Show?.(this.clk, this.dio, Number(num ?? 0), Boolean(dots));
+    };
+    TM1637Display.prototype.clear = function() {
+      self.hooks?.tm1637Show?.(this.clk, this.dio, 0, false);
+    };
     g['TM1637Display'] = TM1637Display;
 
     // MPU6050
@@ -1483,28 +1501,98 @@ export class ArduinoCppEngine implements IMcuRuntime {
     };
     g['Adafruit_BME280'] = Adafruit_BME280;
     g['Adafruit_BMP280'] = Adafruit_BME280;
-    function MFRC522(this: any) {}
-    MFRC522.prototype.PCD_Init = function() {};
-    MFRC522.prototype.PICC_IsNewCardPresent = function() { return false; };
-    MFRC522.prototype.PICC_ReadCardSerial = function() { return false; };
+    function MFRC522(this: any, ss?: any, rst?: any) {
+      this.ssPin = resolvePin(ss ?? 10);
+      this.rstPin = resolvePin(rst ?? 9);
+      this.uid = { size: 4, uidByte: [0xde, 0xad, 0xbe, 0xef] };
+      this._halted = false;
+    }
+    MFRC522.prototype.PCD_Init = function() { this._halted = false; };
+    MFRC522.prototype.PICC_IsNewCardPresent = function() {
+      const r = self.hooks?.rfidRead?.();
+      if (!r || !r.present) {
+        this._halted = false;
+        return false;
+      }
+      if (this._halted) return false;
+      return true;
+    };
+    MFRC522.prototype.PICC_ReadCardSerial = function() {
+      const r = self.hooks?.rfidRead?.();
+      if (!r || !r.present) return false;
+      this.uid = { size: r.uid.length, uidByte: [...r.uid] };
+      return true;
+    };
+    MFRC522.prototype.PICC_HaltA = function() { this._halted = true; };
+    MFRC522.prototype.PCD_StopCrypto1 = function() {};
     g['MFRC522'] = MFRC522;
-    function File(this: any, name: any, mode: any) { this.name = name; this.mode = mode; this.buf = ''; }
-    File.prototype.print = function(v: any) { this.buf += String(v ?? ''); };
-    File.prototype.println = function(v?: any) { this.buf += (v === undefined ? '' : String(v)) + '\n'; };
-    File.prototype.printf = function(fmt: any, ...args: any[]) { this.buf += formatPrintf(String(fmt ?? ''), args); };
-    File.prototype.write = function(v: any) { this.buf += typeof v === 'number' ? String.fromCharCode(v) : String(v); };
+    g['FILE_READ'] = 0;
+    g['FILE_WRITE'] = 1;
+    g['FILE_APPEND'] = 2;
+    function File(this: any, name: any, mode: any) {
+      this.name = String(name ?? '/log.txt');
+      this.mode = mode;
+      this._readBuf = (mode === 0 ? (self.hooks?.sdRead?.(this.name) ?? '') : '');
+      this._pos = 0;
+      this._dirty = false;
+      if (mode === 1) self.hooks?.sdWrite?.(this.name, '', false);
+    }
+    File.prototype.print = function(v: any) {
+      self.hooks?.sdWrite?.(this.name, String(v ?? ''), true);
+      this._dirty = true;
+    };
+    File.prototype.println = function(v?: any) {
+      self.hooks?.sdWrite?.(this.name, (v === undefined ? '' : String(v)) + '\n', true);
+      this._dirty = true;
+    };
+    File.prototype.printf = function(fmt: any, ...args: any[]) {
+      self.hooks?.sdWrite?.(this.name, formatPrintf(String(fmt ?? ''), args), true);
+      this._dirty = true;
+    };
+    File.prototype.write = function(v: any) {
+      const s = typeof v === 'number' ? String.fromCharCode(v) : String(v);
+      self.hooks?.sdWrite?.(this.name, s, true);
+      this._dirty = true;
+    };
+    File.prototype.available = function() { return Math.max(0, this._readBuf.length - this._pos); };
+    File.prototype.read = function() {
+      if (this._pos >= this._readBuf.length) return -1;
+      return this._readBuf.charCodeAt(this._pos++);
+    };
+    File.prototype.readString = function() {
+      const s = this._readBuf.slice(this._pos);
+      this._pos = this._readBuf.length;
+      return s;
+    };
     File.prototype.close = function() {};
-    const SD = { begin: () => true, open: (name: any, mode?: any) => new (File as any)(name, mode) };
+    const SD = {
+      begin: (_cs?: any) => true,
+      exists: (name: any) => self.hooks?.sdRead?.(String(name)) !== null,
+      open: (name: any, mode?: any) => new (File as any)(name, mode ?? 0),
+    };
     g['File'] = File;
     g['SD'] = SD;
-    function TinyGPSPlus(this: any) { this.location = { isValid: () => false, lat: () => 0, lng: () => 0 }; }
+    function TinyGPSPlus(this: any) {
+      const getGps = () => self.hooks?.gpsRead?.() ?? { fix: false, lat: 0, lng: 0, alt: 0, speedKmh: 0, sats: 0 };
+      this.location = {
+        isValid: () => getGps().fix,
+        lat: () => getGps().lat,
+        lng: () => getGps().lng,
+      };
+      this.altitude = { isValid: () => getGps().fix, meters: () => getGps().alt };
+      this.satellites = { isValid: () => getGps().fix, value: () => getGps().sats };
+      this.speed = { isValid: () => getGps().fix, kmph: () => getGps().speedKmh };
+    }
+    TinyGPSPlus.prototype.encode = function(_c: any) { return true; };
     g['TinyGPSPlus'] = TinyGPSPlus;
     function OneWire(this: any, pin: any) { this.pin = resolvePin(pin); }
     g['OneWire'] = OneWire;
     function DallasTemperature(this: any, ow: any) { this.ow = ow; }
     DallasTemperature.prototype.begin = function() {};
     DallasTemperature.prototype.requestTemperatures = function() {};
-    DallasTemperature.prototype.getTempCByIndex = function() { return 25; };
+    DallasTemperature.prototype.getTempCByIndex = function() {
+      return self.hooks?.ds18b20Read?.(this.ow?.pin ?? 'D2') ?? 25;
+    };
     g['DallasTemperature'] = DallasTemperature;
 
     // Adafruit SSD1306
@@ -1572,12 +1660,56 @@ export class ArduinoCppEngine implements IMcuRuntime {
       }
     };
     Adafruit_SSD1306.prototype.println = function(v?: any) { if (v !== undefined) this.print(v); this.cursorX = 0; this.cursorY += 8 * this.textSize; };
-    // simple shape helpers (minimal)
-    Adafruit_SSD1306.prototype.drawLine = function() {};
-    Adafruit_SSD1306.prototype.drawRect = function() {};
-    Adafruit_SSD1306.prototype.fillRect = function() {};
-    Adafruit_SSD1306.prototype.drawCircle = function() {};
-    Adafruit_SSD1306.prototype.fillCircle = function() {};
+    Adafruit_SSD1306.prototype.drawLine = function(x0: any, y0: any, x1: any, y1: any, color: any = 1) {
+      let ix0 = x0 | 0; let iy0 = y0 | 0; const ix1 = x1 | 0; const iy1 = y1 | 0;
+      const dx = Math.abs(ix1 - ix0); const sx = ix0 < ix1 ? 1 : -1;
+      const dy = -Math.abs(iy1 - iy0); const sy = iy0 < iy1 ? 1 : -1;
+      let err = dx + dy;
+      for (;;) {
+        this.drawPixel(ix0, iy0, color);
+        if (ix0 === ix1 && iy0 === iy1) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; ix0 += sx; }
+        if (e2 <= dx) { err += dx; iy0 += sy; }
+      }
+    };
+    Adafruit_SSD1306.prototype.drawRect = function(x: any, y: any, rw: any, rh: any, color: any = 1) {
+      const ix = x | 0; const iy = y | 0; const iw = rw | 0; const ih = rh | 0;
+      if (iw <= 0 || ih <= 0) return;
+      this.drawLine(ix, iy, ix + iw - 1, iy, color);
+      this.drawLine(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, color);
+      this.drawLine(ix, iy, ix, iy + ih - 1, color);
+      this.drawLine(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, color);
+    };
+    Adafruit_SSD1306.prototype.fillRect = function(x: any, y: any, rw: any, rh: any, color: any = 1) {
+      const ix = x | 0; const iy = y | 0; const iw = rw | 0; const ih = rh | 0;
+      for (let yy = iy; yy < iy + ih; yy++) {
+        for (let xx = ix; xx < ix + iw; xx++) this.drawPixel(xx, yy, color);
+      }
+    };
+    Adafruit_SSD1306.prototype.drawCircle = function(cx: any, cy: any, r: any, color: any = 1) {
+      const x0 = cx | 0; const y0 = cy | 0; const ir = r | 0;
+      if (ir < 0) return;
+      let f = 1 - ir; let ddFx = 1; let ddFy = -2 * ir; let x = 0; let y = ir;
+      this.drawPixel(x0, y0 + ir, color); this.drawPixel(x0, y0 - ir, color);
+      this.drawPixel(x0 + ir, y0, color); this.drawPixel(x0 - ir, y0, color);
+      while (x < y) {
+        if (f >= 0) { y--; ddFy += 2; f += ddFy; }
+        x++; ddFx += 2; f += ddFx;
+        this.drawPixel(x0 + x, y0 + y, color); this.drawPixel(x0 - x, y0 + y, color);
+        this.drawPixel(x0 + x, y0 - y, color); this.drawPixel(x0 - x, y0 - y, color);
+        this.drawPixel(x0 + y, y0 + x, color); this.drawPixel(x0 - y, y0 + x, color);
+        this.drawPixel(x0 + y, y0 - x, color); this.drawPixel(x0 - y, y0 - x, color);
+      }
+    };
+    Adafruit_SSD1306.prototype.fillCircle = function(cx: any, cy: any, r: any, color: any = 1) {
+      const x0 = cx | 0; const y0 = cy | 0; const ir = r | 0;
+      for (let yy = -ir; yy <= ir; yy++) {
+        for (let xx = -ir; xx <= ir; xx++) {
+          if (xx * xx + yy * yy <= ir * ir) this.drawPixel(x0 + xx, y0 + yy, color);
+        }
+      }
+    };
     g['Adafruit_SSD1306'] = Adafruit_SSD1306;
     g['Adafruit_ILI9341'] = Adafruit_SSD1306;
     g['TFT_eSPI'] = Adafruit_SSD1306;
@@ -1597,7 +1729,10 @@ export class ArduinoCppEngine implements IMcuRuntime {
     function Keypad(this: any, keymap: any, rowPins: any, colPins: any, rows: any, cols: any) {
       this.keymap = keymap; this.rowPins = rowPins; this.colPins = colPins; this.rows = rows; this.cols = cols;
     }
-    Keypad.prototype.getKey = function() { return 0; };
+    Keypad.prototype.getKey = function() {
+      const ch = self.hooks?.keypadRead?.() ?? '';
+      return ch ? ch.charCodeAt(0) : 0;
+    };
     Keypad.prototype.getKeys = function() { return []; };
     g['Keypad'] = Keypad;
     // ModbusMaster RTU over RS-485

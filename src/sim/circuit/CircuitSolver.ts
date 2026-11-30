@@ -723,8 +723,18 @@ export class CircuitSolver {
         powerMw = stat.powerMw;
         maxMa = stat.maxCurrentMa;
         ledMa = stat.ledMa;
-        const thermalR =
-          ledMa > 0 ? LED_THERMAL_K_PER_MW : mcuOrPsuIds.has(part.id) ? 0.015 : 0.05;
+        let thermalR = 0.05;
+        if (ledMa > 0) {
+          thermalR = LED_THERMAL_K_PER_MW;
+        } else if (mcuOrPsuIds.has(part.id)) {
+          thermalR = 0.015;
+        } else if (part.type !== 'resistor') {
+          const def = getCatalogDef(catalogMap, part.type);
+          const typicalMa = def?.electrical?.typicalCurrentMa ?? 20;
+          const ratedV = def?.electrical?.nominalVoltage ?? 5;
+          const ratedMw = Math.max(250, typicalMa * ratedV);
+          thermalR = Math.min(0.05, 20 / ratedMw);
+        }
         const target = ambient + powerMw * thermalR;
         temp = prevTemp + (target - prevTemp) * inertia;
       }

@@ -160,7 +160,24 @@ class PyParser {
     if (t.type === 'num') { this.next(); return { type: 'Number', value: t.value }; }
     if (t.type === 'str') { this.next(); return { type: 'String', value: t.value }; }
     if (t.value === '(') {
-      this.next(); const e = this.parseExpr(); if (this.peek() && this.peek().value === ')') this.next(); return e;
+      this.next();
+      if (this.peek() && this.peek().value === ')') {
+        this.next();
+        return { type: 'List', items: [] };
+      }
+      const first = this.parseExpr();
+      if (this.peek() && this.peek().value === ',') {
+        const items = [first];
+        while (this.peek() && this.peek().value === ',') {
+          this.next();
+          if (this.peek() && this.peek().value === ')') break;
+          items.push(this.parseExpr());
+        }
+        if (this.peek() && this.peek().value === ')') this.next();
+        return { type: 'List', items };
+      }
+      if (this.peek() && this.peek().value === ')') this.next();
+      return first;
     }
     if (t.value === '[') {
       this.next();
@@ -460,7 +477,7 @@ export class MicroPythonEngine implements IMcuRuntime {
 
     const I2C = (id: any, scl?: any, sda?: any, freq?: any) => {
       const obj: any = { id, scl, sda, freq: freq ?? 400000 };
-      obj.scan = () => self.hooks?.i2cScan?.() ?? [];
+      obj.scan = () => self.hooks?.i2cScan?.(true) ?? [];
       obj.writeto = (addr: any, data: any) => {
         const h = self.hooks; if (!h) return;
         h.i2cBeginTransmission(addr & 0x7f);
@@ -631,8 +648,15 @@ export class MicroPythonEngine implements IMcuRuntime {
     const dht: any = { DHT22, DHT11 };
     g['dht'] = dht;
 
-    // machine module already has Pin etc; also expose ADC etc at top? MicroPython uses machine.ADC
+    // machine module exports also exposed directly for `from machine import ...`
     g['ADC'] = ADC;
+    g['PWM'] = PWM;
+    g['I2C'] = I2C;
+    g['SPI'] = SPI;
+    g['UART'] = UART;
+    g['sleep'] = time.sleep;
+    g['sleep_ms'] = time.sleep_ms;
+    g['sleep_us'] = time.sleep_us;
 
     const SSD1306_I2C = (width: any, height: any, i2c: any, addr?: any) => {
       const w = width || 128; const h = height || 64;
@@ -657,7 +681,7 @@ export class MicroPythonEngine implements IMcuRuntime {
       };
       obj.show = () => {
         if (!i2c) return;
-        i2c.writeto(a, [0x00, 0x21, 0, 127, 0x22, 0, 7]);
+        i2c.writeto(a, [0x00, 0x20, 0x00, 0x21, 0, w - 1, 0x22, 0, (h >> 3) - 1, 0xaf]);
         let offset = 0;
         const chunk = 16;
         while (offset < buf.length) {
@@ -919,8 +943,10 @@ export class MicroPythonEngine implements IMcuRuntime {
         }
         if (callee.type === 'Identifier') {
           const name = callee.name;
+          if (name === 'sleep') { const s = args[0] ?? 0; yield { type: 'delay', ms: s * 1000 }; return null; }
+          if (name === 'sleep_ms') { const ms = args[0] ?? 0; yield { type: 'delay', ms }; return null; }
+          if (name === 'sleep_us') { const us = args[0] ?? 0; yield { type: 'delay', us }; return null; }
           if (Object.prototype.hasOwnProperty.call(this.globalEnv, name) && typeof this.globalEnv[name] === 'function') {
-            // delay handling for time functions? They are under time module, not top-level
             return this.globalEnv[name].apply(null, args);
           }
           const fn = this.globalEnv[name];
@@ -995,6 +1021,7 @@ export class MicroPythonEngine implements IMcuRuntime {
   }
 
   resolvePin(raw: any): string {
+    if (raw && typeof raw === 'object' && 'pin' in raw) raw = raw.pin;
     const text = String(raw).trim();
     const upper = text.toUpperCase();
     const alias = (this.specs?.pinAliases?.[text] ?? this.specs?.pinAliases?.[upper]) as any;

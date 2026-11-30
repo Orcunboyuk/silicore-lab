@@ -313,6 +313,30 @@ export function stepDiscreteLogicAndTimers(
       continue;
     }
 
+    /* --------------------------- rotary encoder -------------------------- */
+    if (type === 'rotary-encoder' || type.includes('rotary-encoder')) {
+      const vcc = voltageOf(part, pins, ['VCC', '+'], 5);
+      const steps = Math.round(attrNumber(attrs, 'steps', 0));
+      const phase = ((steps % 4) + 4) % 4;
+      const quad: Array<[number, number]> = [
+        [1, 1],
+        [0, 1],
+        [0, 0],
+        [1, 0],
+      ];
+      const [qa, qb] = quad[phase];
+      const clkPin = pinOf(pins, ['CLK', 'A']);
+      const dtPin = pinOf(pins, ['DT', 'B']);
+      const swPin = pinOf(pins, ['SW', 'BTN']);
+      drive(part.id, clkPin, qa ? vcc : 0, 500, 'voltage', `${part.id}.CLK`);
+      drive(part.id, dtPin, qb ? vcc : 0, 500, 'voltage', `${part.id}.DT`);
+      if (swPin) {
+        const swPressed = attrs.pressed === true || attrs.pressed === 'true';
+        drive(part.id, swPin, swPressed ? 0 : vcc, swPressed ? 10 : 10000, swPressed ? 'pulldown' : 'pullup', `${part.id}.SW`);
+      }
+      continue;
+    }
+
     /* --------------------------- level shifter --------------------------- */
     if (type === 'level-shifter-4ch') {
       const lvRail = voltageOf(part, pins, ['LV', 'LVCC', 'VCCA'], 3.3);

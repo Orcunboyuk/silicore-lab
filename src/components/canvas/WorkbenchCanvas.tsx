@@ -33,6 +33,8 @@ export interface WorkbenchCanvasProps {
   onUpdateWireWaypoints?: (wireId: string, waypoints: { x: number; y: number }[]) => void;
   onSetPartAttrs: (partId: string, patch: Record<string, string | number | boolean>) => void;
   onDmmProbeSelect: (slot: 'red' | 'black', endpoint: WireEndpoint) => void;
+  onQuickProbeLogic?: (slot: number, endpoint: WireEndpoint) => void;
+  onQuickProbeScope?: (slot: number, endpoint: WireEndpoint) => void;
 }
 
 interface WorldPoint {
@@ -149,11 +151,83 @@ function buildRoundedPolylinePath(pts: WorldPoint[], radius = 6): string {
   return segs.join(' ');
 }
 
+interface ObstacleBox {
+  partId: string;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function getPinOutwardNormal(
+  part: PlacedComponent,
+  def: ComponentDefinition,
+  pin: PinDefinition,
+): WorldPoint {
+  let nx = 0;
+  let ny = 0;
+  if (pin.y <= 8) {
+    ny = -1;
+  } else if (pin.y >= def.height - 8) {
+    ny = 1;
+  } else if (pin.x <= 8) {
+    nx = -1;
+  } else if (pin.x >= def.width - 8) {
+    nx = 1;
+  } else {
+    ny = pin.y < def.height / 2 ? -1 : 1;
+  }
+  switch (part.rotation) {
+    case 90:
+      return { x: -ny, y: nx };
+    case 180:
+      return { x: -nx, y: -ny };
+    case 270:
+      return { x: ny, y: -nx };
+    default:
+      return { x: nx, y: ny };
+  }
+}
+
+function segmentIntersectsRect(p1: WorldPoint, p2: WorldPoint, r: ObstacleBox): number {
+  const minX = Math.min(p1.x, p2.x);
+  const maxX = Math.max(p1.x, p2.x);
+  const minY = Math.min(p1.y, p2.y);
+  const maxY = Math.max(p1.y, p2.y);
+  if (maxX <= r.minX || minX >= r.maxX || maxY <= r.minY || minY >= r.maxY) return 0;
+  const overlapX = Math.min(maxX, r.maxX) - Math.max(minX, r.minX);
+  const overlapY = Math.min(maxY, r.maxY) - Math.max(minY, r.minY);
+  return Math.max(overlapX, overlapY, 1);
+}
+
+function scoreOrthogonalCandidate(pts: WorldPoint[], obstacles: ObstacleBox[]): number {
+  let len = 0;
+  let hits = 0;
+  // Skip first (pin->stub) and last (stub->pin) short segments when testing body collisions
+  const checkStart = pts.length > 3 ? 1 : 0;
+  const checkEnd = pts.length > 3 ? pts.length - 2 : pts.length - 1;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    len += Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+    if (i >= checkStart && i < checkEnd) {
+      for (const box of obstacles) {
+        const overlap = segmentIntersectsRect(a, b, box);
+        if (overlap > 0) hits += 8000 + overlap * 40;
+      }
+    }
+  }
+  return hits + len * 0.4 + pts.length * 14;
+}
+
 function buildOrthogonalPoints(
   a: WorldPoint,
   b: WorldPoint,
   wireId: string,
   waypoints?: WorldPoint[],
+  normalA?: WorldPoint,
+  normalB?: WorldPoint,
+  obstacles: ObstacleBox[] = [],
 ): WorldPoint[] {
   if (waypoints && waypoints.length > 0) {
     const out: WorldPoint[] = [a];
@@ -172,18 +246,85 @@ function buildOrthogonalPoints(
     return out;
   }
 
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  if (Math.abs(dx) < 2 || Math.abs(dy) < 2) {
-    return [a, b];
-  }
+  const dist = Math.hypot(b.x - a.x, b.y - a.y);
+  const stubLen = dist < 44 ? Math.max(6, dist * 0.25) : 18;
+  const a1 = normalA ? { x: snap(a.x + normalA.x * stubLen, 5), y: snap(a.y + normalA.y * stubLen, 5) } : a;
+  const b1 = normalB ? { x: snap(b.x + normalB.x * stubLen, 5), y: snap(b.y + normalB.y * stubLen, 5) } : b;
+
   const lane = hashOffset(wireId);
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    const midX = snap(a.x + dx / 2 + lane, 5);
-    return [a, { x: midX, y: a.y }, { x: midX, y: b.y }, b];
+  const dx = b1.x - a1.x;
+  const dy = b1.y - a1.y;
+  const midX = snap(a1.x + dx / 2 + lane, 5);
+  const midY = snap(a1.y + dy / 2 + lane, 5);
+
+  const candidates: WorldPoint[][] = [
+    [a, a1, { x: b1.x, y: a1.y }, b1, b],
+    [a, a1, { x: a1.x, y: b1.y }, b1, b],
+    [a, a1, { x: midX, y: a1.y }, { x: midX, y: b1.y }, b1, b],
+    [a, a1, { x: a1.x, y: midY }, { x: b1.x, y: midY }, b1, b],
+  ];
+
+  if (obstacles.length > 0) {
+    let minTop = Infinity;
+    let maxBot = -Infinity;
+    let minLeft = Infinity;
+    let maxRight = -Infinity;
+    for (const o of obstacles) {
+      minTop = Math.min(minTop, o.minY);
+      maxBot = Math.max(maxBot, o.maxY);
+      minLeft = Math.min(minLeft, o.minX);
+      maxRight = Math.max(maxRight, o.maxX);
+    }
+    if (Number.isFinite(minTop)) {
+      const topY = snap(minTop - 16 - Math.abs(lane), 5);
+      const botY = snap(maxBot + 16 + Math.abs(lane), 5);
+      const leftX = snap(minLeft - 16 - Math.abs(lane), 5);
+      const rightX = snap(maxRight + 16 + Math.abs(lane), 5);
+      candidates.push(
+        [a, a1, { x: a1.x, y: topY }, { x: b1.x, y: topY }, b1, b],
+        [a, a1, { x: a1.x, y: botY }, { x: b1.x, y: botY }, b1, b],
+        [a, a1, { x: leftX, y: a1.y }, { x: leftX, y: b1.y }, b1, b],
+        [a, a1, { x: rightX, y: a1.y }, { x: rightX, y: b1.y }, b1, b],
+      );
+
+      // Find clear horizontal & vertical inter-component gutters near endpoints
+      const gutterXs = [snap((a1.x + b1.x) / 2 + lane, 5)];
+      const gutterYs = [snap((a1.y + b1.y) / 2 + lane, 5)];
+      const xsSorted = [...obstacles].sort((p, q) => p.minX - q.minX);
+      for (let i = 0; i < xsSorted.length - 1; i++) {
+        const gap = xsSorted[i + 1].minX - xsSorted[i].maxX;
+        if (gap >= 16) gutterXs.push(snap(xsSorted[i].maxX + gap / 2 + lane * 0.4, 5));
+      }
+      const ysSorted = [...obstacles].sort((p, q) => p.minY - q.minY);
+      for (let i = 0; i < ysSorted.length - 1; i++) {
+        const gap = ysSorted[i + 1].minY - ysSorted[i].maxY;
+        if (gap >= 16) gutterYs.push(snap(ysSorted[i].maxY + gap / 2 + lane * 0.4, 5));
+      }
+
+      for (const gx of gutterXs.slice(0, 4)) {
+        candidates.push([a, a1, { x: gx, y: a1.y }, { x: gx, y: b1.y }, b1, b]);
+        candidates.push([a, a1, { x: a1.x, y: topY }, { x: gx, y: topY }, { x: gx, y: b1.y }, b1, b]);
+        candidates.push([a, a1, { x: a1.x, y: botY }, { x: gx, y: botY }, { x: gx, y: b1.y }, b1, b]);
+        for (const gy of gutterYs.slice(0, 4)) {
+          candidates.push([a, a1, { x: a1.x, y: gy }, { x: gx, y: gy }, { x: gx, y: b1.y }, b1, b]);
+          candidates.push([a, a1, { x: gx, y: a1.y }, { x: gx, y: gy }, { x: b1.x, y: gy }, b1, b]);
+          candidates.push([a, a1, { x: a1.x, y: topY }, { x: gx, y: topY }, { x: gx, y: gy }, { x: b1.x, y: gy }, b1, b]);
+          candidates.push([a, a1, { x: a1.x, y: botY }, { x: gx, y: botY }, { x: gx, y: gy }, { x: b1.x, y: gy }, b1, b]);
+        }
+      }
+    }
   }
-  const midY = snap(a.y + dy / 2 + lane, 5);
-  return [a, { x: a.x, y: midY }, { x: b.x, y: midY }, b];
+
+  let best = candidates[0];
+  let bestScore = Infinity;
+  for (const cand of candidates) {
+    const sc = scoreOrthogonalCandidate(cand, obstacles);
+    if (sc < bestScore) {
+      bestScore = sc;
+      best = cand;
+    }
+  }
+  return best;
 }
 
 function getPolylineMidpoint(pts: WorldPoint[]): WorldPoint {
@@ -258,6 +399,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   onUpdateWireWaypoints,
   onSetPartAttrs,
   onDmmProbeSelect,
+  onQuickProbeLogic,
+  onQuickProbeScope,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -297,6 +440,12 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const [mouseWorld, setMouseWorld] = useState<WorldPoint>({ x: 0, y: 0 });
   const [hoveredPin, setHoveredPin] = useState<{ partId: string; pin: PinDefinition } | null>(null);
   const [dmmNextSlot, setDmmNextSlot] = useState<'red' | 'black'>('red');
+  const [pinContextMenu, setPinContextMenu] = useState<{
+    x: number;
+    y: number;
+    endpoint: WireEndpoint;
+    label: string;
+  } | null>(null);
 
   const clientToWorld = useCallback(
     (clientX: number, clientY: number): WorldPoint => {
@@ -310,15 +459,35 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     [cam],
   );
 
-  // Lookup pin world coordinates and electrical node memberships
-  const { pinWorldMap, endpointNetMap, partHasErcMap } = useMemo(() => {
-    const pMap = new Map<string, { point: WorldPoint; pin: PinDefinition; def: ComponentDefinition; part: PlacedComponent }>();
+  // Lookup pin world coordinates, obstacle bounding boxes, and electrical node memberships
+  const { pinWorldMap, obstacleBoxes, endpointNetMap, partHasErcMap } = useMemo(() => {
+    const pMap = new Map<
+      string,
+      {
+        point: WorldPoint;
+        normal: WorldPoint;
+        pin: PinDefinition;
+        def: ComponentDefinition;
+        part: PlacedComponent;
+      }
+    >();
+    const boxes: ObstacleBox[] = [];
     for (const part of parts) {
       const def = CATALOG_MAP[part.type];
       if (!def) continue;
+      const b = getPartBounds(part, def);
+      // Inflate slightly so wires steer cleanly outside display/IC housings
+      boxes.push({
+        partId: part.id,
+        minX: b.minX + 4,
+        minY: b.minY + 4,
+        maxX: b.maxX - 4,
+        maxY: b.maxY - 4,
+      });
       for (const pin of def.pins) {
         pMap.set(`${part.id}:${pin.id}`, {
           point: getPinWorldPos(part, def, pin),
+          normal: getPinOutwardNormal(part, def, pin),
           pin,
           def,
           part,
@@ -348,7 +517,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       }
     }
 
-    return { pinWorldMap: pMap, endpointNetMap: nMap, partHasErcMap: eMap };
+    return { pinWorldMap: pMap, obstacleBoxes: boxes, endpointNetMap: nMap, partHasErcMap: eMap };
   }, [parts, snapshot]);
 
   const userAdjustedCamRef = useRef(false);
@@ -442,7 +611,9 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       if (e.code === 'Space') {
         setSpacePressed(true);
       } else if (e.key === 'Escape') {
-        if (wiringFrom) {
+        if (pinContextMenu) {
+          setPinContextMenu(null);
+        } else if (wiringFrom) {
           setWiringFrom(null);
           setWiringWaypoints([]);
         } else {
@@ -552,6 +723,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       return;
     }
 
+    if (panRef.current) return;
+    setPinContextMenu(null);
     // Start pan from empty canvas drag + deselect
     onSelectPart(null);
     onSelectWire(null);
@@ -678,28 +851,42 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     };
   }, [hoveredPin, pinWorldMap, endpointNetMap, snapshot]);
 
-  // Precompute rendered wires geometry
+  // Precompute rendered wires geometry with obstacle-aware routing
   const wireGeometries = useMemo(() => {
     return wires
       .map((wire) => {
-        const a = pinWorldMap.get(endpointKey(wire.from))?.point;
-        const b = pinWorldMap.get(endpointKey(wire.to))?.point;
-        if (!a || !b) return null;
-        const pts = buildOrthogonalPoints(a, b, wire.id, wire.waypoints);
+        const infoA = pinWorldMap.get(endpointKey(wire.from));
+        const infoB = pinWorldMap.get(endpointKey(wire.to));
+        if (!infoA || !infoB) return null;
+        const pts = buildOrthogonalPoints(
+          infoA.point,
+          infoB.point,
+          wire.id,
+          wire.waypoints,
+          infoA.normal,
+          infoB.normal,
+          obstacleBoxes,
+        );
         const pathD = buildRoundedPolylinePath(pts, 6);
         const mid = getPolylineMidpoint(pts);
         const net = endpointNetMap.get(endpointKey(wire.from));
         return { wire, pts, pathD, mid, net };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [wires, pinWorldMap, endpointNetMap]);
+  }, [wires, pinWorldMap, obstacleBoxes, endpointNetMap]);
 
   // Live rubber-band path while routing a new wire
   const liveWirePath = useMemo(() => {
     if (!wiringFrom) return null;
-    const startPt = pinWorldMap.get(endpointKey(wiringFrom))?.point;
-    if (!startPt) return null;
-    const pts = buildOrthogonalPoints(startPt, mouseWorld, 'preview', wiringWaypoints);
+    const startInfo = pinWorldMap.get(endpointKey(wiringFrom));
+    if (!startInfo) return null;
+    const pts = buildOrthogonalPoints(
+      startInfo.point,
+      mouseWorld,
+      'preview',
+      wiringWaypoints,
+      startInfo.normal,
+    );
     return buildRoundedPolylinePath(pts, 6);
   }, [wiringFrom, wiringWaypoints, mouseWorld, pinWorldMap]);
 
@@ -822,6 +1009,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   part={part}
                   def={def}
                   visual={visual}
+                  mcuPinStates={snapshot?.mcuTelemetry.get(part.id)?.pinStates}
                   selected={selected}
                   onInteractiveDown={(p, patch) => onSetPartAttrs(p.id, patch)}
                   onInteractiveUp={(p, patch) => onSetPartAttrs(p.id, patch)}
@@ -911,6 +1099,17 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                         style={{ cursor: 'crosshair' }}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => handlePinClick(e, part.id, pin)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const rect = containerRef.current?.getBoundingClientRect();
+                          setPinContextMenu({
+                            x: Math.min((rect?.width ?? 600) - 210, Math.max(8, e.clientX - (rect?.left ?? 0))),
+                            y: Math.min((rect?.height ?? 500) - 180, Math.max(8, e.clientY - (rect?.top ?? 0))),
+                            endpoint: { partId: part.id, pinId: pin.id },
+                            label: `${part.id}:${pin.name}`,
+                          });
+                        }}
                         onPointerEnter={() => setHoveredPin({ partId: part.id, pin })}
                         onPointerLeave={() =>
                           setHoveredPin((prev) =>
@@ -967,6 +1166,17 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                       style={{ cursor: 'crosshair' }}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => handlePinClick(e, part.id, pin)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const rect = containerRef.current?.getBoundingClientRect();
+                        setPinContextMenu({
+                          x: Math.min((rect?.width ?? 600) - 210, Math.max(8, e.clientX - (rect?.left ?? 0))),
+                          y: Math.min((rect?.height ?? 500) - 180, Math.max(8, e.clientY - (rect?.top ?? 0))),
+                          endpoint: { partId: part.id, pinId: pin.id },
+                          label: `${part.id}:${pin.name}`,
+                        });
+                      }}
                       onPointerEnter={() => setHoveredPin({ partId: part.id, pin })}
                       onPointerLeave={() =>
                         setHoveredPin((prev) =>
@@ -1275,6 +1485,88 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
               </strong>
             </span>
           )}
+        </div>
+      )}
+
+      {/* Right-Click Pin Quick-Probe Context Menu */}
+      {pinContextMenu && (
+        <div
+          className="wb-pin-ctx-menu"
+          style={{ left: pinContextMenu.x, top: pinContextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <div className="wb-pin-ctx-title">
+            <span>{pinContextMenu.label}</span>
+            <button type="button" className="wb-mini-btn" onClick={() => setPinContextMenu(null)}>x</button>
+          </div>
+          {onQuickProbeLogic && (
+            <div className="wb-pin-ctx-section">
+              <div className="wb-pin-ctx-label">Logic Analyzer</div>
+              <div className="wb-pin-ctx-grid">
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    className="wb-mini-btn"
+                    onClick={() => {
+                      onQuickProbeLogic(ch, pinContextMenu.endpoint);
+                      setPinContextMenu(null);
+                    }}
+                  >
+                    D{ch}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {onQuickProbeScope && (
+            <div className="wb-pin-ctx-section">
+              <div className="wb-pin-ctx-label">Oscilloscope</div>
+              <div className="wb-pin-ctx-row">
+                {[0, 1, 2, 3].map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    className="wb-mini-btn"
+                    onClick={() => {
+                      onQuickProbeScope(ch, pinContextMenu.endpoint);
+                      setPinContextMenu(null);
+                    }}
+                  >
+                    CH{ch + 1}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="wb-pin-ctx-section">
+            <div className="wb-pin-ctx-label">Multimeter (DMM)</div>
+            <div className="wb-pin-ctx-row">
+              <button
+                type="button"
+                className="wb-mini-btn"
+                style={{ color: '#ef4444' }}
+                onClick={() => {
+                  onDmmProbeSelect('red', pinContextMenu.endpoint);
+                  setPinContextMenu(null);
+                }}
+              >
+                Red (+)
+              </button>
+              <button
+                type="button"
+                className="wb-mini-btn"
+                style={{ color: '#94a3b8' }}
+                onClick={() => {
+                  onDmmProbeSelect('black', pinContextMenu.endpoint);
+                  setPinContextMenu(null);
+                }}
+              >
+                Black (-)
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

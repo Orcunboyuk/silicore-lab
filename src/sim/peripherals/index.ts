@@ -21,7 +21,7 @@ export interface McuBusHooks {
   i2cWriteByte(addr: number, byte: number): boolean;
   i2cEndTransmission(addr: number): boolean;
   i2cRequestFrom(addr: number, len: number): number[];
-  i2cScan(): number[];
+  i2cScan(record?: boolean): number[];
   spiTransfer(csPin: string, byte: number): number;
   oneWireReset(pin: string): boolean;
   oneWireTransfer(pin: string, txBytes: number[], rxLen: number): number[];
@@ -32,6 +32,14 @@ export interface McuBusHooks {
   neoPixelShow(pin: string, grbBytes: Uint8Array): void;
   toneChange(pin: string, freqHz: number, active: boolean): void;
   servoWrite(pin: string, angleOrUs: number): void;
+  tm1637Show?(clkPin: string, dioPin: string, value: number, colon?: boolean): void;
+  stepperStep?(pin: string, steps: number): void;
+  keypadRead?(): string;
+  rfidRead?(): { present: boolean; uid: number[] };
+  gpsRead?(): { fix: boolean; lat: number; lng: number; alt: number; speedKmh: number; sats: number };
+  ds18b20Read?(pin: string): number;
+  sdWrite?(filename: string, content: string, append?: boolean): void;
+  sdRead?(filename: string): string | null;
   loraSend?(freqHz: number, sf: number, bwHz: number, payload: Uint8Array): void;
   loraAvailable?(): number;
   loraRead?(): { payload: Uint8Array; rssi: number; snr: number } | null;
@@ -71,6 +79,7 @@ export class PeripheralCoordinator {
   readonly actuators: ActuatorBank;
   readonly neopixels = new Map<string, NeoPixelStrip>();
   readonly sevenSegments = new Map<string, SevenSegmentDisplay>();
+  readonly sdFiles = new Map<string, string>();
 
   private lastTickNs = 0;
 
@@ -112,6 +121,7 @@ export class PeripheralCoordinator {
   }
 
   rebuild(): void {
+    this.sdFiles.clear();
     for (const r of this.i2cRouters.values()) r.rebuild();
     for (const r of this.spiRouters.values()) r.rebuild();
     this.uart.rebuild();
@@ -204,8 +214,8 @@ export class PeripheralCoordinator {
       i2cRequestFrom(addr: number, len: number) {
         return i2c?.requestFrom(addr, len) ?? [];
       },
-      i2cScan() {
-        return i2c?.scan() ?? [];
+      i2cScan(record = false) {
+        return i2c?.scan(record) ?? [];
       },
       spiTransfer(csPin: string, byte: number) {
         return spi?.spiTransfer(csPin, byte) ?? 0;
@@ -336,6 +346,114 @@ export class PeripheralCoordinator {
         }
         void pin;
       },
+      tm1637Show(clkPin: string, _dioPin: string, value: number, _colon = false) {
+        let targetId: string | undefined;
+        const mcuNet = coord.env.netlist.netOf(mcuId, clkPin);
+        if (mcuNet) {
+          for (const part of coord.env.components) {
+            if (part.type.toLowerCase() !== 'tm1637') continue;
+            if (coord.env.netlist.netOf(part.id, 'CLK') === mcuNet) {
+              targetId = part.id;
+              break;
+            }
+          }
+        }
+        if (!targetId) {
+          const disp = coord.env.components.find((p) => p.type.toLowerCase() === 'tm1637' || p.type.toLowerCase().startsWith('seven-seg'));
+          if (disp) targetId = disp.id;
+        }
+        if (targetId) {
+          coord.sevenSegments.get(targetId)?.setNumber(value);
+        }
+      },
+      stepperStep(pin: string, steps: number) {
+        let targetId: string | undefined;
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        if (mcuNet) {
+          for (const part of coord.env.components) {
+            const pt = part.type.toLowerCase();
+            if (!(pt.includes('stepper') || pt.includes('28byj') || pt.includes('a4988'))) continue;
+            for (const pName of ['STEP', 'IN1', 'IN2', 'DIR']) {
+              if (coord.env.netlist.netOf(part.id, pName) === mcuNet) {
+                targetId = part.id;
+                break;
+              }
+            }
+            if (targetId) break;
+          }
+        }
+        if (!targetId) {
+          const st = coord.env.components.find((p) => p.type.toLowerCase().includes('stepper') || p.type.toLowerCase().includes('28byj'));
+          if (st) targetId = st.id;
+        }
+        if (targetId) coord.actuators.steppers.step(targetId, steps);
+      },
+      keypadRead() {
+        for (const part of coord.env.components) {
+          if (!part.type.toLowerCase().includes('keypad')) continue;
+          const k = typeof part.attrs.pressedKey === 'string' && part.attrs.pressedKey.length > 0
+            ? part.attrs.pressedKey
+            : typeof part.attrs.key === 'string' && part.attrs.key.length > 0
+              ? part.attrs.key
+              : '';
+          if (k) {
+            part.attrs.pressedKey = '';
+            part.attrs.key = '';
+            return k[0];
+          }
+        }
+        return '';
+      },
+      rfidRead() {
+        for (const part of coord.env.components) {
+          const pt = part.type.toLowerCase();
+          if (!(pt.includes('mfrc522') || pt.includes('rfid'))) continue;
+          const present = Boolean(part.attrs.cardPresent);
+          const rawUid = String(part.attrs.uid ?? 'DE AD BE EF').trim();
+          const bytes = rawUid
+            .split(/[\s,:-]+/)
+            .map((h) => parseInt(h, 16))
+            .filter((n) => Number.isFinite(n));
+          return { present, uid: bytes.length >= 4 ? bytes.slice(0, 7) : [0xde, 0xad, 0xbe, 0xef] };
+        }
+        return { present: false, uid: [0xde, 0xad, 0xbe, 0xef] };
+      },
+      gpsRead() {
+        for (const part of coord.env.components) {
+          const pt = part.type.toLowerCase();
+          if (!(pt.includes('gps') || pt.includes('neo6'))) continue;
+          const lat = Number(part.attrs.latitude ?? part.attrs.lat ?? 41.0082);
+          const lng = Number(part.attrs.longitude ?? part.attrs.lng ?? 28.9784);
+          const alt = Number(part.attrs.altitude ?? part.attrs.alt ?? 42);
+          const speedKmh = Number(part.attrs.speedKnots ?? 0) * 1.852;
+          return { fix: part.attrs.fix !== false, lat, lng, alt, speedKmh, sats: 8 };
+        }
+        return { fix: false, lat: 0, lng: 0, alt: 0, speedKmh: 0, sats: 0 };
+      },
+      ds18b20Read(pin: string) {
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        for (const part of coord.env.components) {
+          if (!part.type.toLowerCase().includes('ds18b20')) continue;
+          const dNet = coord.env.netlist.netOf(part.id, 'DQ');
+          if (!mcuNet || !dNet || dNet === mcuNet) {
+            return Number(part.attrs.temperature ?? coord.env.ambientTempC());
+          }
+        }
+        return coord.env.ambientTempC();
+      },
+      sdWrite(filename: string, content: string, append = true) {
+        const key = String(filename || '/log.txt').replace(/^\/+/, '');
+        const hasSd = coord.env.components.some((p) => p.type.toLowerCase().includes('microsd') || p.type.toLowerCase().includes('sd'));
+        if (!hasSd) return;
+        const prev = append ? (coord.sdFiles.get(key) ?? '') : '';
+        const next = prev + content;
+        // Cap log size per virtual file at 32 KB
+        coord.sdFiles.set(key, next.length > 32768 ? next.slice(next.length - 32768) : next);
+      },
+      sdRead(filename: string) {
+        const key = String(filename || '/log.txt').replace(/^\/+/, '');
+        return coord.sdFiles.get(key) ?? null;
+      },
       // Virtual comms
       loraSend(freqHz: number, sf: number, bwHz: number, payload: Uint8Array) {
         coord.fabric.loraSend(mcuId, freqHz, sf, bwHz, payload);
@@ -399,6 +517,14 @@ export class PeripheralCoordinator {
 
   packets(): VirtualPacketEvent[] {
     return this.fabric.allPackets();
+  }
+
+  listSdFiles(): Array<{ name: string; content: string; size: number }> {
+    const out: Array<{ name: string; content: string; size: number }> = [];
+    for (const [name, content] of this.sdFiles) {
+      out.push({ name, content, size: content.length });
+    }
+    return out;
   }
 
   // expose i2c router helpers

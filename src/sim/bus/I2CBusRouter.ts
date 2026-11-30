@@ -1506,12 +1506,12 @@ export class I2CBusRouter {
     return out;
   }
 
-  scan(): number[] {
+  scan(record = false): number[] {
     const found: number[] = [];
     for (let address = 0x08; address <= 0x77; address += 1) {
       if (this.resolve(address)) found.push(address);
     }
-    if (found.length > 0) {
+    if (record && found.length > 0) {
       const now = this.env.nowNs();
       this.env.recorder.recordFrame({
         protocol: 'I2C',

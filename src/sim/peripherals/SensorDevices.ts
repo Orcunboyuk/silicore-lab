@@ -717,7 +717,9 @@ export class SensorBank {
         };
       }
       case 'rotary-encoder': {
-        const step = this.encoders.get(part.id) ?? 0;
+        const step = Number.isFinite(Number(attrs.steps))
+          ? Math.trunc(Number(attrs.steps))
+          : (this.encoders.get(part.id) ?? 0);
         const q = quadraturePhase(step);
         return {
           ...base,

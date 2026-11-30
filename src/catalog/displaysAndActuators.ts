@@ -149,13 +149,21 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
   mk('relay-4ch', 'Relay 4-Channel', 'Relay 4ch', 'actuator', 160, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 90, 0, 'gpio'), pin('IN3','IN3', 110, 0, 'gpio'), pin('IN4','IN4', 130, 0, 'gpio')], [], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 280 }),
 
   // Comms
-  mk('gps-neo6m', 'NEO-6M GPS', 'GPS', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TX','TX', 80, 0, 'uart_tx'), pin('RX','RX', 110, 0, 'uart_rx'), pin('PPS','PPS', 20, 80, 'gpio')], [], ['comm', 'gps', 'uart'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 45, baudRate: 9600 }),
+  mk('gps-neo6m', 'NEO-6M GPS', 'GPS', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TX','TX', 80, 0, 'uart_tx'), pin('RX','RX', 110, 0, 'uart_rx'), pin('PPS','PPS', 20, 80, 'gpio')], [
+    { key: 'fix', labelTr: 'Uydu Kilidi (Fix)', labelEn: 'GPS Fix', kind: 'toggle', defaultValue: true },
+    { key: 'latitude', labelTr: 'Enlem', labelEn: 'Latitude', kind: 'slider', min: -90, max: 90, step: 0.01, defaultValue: 41.0082 },
+    { key: 'longitude', labelTr: 'Boylam', labelEn: 'Longitude', kind: 'slider', min: -180, max: 180, step: 0.01, defaultValue: 28.9784 },
+    { key: 'altitude', labelTr: 'İrtifa (m)', labelEn: 'Altitude (m)', kind: 'slider', min: 0, max: 5000, step: 10, defaultValue: 42 },
+  ], ['comm', 'gps', 'uart'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 45, baudRate: 9600 }),
 
   mk('hc05-bluetooth', 'HC-05 Bluetooth', 'HC-05', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('STATE','STATE', 20, 80, 'gpio'), pin('EN','EN', 50, 80, 'gpio')], [], ['comm', 'bluetooth', 'uart'], { nominalVoltage: 3.3, maxVoltage: 6, typicalCurrentMa: 40, baudRate: 9600 }),
 
   mk('sim800l', 'SIM800L GSM', 'SIM800L', 'comm', 120, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('RST','RST', 20, 90, 'gpio')], [], ['comm', 'gsm', 'uart'], { nominalVoltage: 4.0, maxVoltage: 4.4, typicalCurrentMa: 2000, baudRate: 9600 }),
 
-  mk('mfrc522-rfid', 'MFRC522 RFID', 'MFRC522', 'comm', 140, 100, [pin('3V3','3V3', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('RST','RST', 80, 0, 'gpio'), pin('SDA','SDA', 110, 0, 'spi_cs'), pin('SCK','SCK', 20, 100, 'spi_sck'), pin('MOSI','MOSI', 50, 100, 'spi_mosi'), pin('MISO','MISO', 80, 100, 'spi_miso'), pin('IRQ','IRQ', 110, 100, 'gpio')], [], ['comm', 'rfid', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.3, typicalCurrentMa: 26, spiMode: 0 }),
+  mk('mfrc522-rfid', 'MFRC522 RFID', 'MFRC522', 'comm', 140, 100, [pin('3V3','3V3', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('RST','RST', 80, 0, 'gpio'), pin('SDA','SDA', 110, 0, 'spi_cs'), pin('SCK','SCK', 20, 100, 'spi_sck'), pin('MOSI','MOSI', 50, 100, 'spi_mosi'), pin('MISO','MISO', 80, 100, 'spi_miso'), pin('IRQ','IRQ', 110, 100, 'gpio')], [
+    { key: 'cardPresent', labelTr: 'Kart Yakın', labelEn: 'Card Present', kind: 'toggle', defaultValue: false },
+    { key: 'uid', labelTr: 'Kart UID', labelEn: 'Card UID', kind: 'select', defaultValue: 'DE AD BE EF', options: [{ value: 'DE AD BE EF', label: 'DE AD BE EF' }, { value: 'A1 B2 C3 D4', label: 'A1 B2 C3 D4' }, { value: '04 52 A9 1C', label: '04 52 A9 1C' }] },
+  ], ['comm', 'rfid', 'spi'], { nominalVoltage: 3.3, maxVoltage: 3.3, typicalCurrentMa: 26, spiMode: 0 }),
 
   mk('microsd-card', 'MicroSD Card Module', 'MicroSD', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('CS','CS', 80, 0, 'spi_cs'), pin('SCK','SCK', 110, 0, 'spi_sck'), pin('MOSI','MOSI', 20, 80, 'spi_mosi'), pin('MISO','MISO', 50, 80, 'spi_miso')], [], ['comm', 'sd', 'spi'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 100, spiMode: 0 }),
 

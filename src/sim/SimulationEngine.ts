@@ -108,16 +108,13 @@ export class SimulationEngine {
   public setPartAttrs(partId: string, attrs: Record<string, string | number | boolean>): void {
     const idx = this.parts.findIndex((p) => p.id === partId);
     if (idx < 0) return;
-    this.parts[idx] = {
-      ...this.parts[idx],
-      attrs: { ...this.parts[idx].attrs, ...attrs },
-    };
+    Object.assign(this.parts[idx].attrs, attrs);
     if (this.peripherals) {
       const comp = this.peripherals.env.components.find((c) => c.id === partId);
-      if (comp) {
-        comp.attrs = { ...this.parts[idx].attrs };
+      if (comp && comp !== this.parts[idx]) {
+        Object.assign(comp.attrs, attrs);
       }
-      this.peripherals.rebuild();
+      this.peripherals.sensors.update(this.simTimeNs, 0);
     }
     this.solveOneElectricalSlice(1e-4);
   }
@@ -220,6 +217,7 @@ export class SimulationEngine {
       this.totalPowerMw = solved.totalPowerMw;
 
       if (this.peripherals) {
+        this.detectStepperStepPulses(solved.pinVoltages);
         this.peripherals.updateNodes(solved.nodes);
         this.peripherals.tick(sliceNs);
       }
@@ -250,7 +248,7 @@ export class SimulationEngine {
       const tel = mcu.getTelemetry();
       if (this.peripherals) {
         const i2c = this.peripherals.i2c(id);
-        if (i2c) tel.i2cScanAddrs = i2c.scan();
+        if (i2c) tel.i2cScanAddrs = i2c.scan(false);
       }
       mcuTelemetry.set(id, tel);
     }
@@ -276,10 +274,30 @@ export class SimulationEngine {
       totalPowerMw: this.totalPowerMw,
       totalCurrentMa: this.totalCurrentMa,
       compileDiagnostics: [...this.compileDiagnostics],
+      sdFiles: this.peripherals ? this.peripherals.listSdFiles() : [],
     };
   }
 
+  private lastStepperStepPin = new Map<string, boolean>();
+
+  private detectStepperStepPulses(pinVoltages: Map<string, number>): void {
+    if (!this.peripherals) return;
+    for (const part of this.parts) {
+      if (!part.type.includes('stepper-nema17')) continue;
+      const stepV = pinVoltages.get(pinKey(part.id, 'STEP')) ?? 0;
+      const dirV = pinVoltages.get(pinKey(part.id, 'DIR')) ?? 0;
+      const enV = pinVoltages.get(pinKey(part.id, 'ENABLE')) ?? 0;
+      const high = stepV > 2.0;
+      const prev = this.lastStepperStepPin.get(part.id) ?? false;
+      this.lastStepperStepPin.set(part.id, high);
+      if (!prev && high && enV < 2.0) {
+        this.peripherals.actuators.steppers.step(part.id, dirV > 1.5 ? 1 : -1);
+      }
+    }
+  }
+
   private resetInternalState(): void {
+    this.lastStepperStepPin.clear();
     this.simTimeNs = 0;
     this.sampleCounter = 0;
     this.serialLines = [];

@@ -175,8 +175,8 @@ export function resolvePin(
 }
 
 export const PIN_CANDIDATES = {
-  sda: ['SDA', 'sda', 'SDA1', 'SDI', 'DATA', 'D', 'A4'],
-  scl: ['SCL', 'scl', 'SCL1', 'SCK', 'CLK', 'C', 'A5'],
+  sda: ['SDA', 'sda', 'SDA1', 'SDI', 'DATA', 'D', 'A4', 'GPIO21', 'GP0', 'GP4', 'D20', 'PB7'],
+  scl: ['SCL', 'scl', 'SCL1', 'SCK', 'CLK', 'C', 'A5', 'GPIO22', 'GP1', 'GP5', 'D21', 'PB6'],
   vcc: ['VCC', 'vcc', 'VDD', '3V3', '5V', 'VIN', 'PWR', 'V+', 'VCC_1'],
   gnd: ['GND', 'gnd', 'VSS', '0V', 'GND_1'],
   mosi: ['MOSI', 'mosi', 'SDI', 'DIN', 'DATA', 'COPI', 'SDA', 'DI'],

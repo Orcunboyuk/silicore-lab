@@ -30,7 +30,7 @@ export interface McuBusHooks {
   i2cWriteByte(addr: number, byte: number): boolean;
   i2cEndTransmission(addr: number): boolean;
   i2cRequestFrom(addr: number, len: number): number[];
-  i2cScan(): number[];
+  i2cScan(record?: boolean): number[];
 
   /* ---- SPI master ---- */
   spiTransfer(csPin: string, byte: number): number;
@@ -50,6 +50,16 @@ export interface McuBusHooks {
   neoPixelShow(pin: string, grbBytes: Uint8Array): void;
   toneChange(pin: string, freqHz: number, active: boolean): void;
   servoWrite(pin: string, angleOrUs: number): void;
+
+  /* ---- Peripherals & Storage extensions ---- */
+  tm1637Show?(clkPin: string, dioPin: string, value: number, colon?: boolean): void;
+  stepperStep?(pin: string, steps: number): void;
+  keypadRead?(): string;
+  rfidRead?(): { present: boolean; uid: number[] };
+  gpsRead?(): { fix: boolean; lat: number; lng: number; alt: number; speedKmh: number; sats: number };
+  ds18b20Read?(pin: string): number;
+  sdWrite?(filename: string, content: string, append?: boolean): void;
+  sdRead?(filename: string): string | null;
 
   /* ---- Virtual Comms & Multi-MCU Fabric (LoRa / CAN / RS485 / ESP-NOW / MQTT) ---- */
   loraSend?(freqHz: number, sf: number, bwHz: number, payload: Uint8Array): void;

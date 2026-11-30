@@ -207,6 +207,7 @@ export interface SimStateSnapshot {
   totalPowerMw: number;
   totalCurrentMa: number;
   compileDiagnostics: CompileDiagnostic[];
+  sdFiles?: Array<{ name: string; content: string; size: number }>;
 }
 
 export interface AutoGraderAssertion {

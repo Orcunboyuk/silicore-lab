@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import type { ComponentDefinition } from '../../types/catalog';
-import type { ComponentRuntimeVisual, PlacedComponent } from '../../types/simulator';
+import type { ComponentRuntimeVisual, PinElectricalState, PlacedComponent } from '../../types/simulator';
 
 interface HardwareSvgProps {
   part: PlacedComponent;
   def: ComponentDefinition;
   visual?: ComponentRuntimeVisual;
+  mcuPinStates?: Record<string, PinElectricalState>;
   selected?: boolean;
   onInteractiveDown?: (part: PlacedComponent, patch: Record<string, string | number | boolean>) => void;
   onInteractiveUp?: (part: PlacedComponent, patch: Record<string, string | number | boolean>) => void;
@@ -57,6 +58,14 @@ const LED_HEX: Record<string, string> = {
   white: '#f8fafc',
   ir: '#a855f7',
 };
+
+function boostLedCssColor(color: string | undefined): string {
+  if (!color) return '#1e293b';
+  const m = color.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+  if (!m) return color;
+  const lift = (v: number) => (v <= 0 ? 0 : Math.min(255, Math.round(Math.pow(v / 255, 0.48) * 255)));
+  return `rgb(${lift(Number(m[1]))},${lift(Number(m[2]))},${lift(Number(m[3]))})`;
+}
 
 export const PixelBufferCanvas: React.FC<{
   pixels?: Uint8ClampedArray;
@@ -129,6 +138,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   part,
   def,
   visual,
+  mcuPinStates,
   onInteractiveDown,
   onInteractiveUp,
   onInteractiveToggle,
@@ -140,126 +150,301 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   // 1. BREADBOARD 400 / 830
   if (t.startsWith('breadboard')) {
     const cols = t.includes('830') ? 63 : 30;
+    const pitch = Math.max(6, Math.floor((w - 20) / cols));
+    const marks: number[] = [];
+    for (let c = 1; c <= cols; c += c === 1 ? 4 : 5) marks.push(c);
     return (
       <g>
-        <rect x={0} y={0} width={w} height={h} rx={4} fill="#e8e3d5" stroke="#b5af9e" strokeWidth={1.5} />
-        <line x1={12} y1={14} x2={w - 12} y2={14} stroke="#dc2626" strokeWidth={1.2} strokeOpacity={0.75} />
-        <line x1={12} y1={24} x2={w - 12} y2={24} stroke="#2563eb" strokeWidth={1.2} strokeOpacity={0.75} />
-        <line x1={12} y1={h - 24} x2={w - 12} y2={h - 24} stroke="#dc2626" strokeWidth={1.2} strokeOpacity={0.75} />
-        <line x1={12} y1={h - 14} x2={w - 12} y2={h - 14} stroke="#2563eb" strokeWidth={1.2} strokeOpacity={0.75} />
-        <rect x={8} y={h / 2 - 4} width={w - 16} height={8} rx={1} fill="#d6d0be" />
-        <text x={w / 2} y={h / 2 + 2.5} textAnchor="middle" fontSize={7} fill="#6b6556" fontFamily="var(--font-mono)">
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#efeadd" stroke="#b6ae9c" strokeWidth={1.5} />
+        <rect x={2} y={2} width={w - 4} height={h - 4} rx={3} fill="none" stroke="#d8d1bf" strokeWidth={0.8} />
+        {/* Top power bus lines */}
+        <line x1={10} y1={5} x2={w - 10} y2={5} stroke="#dc2626" strokeWidth={1.2} strokeOpacity={0.85} />
+        <line x1={10} y1={24} x2={w - 10} y2={24} stroke="#2563eb" strokeWidth={1.2} strokeOpacity={0.85} />
+        {/* Bottom power bus lines */}
+        <line x1={10} y1={h - 24} x2={w - 10} y2={h - 24} stroke="#dc2626" strokeWidth={1.2} strokeOpacity={0.85} />
+        <line x1={10} y1={h - 5} x2={w - 10} y2={h - 5} stroke="#2563eb" strokeWidth={1.2} strokeOpacity={0.85} />
+        <text x={5} y={8} fontSize={6.5} fontWeight="700" fill="#dc2626" fontFamily="var(--font-mono)">+</text>
+        <text x={5} y={h - 2} fontSize={7} fontWeight="700" fill="#2563eb" fontFamily="var(--font-mono)">-</text>
+        {/* Central DIP ravine */}
+        <rect x={8} y={h / 2 - 4} width={w - 16} height={8} rx={1} fill="#d7d0be" stroke="#c3bba8" strokeWidth={0.6} />
+        <text x={w / 2} y={h / 2 + 2.5} textAnchor="middle" fontSize={6.5} fill="#6b6456" fontFamily="var(--font-mono)">
           {cols * 10 + (t.includes('830') ? 200 : 100)} TIE-POINTS
         </text>
+        {/* Technical column markers */}
+        {marks.map((col) => {
+          const mx = 10 + (col - 1) * pitch;
+          return (
+            <text
+              key={col}
+              x={mx}
+              y={h / 2 + 12}
+              textAnchor="middle"
+              fontSize={5}
+              fill="#7c7565"
+              fontFamily="var(--font-mono)"
+            >
+              {col}
+            </text>
+          );
+        })}
       </g>
     );
   }
 
-  // 2. MCU BOARDS
+  // 2. MCU BOARDS (Vector Hardware Artwork preserving exact pin layouts)
   if (def.category === 'mcu') {
-    let pcbFill = '#0b6670';
-    let pcbStroke = '#198996';
-    let chipLabel = def.shortName;
+    let pcbFill = '#0d636e';
+    let pcbStroke = '#1e8a98';
+    const chipLabel = def.shortName;
     if (t.includes('nano') || t.includes('bluepill') || t.includes('pro')) {
-      pcbFill = '#0f3d7a';
-      pcbStroke = '#2b6cb0';
+      pcbFill = '#124182';
+      pcbStroke = '#2d6ec4';
     } else if (t.includes('esp') || t.includes('blackpill')) {
-      pcbFill = '#151921';
-      pcbStroke = '#364152';
+      pcbFill = '#181d26';
+      pcbStroke = '#3a4558';
     } else if (t.includes('pico') || t.includes('teensy')) {
-      pcbFill = '#0d5c38';
-      pcbStroke = '#1e8c58';
+      pcbFill = '#115e3d';
+      pcbStroke = '#209160';
     } else if (t.includes('attiny') || t.includes('mcs51')) {
-      pcbFill = '#1c1f26';
-      pcbStroke = '#475569';
+      pcbFill = '#1d2027';
+      pcbStroke = '#4b5563';
     }
 
     const isDipChip = t === 'attiny85' || t.includes('mcs51');
     const isEsp = t.includes('esp');
     const isPico = t.includes('pico');
-    const isUnoOrMega = t.includes('uno') || t.includes('mega') || t.includes('leonardo');
+    const isNano = t.includes('nano');
+    const isMega = t.includes('mega');
+    const isUno = t.includes('uno') || t.includes('leonardo');
+    const isBluepill = t.includes('bluepill');
+
+    const ledPinD13 = (mcuPinStates?.D13?.voltage ?? 0) > 1.8 || (mcuPinStates?.['13']?.voltage ?? 0) > 1.8;
+    const ledPinIo2 = (mcuPinStates?.GPIO2?.voltage ?? 0) > 1.8 || (mcuPinStates?.GP25?.voltage ?? 0) > 1.8 || (mcuPinStates?.PC13?.voltage ?? 0) > 1.8;
 
     return (
       <g>
-        <rect x={0} y={0} width={w} height={h} rx={isDipChip ? 3 : 6} fill={pcbFill} stroke={pcbStroke} strokeWidth={1.5} />
+        <rect x={0} y={0} width={w} height={h} rx={isDipChip ? 3 : 6} fill={pcbFill} stroke={pcbStroke} strokeWidth={1.6} />
+
+        {/* Subtle silkscreen border & mounting holes */}
         {!isDipChip && (
           <>
-            <circle cx={10} cy={10} r={3.2} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.4} />
-            <circle cx={w - 10} cy={10} r={3.2} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.4} />
-            <circle cx={10} cy={h - 10} r={3.2} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.4} />
-            <circle cx={w - 10} cy={h - 10} r={3.2} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.4} />
+            <rect x={6} y={6} width={w - 12} height={h - 12} rx={4} fill="none" stroke="#ffffff" strokeOpacity={0.14} strokeWidth={0.8} />
+            <circle cx={12} cy={14} r={3.4} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.5} />
+            <circle cx={w - 12} cy={14} r={3.4} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.5} />
+            <circle cx={12} cy={h - 14} r={3.4} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.5} />
+            <circle cx={w - 12} cy={h - 14} r={3.4} fill="#0b0f14" stroke="#d4af37" strokeWidth={1.5} />
           </>
         )}
 
-        {/* USB Connector */}
-        {isUnoOrMega && (
-          <g>
-            <rect x={-4} y={18} width={28} height={32} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1} />
-            <rect x={-4} y={h - 46} width={28} height={26} rx={2} fill="#111827" stroke="#475569" strokeWidth={1} />
-          </g>
-        )}
-        {(isPico || t.includes('nano') || isEsp || t.includes('stm32') || t.includes('teensy')) && (
-          <rect x={w / 2 - 14} y={-3} width={28} height={14} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1} />
+        {/* Female Header Strips on top & bottom for Uno / Mega */}
+        {(isUno || isMega) && (
+          <>
+            <rect x={14} y={0} width={Math.min(w - 28, 540)} height={17} rx={1.5} fill="#14171c" stroke="#334155" strokeWidth={0.8} />
+            <rect x={14} y={h - 17} width={Math.min(w - 28, 580)} height={17} rx={1.5} fill="#14171c" stroke="#334155" strokeWidth={0.8} />
+          </>
         )}
 
-        {/* ESP RF Shield & Meander Antenna */}
+        {/* ARDUINO UNO R3 Detailed Layout */}
+        {isUno && (
+          <g>
+            {/* USB Type-B Connector housing */}
+            <rect x={-8} y={32} width={54} height={44} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
+            <rect x={-4} y={37} width={44} height={34} rx={1} fill="#e2e8f0" />
+            <line x1={8} y1={42} x2={34} y2={42} stroke="#94a3b8" strokeWidth={1.2} />
+            <line x1={8} y1={66} x2={34} y2={66} stroke="#94a3b8" strokeWidth={1.2} />
+            {/* Black DC Barrel Jack */}
+            <rect x={-8} y={214} width={56} height={42} rx={2} fill="#11161d" stroke="#334155" strokeWidth={1.2} />
+            <circle cx={8} cy={235} r={7} fill="#05070a" stroke="#475569" strokeWidth={1} />
+            {/* ATmega16U2 QFP USB-Serial chip */}
+            <rect x={92} y={48} width={28} height={28} rx={2} fill="#11151c" stroke="#334155" strokeWidth={0.9} />
+            <circle cx={98} cy={54} r={1.8} fill="#64748b" />
+            {/* 16MHz HC-49S Crystal */}
+            <rect x={138} y={84} width={34} height={15} rx={7} fill="#d8dee9" stroke="#64748b" strokeWidth={1} />
+            {/* Voltage Regulator SOT-223 */}
+            <rect x={84} y={142} width={26} height={30} rx={2} fill="#11151c" stroke="#475569" strokeWidth={0.9} />
+            <rect x={80} y={147} width={6} height={20} fill="#cbd5e1" />
+            {/* ATmega328P DIP-28 IC & Silver Legs */}
+            <rect x={218} y={120} width={212} height={60} rx={2.5} fill="#12161e" stroke="#3b4758" strokeWidth={1.2} />
+            {Array.from({ length: 14 }, (_, i) => (
+              <g key={i}>
+                <rect x={228 + i * 14} y={114} width={6} height={6} fill="#cbd5e1" />
+                <rect x={228 + i * 14} y={180} width={6} height={6} fill="#cbd5e1" />
+              </g>
+            ))}
+            <path d="M218,142 A8,8 0 0,1 218,158 Z" fill="#090c10" stroke="#475569" strokeWidth={0.8} />
+            <text x={324} y={154} textAnchor="middle" fontSize={8.5} fontWeight="600" fill="#cbd5e1" fontFamily="var(--font-mono)">
+              ATMEGA328P-PU
+            </text>
+            {/* 2x3 Gold ICSP Header */}
+            <g transform="translate(534, 128)">
+              <rect x={-4} y={-4} width={28} height={42} rx={2} fill="#0e131a" stroke="#334155" strokeWidth={0.8} />
+              {[0, 1].map((c) =>
+                [0, 1, 2].map((r) => (
+                  <circle key={`${c}-${r}`} cx={4 + c * 12} cy={5 + r * 12} r={2.5} fill="#eab308" />
+                )),
+              )}
+            </g>
+            {/* Reset Button */}
+            <g transform="translate(56, 30)">
+              <rect x={0} y={0} width={22} height={22} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+              <circle cx={11} cy={11} r={5.5} fill="#dc2626" stroke="#991b1b" strokeWidth={0.8} />
+            </g>
+            {/* Status SMD LEDs: ON (green), L (amber/D13), TX, RX */}
+            <circle cx={496} cy={70} r={3.5} fill="#22c55e" stroke="#0b0f14" strokeWidth={0.7} />
+            <text x={505} y={73} fontSize={6.5} fill="#e2e8f0" fontFamily="var(--font-mono)">ON</text>
+            <circle cx={454} cy={70} r={3.5} fill={ledPinD13 ? '#f59e0b' : '#422006'} stroke="#0b0f14" strokeWidth={0.7} />
+            <text x={463} y={73} fontSize={6.5} fill="#e2e8f0" fontFamily="var(--font-mono)">L</text>
+            {/* Silkscreen Title */}
+            <text x={324} y={84} textAnchor="middle" fontSize={12} fontWeight="700" letterSpacing="1" fill="#f8fafc" fontFamily="var(--font-mono)">
+              SILICORE UNO R3
+            </text>
+          </g>
+        )}
+
+        {/* ARDUINO MEGA 2560 */}
+        {isMega && (
+          <g>
+            <rect x={-8} y={32} width={54} height={44} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
+            <rect x={-8} y={h - 86} width={56} height={42} rx={2} fill="#11161d" stroke="#334155" strokeWidth={1.2} />
+            {/* ATmega2560 TQFP-100 */}
+            <g transform={`translate(${w * 0.54}, ${h * 0.5})`}>
+              <rect x={-32} y={-32} width={64} height={64} rx={2} fill="#11151c" stroke="#3b4758" strokeWidth={1.2} />
+              <circle cx={-23} cy={-23} r={2} fill="#64748b" />
+              <text x={0} y={3} textAnchor="middle" fontSize={7.5} fontWeight="600" fill="#cbd5e1" fontFamily="var(--font-mono)">
+                ATMEGA2560
+              </text>
+            </g>
+            <circle cx={w - 42} cy={68} r={3.5} fill="#22c55e" />
+            <circle cx={w - 72} cy={68} r={3.5} fill={ledPinD13 ? '#f59e0b' : '#422006'} />
+            <text x={w * 0.54} y={76} textAnchor="middle" fontSize={11} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              MEGA 2560
+            </text>
+          </g>
+        )}
+
+        {/* ARDUINO NANO V3 */}
+        {isNano && (
+          <g>
+            <rect x={-6} y={h / 2 - 26} width={40} height={52} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
+            <g transform={`translate(${w * 0.5}, ${h * 0.5}) rotate(45)`}>
+              <rect x={-22} y={-22} width={44} height={44} rx={2} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
+              <circle cx={-15} cy={-15} r={1.8} fill="#64748b" />
+            </g>
+            <rect x={122} y={h / 2 - 12} width={22} height={24} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+            <circle cx={133} cy={h / 2} r={5} fill="#e2e8f0" stroke="#94a3b8" />
+            <circle cx={w - 48} cy={h / 2 - 22} r={3} fill="#22c55e" />
+            <circle cx={w - 48} cy={h / 2 + 22} r={3} fill={ledPinD13 ? '#f59e0b' : '#422006'} />
+            <text x={w * 0.5} y={h - 32} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              NANO V3
+            </text>
+          </g>
+        )}
+
+        {/* ESP32 / ESP8266 DEVKIT */}
         {isEsp && (
           <g>
-            <rect x={w / 2 - 28} y={14} width={56} height={46} rx={2} fill="#94a3b8" stroke="#64748b" strokeWidth={1} />
-            <text x={w / 2} y={39} textAnchor="middle" fontSize={7} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
-              RF MODULE
-            </text>
+            {/* Copper PCB Meander Wi-Fi Antenna in Keepout */}
+            <rect x={68} y={14} width={w - 136} height={58} rx={2} fill="#0e1218" stroke="#2d3748" strokeWidth={0.9} />
             <path
-              d={`M${w / 2 - 16},12 V5 H${w / 2 - 8} V12 H${w / 2} V5 H${w / 2 + 8} V12 H${w / 2 + 16} V5`}
+              d={`M${w / 2 - 52},66 V24 H${w / 2 - 36} V60 H${w / 2 - 20} V24 H${w / 2 - 4} V60 H${w / 2 + 12} V24 H${w / 2 + 28} V60 H${w / 2 + 44} V24`}
               fill="none"
               stroke="#d4af37"
-              strokeWidth={1.6}
+              strokeWidth={2}
             />
+            {/* Brushed Nickel ESP-WROOM-32 RF Shield */}
+            <rect x={72} y={76} width={w - 144} height={154} rx={3} fill="#94a3b8" stroke="#64748b" strokeWidth={1.2} />
+            <rect x={80} y={84} width={w - 160} height={138} rx={2} fill="#a8b4c4" />
+            <text x={w / 2} y={146} textAnchor="middle" fontSize={9} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
+              ESP-WROOM-32
+            </text>
+            <text x={w / 2} y={162} textAnchor="middle" fontSize={7} fill="#334155" fontFamily="var(--font-mono)">
+              Wi-Fi + BLE
+            </text>
+            {/* CP2102 USB-UART & AMS1117 Regulator */}
+            <rect x={w / 2 - 18} y={395} width={36} height={36} rx={2} fill="#11151c" stroke="#334155" strokeWidth={1} />
+            <rect x={w / 2 - 14} y={530} width={28} height={24} rx={2} fill="#11151c" stroke="#334155" strokeWidth={1} />
+            {/* EN & BOOT Tactile Switches */}
+            <rect x={84} y={h - 86} width={28} height={22} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+            <circle cx={98} cy={h - 75} r={5} fill="#1e293b" />
+            <text x={98} y={h - 92} textAnchor="middle" fontSize={6.5} fill="#cbd5e1" fontFamily="var(--font-mono)">EN</text>
+            <rect x={w - 112} y={h - 86} width={28} height={22} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+            <circle cx={w - 98} cy={h - 75} r={5} fill="#1e293b" />
+            <text x={w - 98} y={h - 92} textAnchor="middle" fontSize={6.5} fill="#cbd5e1" fontFamily="var(--font-mono)">BOOT</text>
+            {/* Bottom Micro-USB centered cleanly between GND1 (120) and GND2 (190) */}
+            <rect x={w / 2 - 24} y={h - 42} width={48} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+            {/* PWR red LED + IO2 blue LED */}
+            <circle cx={98} cy={h - 46} r={3} fill="#ef4444" />
+            <circle cx={w - 98} cy={h - 46} r={3} fill={ledPinIo2 ? '#38bdf8' : '#172554'} />
+            <text x={w / 2} y={320} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              {chipLabel}
+            </text>
           </g>
         )}
 
-        {/* Silicon Package */}
-        {!isEsp && (
+        {/* RASPBERRY PI PICO / PICO W */}
+        {isPico && (
+          <g>
+            {/* Top Micro-USB Port (top edge is clear of pins) */}
+            <rect x={w / 2 - 28} y={2} width={56} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
+            {/* White BOOTSEL tactile switch */}
+            <rect x={w / 2 - 34} y={102} width={42} height={28} rx={3} fill="#f8fafc" stroke="#94a3b8" strokeWidth={1} />
+            <circle cx={w / 2 - 13} cy={116} r={6} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
+            <text x={w / 2 - 13} y={96} textAnchor="middle" fontSize={6.5} fill="#d1fae5" fontFamily="var(--font-mono)">BOOTSEL</text>
+            {/* Onboard GP25 SMD LED */}
+            <circle cx={w / 2 + 24} cy={116} r={3.5} fill={ledPinIo2 ? '#4ade80' : '#064e3b'} stroke="#0b0f14" strokeWidth={0.6} />
+            {/* Center RP2040 QFN-56 */}
+            <rect x={w / 2 - 38} y={230} width={76} height={76} rx={3} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
+            <circle cx={w / 2 - 26} cy={242} r={2} fill="#64748b" />
+            <text x={w / 2} y={270} textAnchor="middle" fontSize={8.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+              RP2040
+            </text>
+            {/* Optional CYW43439 RF Shield on Pico W */}
+            {t.includes('pico-w') && (
+              <rect x={w / 2 - 38} y={368} width={76} height={78} rx={2} fill="#94a3b8" stroke="#64748b" strokeWidth={1} />
+            )}
+            <text x={w / 2} y={h - 54} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              {chipLabel}
+            </text>
+          </g>
+        )}
+
+        {/* STM32 BLUEPILL */}
+        {isBluepill && (
+          <g>
+            <rect x={w / 2 - 24} y={2} width={48} height={30} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+            <g transform={`translate(${w / 2}, ${h * 0.48}) rotate(45)`}>
+              <rect x={-30} y={-30} width={60} height={60} rx={2} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
+              <circle cx={-21} cy={-21} r={2} fill="#64748b" />
+            </g>
+            {/* Yellow BOOT0/1 jumpers */}
+            <rect x={w / 2 - 26} y={h - 140} width={52} height={20} rx={2} fill="#eab308" stroke="#854d0e" strokeWidth={0.9} />
+            <circle cx={w / 2 + 26} cy={92} r={3.5} fill={ledPinIo2 ? '#4ade80' : '#064e3b'} />
+            <text x={w / 2} y={h - 50} textAnchor="middle" fontSize={9} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              {chipLabel}
+            </text>
+          </g>
+        )}
+
+        {/* Fallback Generic MCU Silicon */}
+        {!isUno && !isMega && !isNano && !isEsp && !isPico && !isBluepill && (
           <g>
             <rect
-              x={w / 2 - (isDipChip ? w * 0.34 : 20)}
-              y={h / 2 - (isDipChip ? h * 0.36 : 20)}
-              width={isDipChip ? w * 0.68 : 40}
-              height={isDipChip ? h * 0.72 : 40}
+              x={w / 2 - (isDipChip ? w * 0.34 : 22)}
+              y={h / 2 - (isDipChip ? h * 0.36 : 22)}
+              width={isDipChip ? w * 0.68 : 44}
+              height={isDipChip ? h * 0.72 : 44}
               rx={2}
               fill="#11151c"
               stroke="#334155"
               strokeWidth={1}
             />
-            <circle
-              cx={w / 2 - (isDipChip ? w * 0.24 : 13)}
-              cy={h / 2 - (isDipChip ? h * 0.24 : 13)}
-              r={2}
-              fill="#64748b"
-            />
+            <circle cx={w / 2 - (isDipChip ? w * 0.24 : 14)} cy={h / 2 - (isDipChip ? h * 0.24 : 14)} r={2} fill="#64748b" />
+            <text x={w / 2} y={h - 14} textAnchor="middle" fontSize={9} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              {chipLabel}
+            </text>
+            <circle cx={w - 20} cy={22} r={3} fill="#22c55e" />
           </g>
         )}
-
-        {/* 16MHz Crystal */}
-        {!isDipChip && (
-          <rect x={w / 2 + 26} y={h / 2 - 8} width={12} height={22} rx={5} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
-        )}
-
-        {/* Board Silkscreen Label */}
-        <text
-          x={w / 2}
-          y={h - 14}
-          textAnchor="middle"
-          fontSize={9}
-          fontWeight="700"
-          fill="#f8fafc"
-          fontFamily="var(--font-mono)"
-        >
-          {chipLabel}
-        </text>
-
-        {/* Onboard Power LED */}
-        <circle cx={w - 20} cy={22} r={3} fill="#22c55e" />
       </g>
     );
   }
@@ -373,7 +558,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             return (
               <g key={i} transform={`translate(${lx},${ly}) rotate(${(ang * 180) / Math.PI + 90})`}>
                 <rect x={-4.5} y={-4.5} width={9} height={9} rx={1} fill="#e2e8f0" stroke="#475569" strokeWidth={0.7} />
-                <circle cx={0} cy={0} r={3.2} fill={lit ? l.color : '#1e293b'} />
+                <circle cx={0} cy={0} r={3.4} fill={lit ? boostLedCssColor(l.color) : '#1e293b'} />
               </g>
             );
           })}
@@ -398,7 +583,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           return (
             <g key={i}>
               <rect x={lx - 5} y={ly - 5} width={10} height={10} rx={1} fill="#e2e8f0" stroke="#475569" strokeWidth={0.6} />
-              <circle cx={lx} cy={ly} r={3.4} fill={lit ? l.color : '#1e293b'} />
+              <circle cx={lx} cy={ly} r={3.5} fill={lit ? boostLedCssColor(l.color) : '#1e293b'} />
             </g>
           );
         })}
@@ -406,7 +591,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     );
   }
 
-  // 7. OLED / TFT / E-PAPER (Live HTML5 Canvas Framebuffer!)
+  // 7. OLED / TFT / E-PAPER (Live HTML5 Canvas Framebuffer — title at bottom clear of top pin silkscreen!)
   if (t.includes('oled') || t.includes('tft') || t.includes('epaper')) {
     const isTft = t.includes('tft');
     const pw = visual?.pixelWidth ?? (isTft ? 240 : 128);
@@ -414,8 +599,8 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill={isTft ? '#991b1b' : '#0f2942'} stroke="#475569" strokeWidth={1.4} />
-        <rect x={8} y={14} width={w - 16} height={h - 24} rx={2} fill="#05080c" stroke="#334155" />
-        <foreignObject x={10} y={16} width={w - 20} height={h - 28}>
+        <rect x={8} y={18} width={w - 16} height={h - 32} rx={2} fill="#05080c" stroke="#334155" />
+        <foreignObject x={10} y={20} width={w - 20} height={h - 36}>
           <PixelBufferCanvas
             pixels={visual?.pixels}
             width={pw}
@@ -423,7 +608,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             style={{ width: '100%', height: '100%' }}
           />
         </foreignObject>
-        <text x={w / 2} y={10} textAnchor="middle" fontSize={7} fill="#cbd5e1" fontFamily="var(--font-mono)">
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={6.5} fill="#cbd5e1" fontFamily="var(--font-mono)">
           {def.shortName}
         </text>
       </g>
@@ -732,6 +917,50 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         <text x={w / 2 + 4} y={h / 2 + 3} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
           {def.shortName}
         </text>
+      </g>
+    );
+  }
+
+  // 16C. MFRC522 RFID (Spiral PCB Coil Antenna + Interactive Tap Badge)
+  if (t.includes('mfrc522')) {
+    const cardIn = Boolean(part.attrs.cardPresent);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
+        {/* Concentric Copper PCB Spiral Antenna */}
+        <rect x={16} y={24} width={w - 32} height={h - 46} rx={3} fill="none" stroke="#eab308" strokeWidth={1.3} strokeOpacity={0.85} />
+        <rect x={21} y={28} width={w - 42} height={h - 54} rx={2} fill="none" stroke="#eab308" strokeWidth={1.1} strokeOpacity={0.7} />
+        <rect x={w / 2 - 12} y={h / 2 - 10} width={24} height={20} rx={2} fill="#11151c" stroke="#475569" />
+        {/* Clickable RFID Card Tap Control */}
+        <g
+          style={{ cursor: 'pointer' }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onInteractiveToggle?.(part, { cardPresent: !cardIn });
+          }}
+        >
+          <rect
+            x={w / 2 - 32}
+            y={h / 2 - 9}
+            width={64}
+            height={18}
+            rx={3}
+            fill={cardIn ? '#22c55e' : '#1e293b'}
+            stroke={cardIn ? '#14532d' : '#f59e0b'}
+            strokeWidth={1.1}
+          />
+          <text
+            x={w / 2}
+            y={h / 2 + 3}
+            textAnchor="middle"
+            fontSize={7.5}
+            fontWeight="700"
+            fill={cardIn ? '#052e16' : '#f8fafc'}
+            fontFamily="var(--font-mono)"
+          >
+            {cardIn ? 'CARD IN' : 'TAP RFID'}
+          </text>
+        </g>
       </g>
     );
   }

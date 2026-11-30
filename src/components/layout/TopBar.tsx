@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { UI_TEXT, type Lang } from '../../i18n';
 
 export interface TopBarProps {
@@ -14,6 +14,13 @@ export interface TopBarProps {
   wireColor: string;
   activeTemplateTitle: string;
   canRotateOrDelete: boolean;
+  leftPanelOpen?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onToggleLeftPanel?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onResetTemplate?: () => void;
   onStartOrResume: () => void;
   onPause: () => void;
   onStop: () => void;
@@ -45,6 +52,8 @@ const WIRE_COLORS = [
   { hex: '#f8fafc', name: 'White' },
 ];
 
+type PopoverKey = 'file' | 'color' | 'prefs' | null;
+
 export const TopBar: React.FC<TopBarProps> = (props) => {
   const {
     lang,
@@ -59,20 +68,59 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
     wireColor,
     activeTemplateTitle,
     canRotateOrDelete,
+    leftPanelOpen = true,
+    canUndo = false,
+    canRedo = false,
   } = props;
   const t = UI_TEXT[lang];
+  const [openMenu, setOpenMenu] = useState<PopoverKey>(null);
+  const barRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
 
   return (
-    <header className="wb-topbar" data-testid="topbar">
-      {/* Brand + Project/Tools */}
+    <header ref={barRef} className="wb-topbar" data-testid="topbar">
+      {/* Left Cluster: Panel Toggle, Brand, Project Picker, Grader & File */}
       <div className="wb-topbar-group">
+        {props.onToggleLeftPanel && (
+          <button
+            type="button"
+            className={`wb-btn ${leftPanelOpen ? 'wb-btn-active' : ''}`}
+            data-testid="btn-toggle-palette"
+            title={lang === 'tr' ? 'Bileşen Panelini Aç/Kapat' : 'Toggle Component Palette'}
+            onClick={props.onToggleLeftPanel}
+            style={{ padding: '0 6px' }}
+          >
+            <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+              <rect x="1" y="2" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+              <line x1="5" y1="2" x2="5" y2="12" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </button>
+        )}
+
         <div className="wb-brand">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="var(--accent-copper)" strokeWidth="1.5" />
             <rect x="5" y="5" width="6" height="6" fill="var(--accent-copper)" />
             <path d="M5,0 V2 M11,0 V2 M5,14 V16 M11,14 V16 M0,5 H2 M0,11 H2 M14,5 H16 M14,11 H16" stroke="var(--ink-secondary)" strokeWidth="1.3" />
           </svg>
-          <span>{t.appName}</span>
+          <span>SILICORE</span>
         </div>
 
         <button
@@ -82,10 +130,10 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           onClick={props.onOpenTemplates}
           title={activeTemplateTitle}
         >
-          <span>{t.templates}:</span>
-          <strong style={{ maxWidth: 145, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span style={{ maxWidth: 102, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {activeTemplateTitle}
-          </strong>
+          </span>
+          <span style={{ opacity: 0.65, fontSize: 10 }}>▾</span>
         </button>
 
         <button
@@ -94,18 +142,61 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           data-testid="btn-autograder"
           onClick={props.onOpenGrader}
         >
-          AutoGrader
+          Grader
         </button>
 
-        <button type="button" className="wb-btn" onClick={props.onImportJsonClick} title={t.importDiagram}>
-          Import
-        </button>
-        <button type="button" className="wb-btn" onClick={props.onExportJson} title={t.exportDiagram}>
-          Export
-        </button>
+        <div className="wb-popover-wrap">
+          <button
+            type="button"
+            className={`wb-btn ${openMenu === 'file' ? 'wb-btn-active' : ''}`}
+            data-testid="btn-file-menu"
+            onClick={() => setOpenMenu((m) => (m === 'file' ? null : 'file'))}
+          >
+            {lang === 'tr' ? 'Dosya' : 'File'} ▾
+          </button>
+          {openMenu === 'file' && (
+            <div className="wb-popover-menu" style={{ left: 0, right: 'auto' }}>
+              <button
+                type="button"
+                className="wb-popover-item"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onImportJsonClick();
+                }}
+              >
+                <span>{t.importDiagram}</span>
+                <span className="mono" style={{ opacity: 0.6 }}>.json</span>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item"
+                onClick={() => {
+                  setOpenMenu(null);
+                  props.onExportJson();
+                }}
+              >
+                <span>{t.exportDiagram}</span>
+                <span className="mono" style={{ opacity: 0.6 }}>.json</span>
+              </button>
+              {props.onResetTemplate && (
+                <button
+                  type="button"
+                  className="wb-popover-item"
+                  style={{ color: 'var(--accent-copper)' }}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    props.onResetTemplate?.();
+                  }}
+                >
+                  <span>{lang === 'tr' ? 'Şablonu Sıfırla' : 'Reset Template'}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Simulation Transport Controls */}
+      {/* Center Cluster: Simulation Transport + Undo/Redo */}
       <div className="wb-topbar-group">
         {!running || paused ? (
           <button
@@ -145,6 +236,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
         <select
           aria-label={t.speed}
           className="wb-select"
+          style={{ height: 27, padding: '0 4px', fontSize: 11.5 }}
           value={speedMultiplier}
           onChange={(e) => props.onSpeedChange(Number(e.target.value))}
         >
@@ -155,58 +247,96 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           <option value={5}>5x</option>
         </select>
 
-        <button
-          type="button"
-          className={`wb-btn ${strictPhysics ? 'wb-btn-active' : ''}`}
-          title={t.strictPhysics}
-          onClick={props.onToggleStrictPhysics}
-        >
-          {strictPhysics ? 'Physics: Strict' : 'Physics: Safe'}
-        </button>
-
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
-          <span>{ambientTempC}°C</span>
-          <input
-            type="range"
-            min={-10}
-            max={85}
-            step={5}
-            value={ambientTempC}
-            style={{ width: 48 }}
-            onChange={(e) => props.onAmbientTempChange(Number(e.target.value))}
-          />
-        </label>
+        {props.onUndo && (
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="btn-undo"
+            disabled={!canUndo}
+            onClick={props.onUndo}
+            title="Undo (Ctrl+Z)"
+            style={{ padding: '0 6px' }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4,6 L1,3 L1,8 H6 L4,6 C6,4 10,4 12,6 C14,8 14,11 11,13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
+        {props.onRedo && (
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="btn-redo"
+            disabled={!canRedo}
+            onClick={props.onRedo}
+            title="Redo (Ctrl+Y)"
+            style={{ padding: '0 6px' }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M12,6 L15,3 L15,8 H10 L12,6 C10,4 6,4 4,6 C2,8 2,11 5,13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
       </div>
 
-      {/* Canvas Tools, Wire Swatches, Audio, Theme, Language */}
+      {/* Right Cluster: Select/DMM, Wire Color Popover, Rotate/Del, Prefs Popover, Lang */}
       <div className="wb-topbar-group">
         <button
           type="button"
           className={`wb-btn ${toolMode === 'select' ? 'wb-btn-active' : ''}`}
+          title={t.selectTool}
           onClick={() => props.onSetToolMode('select')}
         >
-          {t.selectTool}
+          {lang === 'tr' ? 'Seç' : 'Select'}
         </button>
         <button
           type="button"
           className={`wb-btn ${toolMode === 'dmm' ? 'wb-btn-active' : ''}`}
           data-testid="btn-dmm-tool"
+          title={t.dmmTool}
           onClick={() => props.onSetToolMode(toolMode === 'dmm' ? 'select' : 'dmm')}
         >
-          {t.dmmTool}
+          DMM
         </button>
 
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '0 4px' }}>
-          {WIRE_COLORS.map((wc) => (
-            <button
-              key={wc.hex}
-              type="button"
-              title={wc.name}
-              className={`wb-wire-swatch ${wireColor === wc.hex ? 'active' : ''}`}
-              style={{ backgroundColor: wc.hex }}
-              onClick={() => props.onSetWireColor(wc.hex)}
+        <div className="wb-popover-wrap">
+          <button
+            type="button"
+            className="wb-btn"
+            title={lang === 'tr' ? 'Kablo Rengi' : 'Wire Color'}
+            onClick={() => setOpenMenu((m) => (m === 'color' ? null : 'color'))}
+            style={{ padding: '0 6px' }}
+          >
+            <span
+              style={{
+                width: 12,
+                height: 12,
+                borderRadius: 2,
+                backgroundColor: wireColor,
+                border: '1px solid var(--border-strong)',
+              }}
             />
-          ))}
+            <span style={{ opacity: 0.65, fontSize: 10 }}>▾</span>
+          </button>
+          {openMenu === 'color' && (
+            <div className="wb-popover-menu" style={{ minWidth: 164 }}>
+              <div style={{ display: 'flex', gap: 5, padding: '2px 4px', justifyContent: 'space-between' }}>
+                {WIRE_COLORS.map((wc) => (
+                  <button
+                    key={wc.hex}
+                    type="button"
+                    title={wc.name}
+                    className={`wb-wire-swatch ${wireColor === wc.hex ? 'active' : ''}`}
+                    style={{ backgroundColor: wc.hex, width: 16, height: 16 }}
+                    onClick={() => {
+                      props.onSetWireColor(wc.hex);
+                      setOpenMenu(null);
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <button
@@ -228,17 +358,62 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           Del
         </button>
 
-        <button
-          type="button"
-          className="wb-btn"
-          onClick={props.onToggleMute}
-          title={muted ? t.soundOff : t.soundOn}
-        >
-          {muted ? 'Audio: Off' : 'Audio: On'}
-        </button>
-        <button type="button" className="wb-btn" onClick={props.onToggleTheme}>
-          {theme === 'dark' ? 'Light' : 'Dark'}
-        </button>
+        <div className="wb-popover-wrap">
+          <button
+            type="button"
+            className={`wb-btn ${openMenu === 'prefs' ? 'wb-btn-active' : ''}`}
+            data-testid="btn-prefs-menu"
+            onClick={() => setOpenMenu((m) => (m === 'prefs' ? null : 'prefs'))}
+          >
+            {lang === 'tr' ? 'Ayarlar' : 'Lab'} ▾
+          </button>
+          {openMenu === 'prefs' && (
+            <div className="wb-popover-menu" style={{ minWidth: 215 }}>
+              <button
+                type="button"
+                className="wb-popover-item"
+                onClick={props.onToggleStrictPhysics}
+              >
+                <span>{t.strictPhysics}</span>
+                <strong className="mono" style={{ color: strictPhysics ? 'var(--accent-copper)' : 'var(--ink-secondary)' }}>
+                  {strictPhysics ? 'Strict' : 'Safe'}
+                </strong>
+              </button>
+              <div className="wb-popover-item" style={{ cursor: 'default' }}>
+                <span>{t.ambientTemp}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <input
+                    type="range"
+                    min={-10}
+                    max={85}
+                    step={5}
+                    value={ambientTempC}
+                    style={{ width: 64 }}
+                    onChange={(e) => props.onAmbientTempChange(Number(e.target.value))}
+                  />
+                  <span className="mono">{ambientTempC}°C</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="wb-popover-item"
+                onClick={props.onToggleMute}
+              >
+                <span>Audio (Piezo)</span>
+                <strong className="mono">{muted ? 'Off' : 'On'}</strong>
+              </button>
+              <button
+                type="button"
+                className="wb-popover-item"
+                onClick={props.onToggleTheme}
+              >
+                <span>{lang === 'tr' ? 'Tema' : 'Theme'}</span>
+                <strong className="mono">{theme === 'dark' ? 'Dark' : 'Light'}</strong>
+              </button>
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           className="wb-btn"

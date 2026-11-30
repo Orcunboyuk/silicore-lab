@@ -350,6 +350,8 @@ void setup() {
   lockServo.attach(3);
   lockServo.write(0);
   lcd.init(); lcd.backlight();
+  lcd.setCursor(0, 0); lcd.print("Smart Lock Ready");
+  lcd.setCursor(0, 1); lcd.print("Scan RFID / Key");
   pinMode(8, OUTPUT);
 }
 
@@ -359,10 +361,15 @@ void loop() {
     lockServo.write(90);
     delay(3000);
     lockServo.write(0);
+    lcd.clear(); lcd.print("Smart Lock Ready");
     rfid.PICC_HaltA();
   }
   char k = keypad.getKey();
-  if (k) { lcd.clear(); lcd.print(k); }
+  if (k) {
+    lcd.setCursor(0, 1);
+    lcd.print("Key: ");
+    lcd.print(k);
+  }
 }
 `,
       },
