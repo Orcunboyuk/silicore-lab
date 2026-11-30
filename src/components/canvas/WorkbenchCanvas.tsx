@@ -222,6 +222,14 @@ function scoreOrthogonalCandidate(pts: WorldPoint[], obstacles: ObstacleBox[]): 
   return hits + len * 0.4 + pts.length * 14;
 }
 
+function visibleWireColor(raw?: string): string {
+  const c = (raw || '#22c55e').trim().toLowerCase();
+  if (c === '#111111' || c === '#000000' || c === '#0f172a' || c === '#1e293b' || c === '#18181b') {
+    return '#64748b';
+  }
+  return raw || '#22c55e';
+}
+
 function buildOrthogonalPoints(
   a: WorldPoint,
   b: WorldPoint,
@@ -230,6 +238,7 @@ function buildOrthogonalPoints(
   normalA?: WorldPoint,
   normalB?: WorldPoint,
   obstacles: ObstacleBox[] = [],
+  wireIndex = 0,
 ): WorldPoint[] {
   if (waypoints && waypoints.length > 0) {
     const out: WorldPoint[] = [a];
@@ -249,15 +258,15 @@ function buildOrthogonalPoints(
   }
 
   const dist = Math.hypot(b.x - a.x, b.y - a.y);
-  const stubLen = dist < 44 ? Math.max(6, dist * 0.25) : 18;
-  const a1 = normalA ? { x: snap(a.x + normalA.x * stubLen, 5), y: snap(a.y + normalA.y * stubLen, 5) } : a;
-  const b1 = normalB ? { x: snap(b.x + normalB.x * stubLen, 5), y: snap(b.y + normalB.y * stubLen, 5) } : b;
+  const stubLen = dist < 44 ? Math.max(8, dist * 0.25) : 14 + (wireIndex % 8) * 5;
+  const a1 = normalA ? { x: Math.round(a.x + normalA.x * stubLen), y: Math.round(a.y + normalA.y * stubLen) } : a;
+  const b1 = normalB ? { x: Math.round(b.x + normalB.x * stubLen), y: Math.round(b.y + normalB.y * stubLen) } : b;
 
-  const lane = hashOffset(wireId);
+  const lane = ((wireIndex % 15) - 7) * 6;
   const dx = b1.x - a1.x;
   const dy = b1.y - a1.y;
-  const midX = snap(a1.x + dx / 2 + lane, 5);
-  const midY = snap(a1.y + dy / 2 + lane, 5);
+  const midX = Math.round(a1.x + dx / 2 + lane);
+  const midY = Math.round(a1.y + dy / 2 + lane);
 
   const candidates: WorldPoint[][] = [
     [a, a1, { x: b1.x, y: a1.y }, b1, b],
@@ -278,10 +287,11 @@ function buildOrthogonalPoints(
       maxRight = Math.max(maxRight, o.maxX);
     }
     if (Number.isFinite(minTop)) {
-      const topY = snap(minTop - 16 - Math.abs(lane), 5);
-      const botY = snap(maxBot + 16 + Math.abs(lane), 5);
-      const leftX = snap(minLeft - 16 - Math.abs(lane), 5);
-      const rightX = snap(maxRight + 16 + Math.abs(lane), 5);
+      const outerSpread = 16 + (wireIndex % 15) * 6;
+      const topY = Math.round(minTop - outerSpread);
+      const botY = Math.round(maxBot + outerSpread);
+      const leftX = Math.round(minLeft - outerSpread);
+      const rightX = Math.round(maxRight + outerSpread);
       candidates.push(
         [a, a1, { x: a1.x, y: topY }, { x: b1.x, y: topY }, b1, b],
         [a, a1, { x: a1.x, y: botY }, { x: b1.x, y: botY }, b1, b],
@@ -290,23 +300,33 @@ function buildOrthogonalPoints(
       );
 
       // Find clear horizontal & vertical inter-component gutters near endpoints
-      const gutterXs = [snap((a1.x + b1.x) / 2 + lane, 5)];
-      const gutterYs = [snap((a1.y + b1.y) / 2 + lane, 5)];
+      const gutterXs = [Math.round((a1.x + b1.x) / 2 + lane)];
+      const gutterYs = [Math.round((a1.y + b1.y) / 2 + lane)];
       const xsSorted = [...obstacles].sort((p, q) => p.minX - q.minX);
       for (let i = 0; i < xsSorted.length - 1; i++) {
         const gap = xsSorted[i + 1].minX - xsSorted[i].maxX;
-        if (gap >= 16) gutterXs.push(snap(xsSorted[i].maxX + gap / 2 + lane * 0.4, 5));
+        if (gap >= 16) {
+          const maxOff = Math.max(4, gap * 0.42);
+          const off = Math.max(-maxOff, Math.min(maxOff, lane));
+          gutterXs.push(Math.round(xsSorted[i].maxX + gap / 2 + off));
+        }
       }
       const ysSorted = [...obstacles].sort((p, q) => p.minY - q.minY);
       for (let i = 0; i < ysSorted.length - 1; i++) {
         const gap = ysSorted[i + 1].minY - ysSorted[i].maxY;
-        if (gap >= 16) gutterYs.push(snap(ysSorted[i].maxY + gap / 2 + lane * 0.4, 5));
+        if (gap >= 16) {
+          const maxOff = Math.max(4, gap * 0.42);
+          const off = Math.max(-maxOff, Math.min(maxOff, lane));
+          gutterYs.push(Math.round(ysSorted[i].maxY + gap / 2 + off));
+        }
       }
 
       for (const gx of gutterXs.slice(0, 4)) {
         candidates.push([a, a1, { x: gx, y: a1.y }, { x: gx, y: b1.y }, b1, b]);
         candidates.push([a, a1, { x: a1.x, y: topY }, { x: gx, y: topY }, { x: gx, y: b1.y }, b1, b]);
         candidates.push([a, a1, { x: a1.x, y: botY }, { x: gx, y: botY }, { x: gx, y: b1.y }, b1, b]);
+        candidates.push([a, a1, { x: gx, y: a1.y }, { x: gx, y: topY }, { x: b1.x, y: topY }, b1, b]);
+        candidates.push([a, a1, { x: gx, y: a1.y }, { x: gx, y: botY }, { x: b1.x, y: botY }, b1, b]);
         for (const gy of gutterYs.slice(0, 4)) {
           candidates.push([a, a1, { x: a1.x, y: gy }, { x: gx, y: gy }, { x: gx, y: b1.y }, b1, b]);
           candidates.push([a, a1, { x: gx, y: a1.y }, { x: gx, y: gy }, { x: b1.x, y: gy }, b1, b]);
@@ -931,7 +951,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   // Precompute rendered wires geometry with obstacle-aware routing
   const wireGeometries = useMemo(() => {
     return wires
-      .map((wire) => {
+      .map((wire, idx) => {
         const infoA = pinWorldMap.get(endpointKey(wire.from));
         const infoB = pinWorldMap.get(endpointKey(wire.to));
         if (!infoA || !infoB) return null;
@@ -943,6 +963,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
           infoA.normal,
           infoB.normal,
           obstacleBoxes,
+          idx,
         );
         const pathD = buildRoundedPolylinePath(pts, 6);
         const mid = getPolylineMidpoint(pts);
@@ -1355,9 +1376,12 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
           })}
 
           {/* Layer 2: Copper / Jumper Wires */}
-          {wireGeometries.map(({ wire, pathD, mid, net }) => {
+          {wireGeometries.map(({ wire, pts, pathD, mid, net }) => {
             const isSelected = selectedWireId === wire.id;
             const isSameNet = Boolean(hoveredNetId) && net?.netId === hoveredNetId;
+            const dispColor = visibleWireColor(wire.color);
+            const pStart = pts[0];
+            const pEnd = pts[pts.length - 1];
             return (
               <g key={wire.id} data-wire-id={wire.id}>
                 {/* Thick transparent hit target */}
@@ -1382,26 +1406,61 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                     onSelectWire(wire.id);
                   }}
                 />
-                {/* Outer contrast casing */}
+                {/* Subtle outer separator */}
                 <path
                   d={pathD}
                   fill="none"
                   stroke={isSelected ? '#f59e0b' : isSameNet ? '#38bdf8' : '#05070a'}
-                  strokeWidth={isSelected || isSameNet ? 5.2 : 4}
+                  strokeWidth={isSelected || isSameNet ? 4.8 : 3.4}
+                  strokeOpacity={isSelected || isSameNet ? 0.95 : 0.6}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   pointerEvents="none"
                 />
-                {/* Insulated wire color */}
+                {/* Insulated wire jacket */}
                 <path
                   d={pathD}
                   fill="none"
-                  stroke={wire.color || '#22c55e'}
-                  strokeWidth={2.3}
+                  stroke={dispColor}
+                  strokeWidth={2.2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   pointerEvents="none"
                 />
+                {/* Specular insulation core highlight */}
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth={0.65}
+                  strokeOpacity={0.22}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  pointerEvents="none"
+                />
+                {/* Endpoint solder/ferrule terminations so connections never appear detached */}
+                {pStart && (
+                  <circle
+                    cx={pStart.x}
+                    cy={pStart.y}
+                    r={2.4}
+                    fill={dispColor}
+                    stroke="#0b0f14"
+                    strokeWidth={0.8}
+                    pointerEvents="none"
+                  />
+                )}
+                {pEnd && (
+                  <circle
+                    cx={pEnd.x}
+                    cy={pEnd.y}
+                    r={2.4}
+                    fill={dispColor}
+                    stroke="#0b0f14"
+                    strokeWidth={0.8}
+                    pointerEvents="none"
+                  />
+                )}
 
                 {/* Draggable waypoints & delete pill when selected */}
                 {isSelected &&

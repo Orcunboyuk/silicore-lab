@@ -33,7 +33,7 @@ export function renderExtendedHardwareSvg(
         <line x1={cx - r * 0.85} y1={cy - 2} x2={cx + r * 0.85} y2={cy - 2} stroke="#cbd5e1" strokeWidth={0.8} />
         <line x1={cx} y1={cy - 2 - r * 0.85} x2={cx} y2={cy - 2 + r * 0.85} stroke="#cbd5e1" strokeWidth={0.8} />
         <text x={cx} y={h - 5} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dcfce7" fontFamily="var(--font-mono)">
-          HC-SR501
+          PIR HC-SR501
         </text>
       </g>
     );
@@ -49,7 +49,7 @@ export function renderExtendedHardwareSvg(
         <circle cx={cx} cy={cy} r={capR} fill="#0f172a" stroke="#64748b" strokeWidth={1.3} />
         <circle cx={cx} cy={cy} r={capR * 0.68} fill="none" stroke="#475569" strokeWidth={1} />
         <text x={cx} y={h - 5} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
-          KY-023
+          KY-023 JOYSTICK
         </text>
       </g>
     );
@@ -71,7 +71,7 @@ export function renderExtendedHardwareSvg(
           strokeLinejoin="round"
         />
         <text x={cx} y={10} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
-          LDR
+          GL5528 LDR
         </text>
       </g>
     );
@@ -79,7 +79,6 @@ export function renderExtendedHardwareSvg(
 
   if (t === 'mq2-gas' || t === 'mq135-air') {
     const domeR = Math.min(w, h) * 0.30;
-    const is135 = t.includes('135');
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#172554" stroke="#60a5fa" strokeWidth={1.3} />
@@ -106,8 +105,8 @@ export function renderExtendedHardwareSvg(
           </React.Fragment>
         ))}
         <circle cx={w - 12} cy={12} r={2.5} fill="#22c55e" />
-        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">
-          {is135 ? 'MQ-135' : 'MQ-2'}
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">
+          {t.includes('135') ? 'HANWEI MQ-135' : 'HANWEI MQ-2'}
         </text>
       </g>
     );
@@ -123,8 +122,8 @@ export function renderExtendedHardwareSvg(
         <text x={w * 0.68} y={cy + 3} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
           +CR2032
         </text>
-        <text x={22} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#bfdbfe" fontFamily="var(--font-mono)">
-          DS3231
+        <text x={6} y={h - 6} textAnchor="start" fontSize={5.5} fontWeight="700" fill="#bfdbfe" fontFamily="var(--font-mono)">
+          MAXIM DS3231SN
         </text>
       </g>
     );
@@ -138,8 +137,8 @@ export function renderExtendedHardwareSvg(
         <line x1={cx - 12} y1={h - 16} x2={cx - 12} y2={h} stroke="#cbd5e1" strokeWidth={2} />
         <line x1={cx} y1={h - 16} x2={cx} y2={h} stroke="#cbd5e1" strokeWidth={2} />
         <line x1={cx + 12} y1={h - 16} x2={cx + 12} y2={h} stroke="#cbd5e1" strokeWidth={2} />
-        <text x={cx} y={cy + 4} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          DS18B20
+        <text x={cx} y={cy + 4} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          DS18B20 1-WIRE
         </text>
       </g>
     );
@@ -153,8 +152,8 @@ export function renderExtendedHardwareSvg(
         <rect x={0} y={0} width={w} height={h} rx={3} fill="#1e293b" stroke="#64748b" strokeWidth={1.1} />
         <rect x={cx - cageW / 2} y={8} width={cageW} height={cageH} rx={3} fill="#334155" stroke="#cbd5e1" strokeWidth={1.3} />
         <circle cx={cx} cy={8 + cageH * 0.48} r={Math.min(cageW, cageH) * 0.34} fill="#05080c" stroke="#475569" strokeWidth={1} />
-        <text x={cx} y={h - 5} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
-          VS1838B
+        <text x={cx} y={h - 5} textAnchor="middle" fontSize={6} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          VS1838B 38kHz
         </text>
       </g>
     );
@@ -192,8 +191,8 @@ export function renderExtendedHardwareSvg(
           strokeWidth={0.9}
         />
         <circle cx={w - 14} cy={h - 10} r={2.5} fill={isBt ? '#ef4444' : '#22c55e'} />
-        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-          {isBt ? 'HC-05' : 'nRF24L01'}
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          {t === 'hc05-bluetooth' ? 'HC-05 ZS-040' : 'nRF24L01+ PA'}
         </text>
       </g>
     );
@@ -231,8 +230,8 @@ export function renderExtendedHardwareSvg(
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#14532d" stroke="#4ade80" strokeWidth={1.3} />
         <rect x={cx - 16} y={cy - 14} width={32} height={24} rx={2} fill="#0f172a" stroke="#64748b" strokeWidth={1} />
-        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          HX711
+        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          AVIA HX711
         </text>
         <text x={cx} y={h - 7} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fde047" fontFamily="var(--font-mono)">
           E+ E- A- A+
@@ -259,8 +258,8 @@ export function renderExtendedHardwareSvg(
         <rect x={w - termW - 4} y={h - termH - 6} width={termW} height={termH} rx={2} fill="#1d4ed8" stroke="#60a5fa" strokeWidth={0.8} />
         <circle cx={4 + termW / 2} cy={h - termH / 2 - 6} r={2.2} fill="#94a3b8" stroke="#cbd5e1" strokeWidth={0.6} />
         <circle cx={w - 4 - termW / 2} cy={h - termH / 2 - 6} r={2.2} fill="#94a3b8" stroke="#cbd5e1" strokeWidth={0.6} />
-        <text x={cx} y={10} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          L298N
+        <text x={cx} y={10} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          ST L298N H-BRIDGE
         </text>
       </g>
     );
@@ -365,8 +364,8 @@ export function renderExtendedHardwareSvg(
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#b91c1c" stroke="#f87171" strokeWidth={1.3} />
         <rect x={cx - shieldW / 2} y={cy - shieldH / 2 - 2} width={shieldW} height={shieldH} rx={2} fill="#94a3b8" stroke="#cbd5e1" strokeWidth={1} />
-        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
-          SIM800L
+        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={6} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
+          SIM800L GSM
         </text>
         <rect x={w - 18} y={8} width={12} height={10} rx={1.5} fill="#d97706" stroke="#fcd34d" strokeWidth={0.8} />
         <text x={w - 12} y={15} textAnchor="middle" fontSize={4.5} fontWeight="700" fill="#1f2937" fontFamily="var(--font-mono)">
@@ -411,7 +410,10 @@ export function renderExtendedHardwareSvg(
         <line x1={cx + 8} y1={cy + beadR * 0.8} x2={cx + 8} y2={h - 2} stroke="#94a3b8" strokeWidth={1.8} strokeLinecap="round" />
         <ellipse cx={cx} cy={cy - 2} rx={beadR} ry={beadR * 1.15} fill="#1e3a8a" stroke="#60a5fa" strokeWidth={1.3} />
         <ellipse cx={cx - beadR * 0.25} cy={cy - beadR * 0.45} rx={beadR * 0.28} ry={beadR * 0.18} fill="#93c5fd" opacity={0.35} />
-        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={6} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">
+        <text x={cx} y={10} textAnchor="middle" fontSize={6} fontWeight="700" fill="#93c5fd" fontFamily="var(--font-mono)">
+          NTC 10K 3950
+        </text>
+        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">
           NTC
         </text>
       </g>
@@ -434,8 +436,8 @@ export function renderExtendedHardwareSvg(
           IP-
         </text>
         <rect x={cx - chipW / 2} y={cy - chipH / 2} width={chipW} height={chipH} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={0.9} />
-        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#bfdbfe" fontFamily="var(--font-mono)">
-          ACS712
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6} fontWeight="700" fill="#bfdbfe" fontFamily="var(--font-mono)">
+          ACS712ELC-20A
         </text>
       </g>
     );
@@ -452,7 +454,7 @@ export function renderExtendedHardwareSvg(
         <circle cx={cx + w * 0.22} cy={cy} r={potR} fill="#0284c7" stroke="#7dd3fc" strokeWidth={0.9} />
         <line x1={cx + w * 0.22} y1={cy - potR * 0.6} x2={cx + w * 0.22} y2={cy + potR * 0.1} stroke="#e0f2fe" strokeWidth={1.2} strokeLinecap="round" />
         <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">
-          KY-037
+          KY-037 MIC
         </text>
       </g>
     );
@@ -494,8 +496,8 @@ export function renderExtendedHardwareSvg(
         <circle cx={cx} cy={cy - 2} r={r2} fill="none" stroke="#f59e0b" strokeWidth={1.6} />
         <circle cx={cx} cy={cy - 2} r={r3} fill="none" stroke="#f59e0b" strokeWidth={1.3} />
         <circle cx={w - 10} cy={10} r={2.4} fill="#3b82f6" stroke="#93c5fd" strokeWidth={0.6} />
-        <text x={cx} y={h - 5} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">
-          TTP223
+        <text x={cx} y={h - 5} textAnchor="middle" fontSize={6} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">
+          TTP223B TOUCH
         </text>
       </g>
     );
@@ -520,8 +522,8 @@ export function renderExtendedHardwareSvg(
             <circle key={`${r}-${c2}`} cx={pinStartX + c2 * 5} cy={pinStartY + r * 5} r={1.3} fill="#f59e0b" stroke="#fde68a" strokeWidth={0.4} />
           )),
         )}
-        <text x={cx - 6} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">
-          PCA9685
+        <text x={cx - 6} y={h - 6} textAnchor="middle" fontSize={6} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">
+          NXP PCA9685PW
         </text>
       </g>
     );
@@ -563,7 +565,7 @@ export function renderExtendedHardwareSvg(
         <rect x={14} y={cy + 2} width={6} height={4} rx={0.8} fill="#d4d4d8" />
         <rect x={w - 20} y={cy - 8} width={6} height={4} rx={0.8} fill="#d4d4d8" />
         <rect x={w - 20} y={cy + 2} width={6} height={4} rx={0.8} fill="#d4d4d8" />
-        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e9d5ff" fontFamily="var(--font-mono)">VL53L0X</text>
+        <text x={cx} y={14} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e9d5ff" fontFamily="var(--font-mono)">ST VL53L0X</text>
         <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#f5d0fe" fontFamily="var(--font-mono)">{distanceMm}mm</text>
       </g>
     );
@@ -585,7 +587,7 @@ export function renderExtendedHardwareSvg(
         <rect x={14} y={cy - 2} width={5} height={3} rx={0.6} fill="#d4d4d8" />
         <rect x={w - 19} y={cy - 10} width={5} height={3} rx={0.6} fill="#d4d4d8" />
         <rect x={w - 19} y={cy - 2} width={5} height={3} rx={0.6} fill="#0f172a" />
-        <text x={cx} y={12} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">BH1750</text>
+        <text x={cx} y={12} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">ROHM BH1750FVI</text>
         <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#bfdbfe" fontFamily="var(--font-mono)">{lux}lx</text>
       </g>
     );
@@ -610,7 +612,7 @@ export function renderExtendedHardwareSvg(
         <circle cx={cx + 24} cy={cy - 4} r={3} fill="#ffffff" opacity={0.9} />
         <rect x={18} y={cy + 14} width={8} height={4} rx={0.8} fill="#d4d4d8" />
         <rect x={30} y={cy + 14} width={8} height={4} rx={0.8} fill="#0f172a" />
-        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#ccfbf1" fontFamily="var(--font-mono)">TCS34725</text>
+        <text x={cx} y={14} textAnchor="middle" fontSize={6} fontWeight="700" fill="#ccfbf1" fontFamily="var(--font-mono)">AMS TCS34725</text>
       </g>
     );
   }
@@ -629,7 +631,7 @@ export function renderExtendedHardwareSvg(
         <circle cx={cx - 8} cy={cy - 4} r={2.8} fill="#312e81" />
         <circle cx={cx + 8} cy={cy - 4} r={5.5} fill="#1e293b" stroke="#475569" strokeWidth={0.8} />
         <circle cx={cx + 8} cy={cy - 4} r={2.8} fill="#0f172a" />
-        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#ede9fe" fontFamily="var(--font-mono)">APDS9960</text>
+        <text x={cx} y={14} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#ede9fe" fontFamily="var(--font-mono)">AVAGO APDS-9960</text>
         <text x={cx} y={h - 6} textAnchor="middle" fontSize={6} fontWeight="700" fill="#ddd6fe" fontFamily="var(--font-mono)">{gesture}</text>
       </g>
     );
@@ -651,7 +653,7 @@ export function renderExtendedHardwareSvg(
           <polygon points={`${cx + 14},${cy - 12} ${cx + 11},${cy - 1} ${cx + 17},${cy - 1}`} fill="#ef4444" />
           <polygon points={`${cx + 14},${cy + 8} ${cx + 11},${cy - 1} ${cx + 17},${cy - 1}`} fill="#e2e8f0" />
         </g>
-        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#d1fae5" fontFamily="var(--font-mono)">HMC5883L</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#d1fae5" fontFamily="var(--font-mono)">HMC5883L GY-273</text>
       </g>
     );
   }
@@ -669,7 +671,7 @@ export function renderExtendedHardwareSvg(
         <rect x={cx + 2} y={cy - 12} width={14} height={18} rx={2} fill="#1f2937" stroke="#fb7185" strokeWidth={0.8} />
         <circle cx={cx + 9} cy={cy - 3} r={4.2} fill="#7f1d1d" stroke="#fb7185" strokeWidth={0.8} />
         <circle cx={cx + 9} cy={cy - 3} r={2} fill="#fb7185" opacity={0.55} />
-        <text x={cx} y={14} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">MAX30102</text>
+        <text x={cx} y={14} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">MAXIM MAX30102</text>
         <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fca5a5" fontFamily="var(--font-mono)">{bpm} BPM</text>
       </g>
     );
@@ -688,7 +690,7 @@ export function renderExtendedHardwareSvg(
         <circle cx={w - 16} cy={cy - 2} r={5} fill="#0284c7" stroke="#7dd3fc" strokeWidth={0.8} />
         <line x1={w - 16} y1={cy - 5} x2={w - 16} y2={cy + 1} stroke="#e0f2fe" strokeWidth={1.2} strokeLinecap="round" />
         <circle cx={16} cy={cy + 2} r={3.2} fill={magnetic ? '#22c55e' : '#334155'} stroke={magnetic ? '#86efac' : '#64748b'} strokeWidth={0.8} />
-        <text x={cx} y={14} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">A3144 HALL</text>
+        <text x={cx} y={14} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">ALLEGRO A3144E</text>
       </g>
     );
   }
@@ -705,7 +707,7 @@ export function renderExtendedHardwareSvg(
         <rect x={cx + 14} y={cy - 10} width={20} height={14} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={0.8} />
         <text x={cx + 24} y={cy} textAnchor="middle" fontSize={4.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">LM393</text>
         <circle cx={w - 12} cy={14} r={3} fill={vibration ? '#ef4444' : '#334155'} stroke={vibration ? '#fca5a5' : '#64748b'} strokeWidth={0.7} />
-        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">SW-420</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">SW-420 LM393</text>
       </g>
     );
   }
@@ -734,7 +736,7 @@ export function renderExtendedHardwareSvg(
         })}
         <rect x={14} y={14} width={4} height={8} rx={0.8} fill="#d4d4d8" />
         <rect x={20} y={14} width={4} height={8} rx={0.8} fill="#d4d4d8" />
-        <text x={cx} y={12} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">AT24C256</text>
+        <text x={cx} y={12} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">ATMEL AT24C256</text>
       </g>
     );
   }
@@ -757,7 +759,7 @@ export function renderExtendedHardwareSvg(
         <rect x={24} y={cy - 4} width={6} height={3} rx={0.6} fill="#d4d4d8" />
         <rect x={24} y={cy + 2} width={6} height={3} rx={0.6} fill="#d4d4d8" />
         <rect x={w - 34} y={cy - 2} width={10} height={4} rx={1} fill="#475569" stroke="#94a3b8" strokeWidth={0.6} />
-        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">ADS1115 16-BIT</text>
+        <text x={cx} y={14} textAnchor="middle" fontSize={6} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">TI ADS1115 16B</text>
       </g>
     );
   }
@@ -779,7 +781,7 @@ export function renderExtendedHardwareSvg(
         <rect x={16} y={cy - 4} width={5} height={3} rx={0.6} fill="#d4d4d8" />
         <rect x={w - 21} y={cy - 4} width={5} height={3} rx={0.6} fill="#d4d4d8" />
         <rect x={w - 21} y={cy + 3} width={5} height={3} rx={0.6} fill="#0f172a" />
-        <text x={cx} y={h - 7} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">MCP4725 DAC</text>
+        <text x={cx} y={h - 7} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">MCP4725A0T DAC</text>
       </g>
     );
   }

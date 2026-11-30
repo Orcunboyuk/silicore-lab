@@ -296,8 +296,8 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             <circle cx={454} cy={70} r={3.5} fill={ledPinD13 ? '#f59e0b' : '#422006'} stroke="#0b0f14" strokeWidth={0.7} />
             <text x={463} y={73} fontSize={6.5} fill="#e2e8f0" fontFamily="var(--font-mono)">L</text>
             {/* Silkscreen Title */}
-            <text x={324} y={84} textAnchor="middle" fontSize={12} fontWeight="700" letterSpacing="1" fill="#f8fafc" fontFamily="var(--font-mono)">
-              SILICORE UNO R3
+            <text x={324} y={84} textAnchor="middle" fontSize={11.5} fontWeight="700" letterSpacing="0.8" fill="#f8fafc" fontFamily="var(--font-mono)">
+              ARDUINO UNO R3 · ATmega328P-PU
             </text>
           </g>
         )}
@@ -307,18 +307,20 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           <g>
             <rect x={-8} y={32} width={54} height={44} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
             <rect x={-8} y={h - 86} width={56} height={42} rx={2} fill="#11161d" stroke="#334155" strokeWidth={1.2} />
-            {/* ATmega2560 TQFP-100 */}
+            {/* ATmega2560 TQFP-100 with gull-wing pads */}
             <g transform={`translate(${w * 0.54}, ${h * 0.5})`}>
+              <rect x={-36} y={-36} width={72} height={72} rx={2} fill="none" stroke="#94a3b8" strokeDasharray="3 2" strokeWidth={1.5} />
               <rect x={-32} y={-32} width={64} height={64} rx={2} fill="#11151c" stroke="#3b4758" strokeWidth={1.2} />
               <circle cx={-23} cy={-23} r={2} fill="#64748b" />
-              <text x={0} y={3} textAnchor="middle" fontSize={7.5} fontWeight="600" fill="#cbd5e1" fontFamily="var(--font-mono)">
-                ATMEGA2560
+              <text x={0} y={2} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+                ATMEGA2560-16AU
               </text>
             </g>
+            <rect x={128} y={76} width={32} height={14} rx={6} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
             <circle cx={w - 42} cy={68} r={3.5} fill="#22c55e" />
             <circle cx={w - 72} cy={68} r={3.5} fill={ledPinD13 ? '#f59e0b' : '#422006'} />
-            <text x={w * 0.54} y={76} textAnchor="middle" fontSize={11} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-              MEGA 2560
+            <text x={w * 0.54} y={76} textAnchor="middle" fontSize={10.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              MEGA 2560 R3 · 16MHz
             </text>
           </g>
         )}
@@ -328,6 +330,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           <g>
             <rect x={-6} y={h / 2 - 26} width={40} height={52} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
             <g transform={`translate(${w * 0.5}, ${h * 0.5}) rotate(45)`}>
+              <rect x={-25} y={-25} width={50} height={50} rx={2} fill="none" stroke="#94a3b8" strokeDasharray="3 2" strokeWidth={1.2} />
               <rect x={-22} y={-22} width={44} height={44} rx={2} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
               <circle cx={-15} cy={-15} r={1.8} fill="#64748b" />
             </g>
@@ -335,49 +338,74 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             <circle cx={133} cy={h / 2} r={5} fill="#e2e8f0" stroke="#94a3b8" />
             <circle cx={w - 48} cy={h / 2 - 22} r={3} fill="#22c55e" />
             <circle cx={w - 48} cy={h / 2 + 22} r={3} fill={ledPinD13 ? '#f59e0b' : '#422006'} />
-            <text x={w * 0.5} y={h - 32} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-              NANO V3
+            <text x={w * 0.5} y={h - 32} textAnchor="middle" fontSize={8.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              ARDUINO NANO V3.0 · ATmega328P-AU
             </text>
           </g>
         )}
 
-        {/* ESP32 / ESP8266 DEVKIT */}
+        {/* ESP32 / ESP32-S3 DEVKIT */}
         {isEsp && (
           <g>
+            {/* Left & Right Header Rails with Gold Pads */}
+            <rect x={0} y={18} width={15} height={h - 170} rx={1.5} fill="#0e1218" stroke="#334155" strokeWidth={0.8} />
+            <rect x={w - 15} y={18} width={15} height={h - 170} rx={1.5} fill="#0e1218" stroke="#334155" strokeWidth={0.8} />
             {/* Copper PCB Meander Wi-Fi Antenna in Keepout */}
-            <rect x={68} y={14} width={w - 136} height={58} rx={2} fill="#0e1218" stroke="#2d3748" strokeWidth={0.9} />
+            <rect x={64} y={14} width={w - 128} height={58} rx={2} fill="#0c1016" stroke="#2d3748" strokeWidth={0.9} />
             <path
-              d={`M${w / 2 - 52},66 V24 H${w / 2 - 36} V60 H${w / 2 - 20} V24 H${w / 2 - 4} V60 H${w / 2 + 12} V24 H${w / 2 + 28} V60 H${w / 2 + 44} V24`}
+              d={`M${w / 2 - 54},66 V22 H${w / 2 - 38} V60 H${w / 2 - 22} V22 H${w / 2 - 6} V60 H${w / 2 + 10} V22 H${w / 2 + 26} V60 H${w / 2 + 42} V22 H${w / 2 + 54}`}
               fill="none"
-              stroke="#d4af37"
-              strokeWidth={2}
+              stroke="#eab308"
+              strokeWidth={2.2}
+              strokeLinecap="square"
             />
-            {/* Brushed Nickel ESP-WROOM-32 RF Shield */}
-            <rect x={72} y={76} width={w - 144} height={154} rx={3} fill="#94a3b8" stroke="#64748b" strokeWidth={1.2} />
-            <rect x={80} y={84} width={w - 160} height={138} rx={2} fill="#a8b4c4" />
-            <text x={w / 2} y={146} textAnchor="middle" fontSize={9} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
-              ESP-WROOM-32
+            {/* Brushed Nickel ESP32-WROOM-32 RF Shield */}
+            <rect x={68} y={76} width={w - 136} height={158} rx={3} fill="#94a3b8" stroke="#475569" strokeWidth={1.3} />
+            <rect x={76} y={84} width={w - 152} height={142} rx={2} fill="#b2becd" stroke="#cbd5e1" strokeWidth={0.6} />
+            <text x={w / 2} y={142} textAnchor="middle" fontSize={10} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)">
+              {t.includes('s3') ? 'ESP32-S3-WROOM-1' : 'ESP32-WROOM-32'}
             </text>
-            <text x={w / 2} y={162} textAnchor="middle" fontSize={7} fill="#334155" fontFamily="var(--font-mono)">
-              Wi-Fi + BLE
+            <text x={w / 2} y={159} textAnchor="middle" fontSize={7.2} fontWeight="600" fill="#1e293b" fontFamily="var(--font-mono)">
+              {t.includes('s3') ? 'N16R8 · DUAL USB OTG' : '240MHz · 4MB · Wi-Fi + BLE'}
             </text>
-            {/* CP2102 USB-UART & AMS1117 Regulator */}
-            <rect x={w / 2 - 18} y={395} width={36} height={36} rx={2} fill="#11151c" stroke="#334155" strokeWidth={1} />
-            <rect x={w / 2 - 14} y={530} width={28} height={24} rx={2} fill="#11151c" stroke="#334155" strokeWidth={1} />
-            {/* EN & BOOT Tactile Switches */}
-            <rect x={84} y={h - 86} width={28} height={22} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
-            <circle cx={98} cy={h - 75} r={5} fill="#1e293b" />
-            <text x={98} y={h - 92} textAnchor="middle" fontSize={6.5} fill="#cbd5e1" fontFamily="var(--font-mono)">EN</text>
-            <rect x={w - 112} y={h - 86} width={28} height={22} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
-            <circle cx={w - 98} cy={h - 75} r={5} fill="#1e293b" />
-            <text x={w - 98} y={h - 92} textAnchor="middle" fontSize={6.5} fill="#cbd5e1" fontFamily="var(--font-mono)">BOOT</text>
-            {/* Bottom Micro-USB centered cleanly between GND1 (120) and GND2 (190) */}
-            <rect x={w / 2 - 24} y={h - 42} width={48} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
-            {/* PWR red LED + IO2 blue LED */}
-            <circle cx={98} cy={h - 46} r={3} fill="#ef4444" />
-            <circle cx={w - 98} cy={h - 46} r={3} fill={ledPinIo2 ? '#38bdf8' : '#172554'} />
-            <text x={w / 2} y={320} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-              {chipLabel}
+            <text x={w / 2} y={175} textAnchor="middle" fontSize={6.5} fill="#334155" fontFamily="var(--font-mono)">
+              FCC ID: 2AC7Z-ESPWROOM32
+            </text>
+            {/* 40MHz SMD Crystal Can & Decoupling Passives */}
+            <rect x={w / 2 - 18} y={266} width={36} height={20} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+            <text x={w / 2} y={279} textAnchor="middle" fontSize={6} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">40.000</text>
+            <rect x={w / 2 - 44} y={270} width={12} height={6} rx={1} fill="#b45309" stroke="#f59e0b" strokeWidth={0.5} />
+            <rect x={w / 2 + 32} y={270} width={12} height={6} rx={1} fill="#b45309" stroke="#f59e0b" strokeWidth={0.5} />
+            {/* CP2102 QFN-28 USB-UART Bridge with perimeter pads */}
+            <rect x={w / 2 - 22} y={386} width={44} height={44} rx={2} fill="none" stroke="#cbd5e1" strokeDasharray="3 2" strokeWidth={1.6} />
+            <rect x={w / 2 - 19} y={389} width={38} height={38} rx={2} fill="#0e1218" stroke="#475569" strokeWidth={1} />
+            <circle cx={w / 2 - 12} cy={396} r={1.8} fill="#94a3b8" />
+            <text x={w / 2} y={411} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">CP2102</text>
+            {/* AMS1117-3.3 SOT-223 Regulator + Heatsink Tab + Leads */}
+            <rect x={w / 2 - 18} y={510} width={36} height={10} rx={1} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
+            <rect x={w / 2 - 20} y={520} width={40} height={24} rx={2} fill="#0e1218" stroke="#475569" strokeWidth={1} />
+            <rect x={w / 2 - 14} y={544} width={5} height={7} fill="#cbd5e1" />
+            <rect x={w / 2 - 2.5} y={544} width={5} height={7} fill="#cbd5e1" />
+            <rect x={w / 2 + 9} y={544} width={5} height={7} fill="#cbd5e1" />
+            <text x={w / 2} y={535} textAnchor="middle" fontSize={5.8} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">AMS1117-3.3</text>
+            {/* EN & BOOT Tactile Switches with 4 corner SMD legs */}
+            <rect x={82} y={h - 90} width={32} height={24} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+            <circle cx={98} cy={h - 78} r={5.5} fill="#1e293b" stroke="#475569" strokeWidth={0.8} />
+            <text x={98} y={h - 96} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">EN</text>
+            <rect x={w - 114} y={h - 90} width={32} height={24} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+            <circle cx={w - 98} cy={h - 78} r={5.5} fill="#1e293b" stroke="#475569" strokeWidth={0.8} />
+            <text x={w - 98} y={h - 96} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">BOOT</text>
+            {/* Beveled Micro-USB Port with contact tongue */}
+            <rect x={w / 2 - 26} y={h - 42} width={52} height={36} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+            <rect x={w / 2 - 18} y={h - 32} width={36} height={12} rx={1} fill="#1e293b" />
+            <rect x={w / 2 - 12} y={h - 28} width={24} height={4} fill="#eab308" opacity={0.8} />
+            {/* Labeled PWR red LED + IO2 blue LED */}
+            <circle cx={98} cy={h - 46} r={3.2} fill="#ef4444" stroke="#7f1d1d" strokeWidth={0.7} />
+            <text x={98} y={h - 34} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#fca5a5" fontFamily="var(--font-mono)">PWR</text>
+            <circle cx={w - 98} cy={h - 46} r={3.2} fill={ledPinIo2 ? '#38bdf8' : '#172554'} stroke="#1e3a8a" strokeWidth={0.7} />
+            <text x={w - 98} y={h - 34} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#93c5fd" fontFamily="var(--font-mono)">IO2</text>
+            <text x={w / 2} y={326} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              {t.includes('s3') ? 'ESP32-S3-DevKitC-1' : 'ESP32-DevKitC V4'}
             </text>
           </g>
         )}
@@ -387,24 +415,33 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           <g>
             {/* Top Micro-USB Port (top edge is clear of pins) */}
             <rect x={w / 2 - 28} y={2} width={56} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
+            <rect x={w / 2 - 18} y={8} width={36} height={10} rx={1} fill="#1e293b" />
             {/* White BOOTSEL tactile switch */}
             <rect x={w / 2 - 34} y={102} width={42} height={28} rx={3} fill="#f8fafc" stroke="#94a3b8" strokeWidth={1} />
             <circle cx={w / 2 - 13} cy={116} r={6} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
             <text x={w / 2 - 13} y={96} textAnchor="middle" fontSize={6.5} fill="#d1fae5" fontFamily="var(--font-mono)">BOOTSEL</text>
             {/* Onboard GP25 SMD LED */}
             <circle cx={w / 2 + 24} cy={116} r={3.5} fill={ledPinIo2 ? '#4ade80' : '#064e3b'} stroke="#0b0f14" strokeWidth={0.6} />
+            <text x={w / 2 + 24} y={128} textAnchor="middle" fontSize={5.5} fill="#86efac" fontFamily="var(--font-mono)">GP25</text>
             {/* Center RP2040 QFN-56 */}
+            <rect x={w / 2 - 41} y={227} width={82} height={82} rx={3} fill="none" stroke="#94a3b8" strokeDasharray="3 2" strokeWidth={1.2} />
             <rect x={w / 2 - 38} y={230} width={76} height={76} rx={3} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
             <circle cx={w / 2 - 26} cy={242} r={2} fill="#64748b" />
-            <text x={w / 2} y={270} textAnchor="middle" fontSize={8.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+            <text x={w / 2} y={268} textAnchor="middle" fontSize={8.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
               RP2040
+            </text>
+            <text x={w / 2} y={282} textAnchor="middle" fontSize={5.8} fill="#94a3b8" fontFamily="var(--font-mono)">
+              SC0915 Dual M0+
             </text>
             {/* Optional CYW43439 RF Shield on Pico W */}
             {t.includes('pico-w') && (
-              <rect x={w / 2 - 38} y={368} width={76} height={78} rx={2} fill="#94a3b8" stroke="#64748b" strokeWidth={1} />
+              <g>
+                <rect x={w / 2 - 38} y={368} width={76} height={78} rx={2} fill="#94a3b8" stroke="#64748b" strokeWidth={1} />
+                <text x={w / 2} y={410} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)">CYW43439</text>
+              </g>
             )}
-            <text x={w / 2} y={h - 54} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-              {chipLabel}
+            <text x={w / 2} y={h - 54} textAnchor="middle" fontSize={8.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              {t.includes('pico-w') ? 'RPi PICO W · SC0918' : 'RPi PICO · SC0915'}
             </text>
           </g>
         )}
@@ -414,14 +451,19 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           <g>
             <rect x={w / 2 - 24} y={2} width={48} height={30} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
             <g transform={`translate(${w / 2}, ${h * 0.48}) rotate(45)`}>
+              <rect x={-33} y={-33} width={66} height={66} rx={2} fill="none" stroke="#94a3b8" strokeDasharray="3 2" strokeWidth={1.2} />
               <rect x={-30} y={-30} width={60} height={60} rx={2} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
               <circle cx={-21} cy={-21} r={2} fill="#64748b" />
             </g>
+            <text x={w / 2} y={h * 0.48 + 3} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+              STM32F103C8T6
+            </text>
+            <rect x={w / 2 - 14} y={h * 0.48 - 70} width={28} height={11} rx={4} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
             {/* Yellow BOOT0/1 jumpers */}
             <rect x={w / 2 - 26} y={h - 140} width={52} height={20} rx={2} fill="#eab308" stroke="#854d0e" strokeWidth={0.9} />
             <circle cx={w / 2 + 26} cy={92} r={3.5} fill={ledPinIo2 ? '#4ade80' : '#064e3b'} />
-            <text x={w / 2} y={h - 50} textAnchor="middle" fontSize={9} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-              {chipLabel}
+            <text x={w / 2} y={h - 50} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+              STM32F103C8T6 · BLUE PILL
             </text>
           </g>
         )}
@@ -489,11 +531,15 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   }
 
   if (t.includes('diode')) {
+    const isZener = t.includes('zener');
     return (
       <g>
         <line x1={8} y1={h / 2} x2={w - 8} y2={h / 2} stroke="#cbd5e1" strokeWidth={2} />
-        <rect x={18} y={h / 2 - 6} width={w - 36} height={12} rx={2} fill={t.includes('zener') ? '#dc2626' : '#1e293b'} stroke="#475569" />
-        <rect x={w - 25} y={h / 2 - 6} width={4} height={12} fill="#e2e8f0" />
+        <rect x={16} y={h / 2 - 6} width={w - 32} height={12} rx={2} fill={isZener ? '#b91c1c' : '#1e293b'} stroke="#475569" />
+        <rect x={w - 24} y={h / 2 - 6} width={4} height={12} fill="#e2e8f0" />
+        <text x={w / 2} y={h - 2} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          {isZener ? '1N4733A 5.1V' : '1N4148'}
+        </text>
       </g>
     );
   }
@@ -609,8 +655,8 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             style={{ width: '100%', height: '100%' }}
           />
         </foreignObject>
-        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={6.5} fill="#cbd5e1" fontFamily="var(--font-mono)">
-          {def.shortName}
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={6} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          {isTft ? 'ILI9341 2.4" TFT' : t.includes('epaper') ? 'SSD1680 2.9" ePaper' : 'SSD1306 · 0.96" OLED'}
         </text>
       </g>
     );
@@ -794,18 +840,23 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     );
   }
 
-  // 13. SERVO MOTOR SG90 / MG996R (Animated Horn)
+  // 13. SERVO MOTOR SG90 / MG996R (Animated Horn + Mounting Ears)
   if (t.startsWith('servo')) {
     const angle = visual?.servoAngle ?? 90;
+    const isMg = t.includes('mg996');
     return (
       <g>
-        <rect x={4} y={10} width={w - 8} height={h - 20} rx={3} fill={t.includes('mg996') ? '#1e293b' : '#0284c7'} stroke="#38bdf8" strokeWidth={1.2} />
+        <rect x={0} y={h / 2 - 4} width={w} height={8} rx={2} fill={isMg ? '#0f172a' : '#0369a1'} stroke="#38bdf8" strokeWidth={0.8} />
+        <rect x={6} y={10} width={w - 12} height={h - 20} rx={3} fill={isMg ? '#1e293b' : '#0284c7'} stroke="#38bdf8" strokeWidth={1.2} />
         <circle cx={w * 0.34} cy={h / 2} r={14} fill="#0c4a6e" stroke="#7dd3fc" strokeWidth={1} />
         <g transform={`translate(${w * 0.34},${h / 2}) rotate(${angle - 90})`}>
           <rect x={-4} y={-24} width={8} height={28} rx={4} fill="#f8fafc" stroke="#94a3b8" strokeWidth={0.8} />
-          <circle cx={0} cy={0} r={4} fill="#cbd5e1" />
+          <circle cx={0} cy={0} r={4} fill="#cbd5e1" stroke="#475569" strokeWidth={0.7} />
         </g>
-        <text x={w * 0.72} y={h / 2 + 3} textAnchor="middle" fontSize={8} fill="#f8fafc" fontFamily="var(--font-mono)">
+        <text x={w * 0.72} y={h / 2 - 2} textAnchor="middle" fontSize={6} fontWeight="700" fill="#bae6fd" fontFamily="var(--font-mono)">
+          {isMg ? 'MG996R' : 'SG90'}
+        </text>
+        <text x={w * 0.72} y={h / 2 + 8} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
           {Math.round(angle)}°
         </text>
       </g>
@@ -815,16 +866,21 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   // 14. STEPPER / DC MOTOR
   if (t.includes('stepper') || t.includes('dc-motor')) {
     const angle = visual?.stepperAngle ?? ((visual?.motorRpm ?? 0) * 3) % 360;
+    const label = t.includes('nema17') ? 'NEMA17 · A4988' : t.includes('28byj') ? '28BYJ-48 · ULN2003' : def.shortName;
     return (
       <g>
         <rect x={4} y={4} width={w - 8} height={h - 8} rx={6} fill="#1e293b" stroke="#64748b" strokeWidth={1.4} />
-        <circle cx={w / 2} cy={h / 2} r={Math.min(w, h) * 0.32} fill="#334155" stroke="#94a3b8" strokeWidth={1.2} />
+        <circle cx={12} cy={12} r={2.2} fill="#cbd5e1" />
+        <circle cx={w - 12} cy={12} r={2.2} fill="#cbd5e1" />
+        <circle cx={12} cy={h - 12} r={2.2} fill="#cbd5e1" />
+        <circle cx={w - 12} cy={h - 12} r={2.2} fill="#cbd5e1" />
+        <circle cx={w / 2} cy={h / 2} r={Math.min(w, h) * 0.3} fill="#334155" stroke="#94a3b8" strokeWidth={1.2} />
         <g transform={`translate(${w / 2},${h / 2}) rotate(${angle})`}>
           <circle cx={0} cy={0} r={6} fill="#cbd5e1" />
-          <line x1={0} y1={0} x2={0} y2={-Math.min(w, h) * 0.26} stroke="#f59e0b" strokeWidth={2.5} />
+          <line x1={0} y1={0} x2={0} y2={-Math.min(w, h) * 0.25} stroke="#f59e0b" strokeWidth={2.5} />
         </g>
-        <text x={w / 2} y={h - 6} textAnchor="middle" fontSize={7.5} fill="#cbd5e1" fontFamily="var(--font-mono)">
-          {def.shortName}
+        <text x={w / 2} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          {label}
         </text>
       </g>
     );
@@ -836,12 +892,15 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.3} />
-        <circle cx={w * 0.28} cy={h / 2} r={18} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.5} />
-        <circle cx={w * 0.28} cy={h / 2} r={12} fill="#1e293b" />
-        <circle cx={w * 0.72} cy={h / 2} r={18} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.5} />
-        <circle cx={w * 0.72} cy={h / 2} r={12} fill="#1e293b" />
-        <rect x={w / 2 - 12} y={4} width={24} height={9} rx={3} fill="#e2e8f0" />
-        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={7.5} fill="#f8fafc" fontFamily="var(--font-mono)">
+        <circle cx={w * 0.28} cy={h / 2} r={19} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.5} />
+        <circle cx={w * 0.28} cy={h / 2} r={13} fill="#1e293b" stroke="#94a3b8" strokeDasharray="2 1.5" strokeWidth={0.8} />
+        <circle cx={w * 0.72} cy={h / 2} r={19} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.5} />
+        <circle cx={w * 0.72} cy={h / 2} r={13} fill="#1e293b" stroke="#94a3b8" strokeDasharray="2 1.5" strokeWidth={0.8} />
+        <rect x={w / 2 - 12} y={5} width={24} height={9} rx={3} fill="#e2e8f0" stroke="#64748b" strokeWidth={0.7} />
+        <text x={w / 2} y={h - 13} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
+          HC-SR04 · 40kHz
+        </text>
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={7} fontWeight="700" fill="#7dd3fc" fontFamily="var(--font-mono)">
           {dist} cm
         </text>
       </g>
@@ -854,12 +913,10 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <circle cx={w / 2} cy={h / 2} r={Math.min(w, h) * 0.42} fill="#11151c" stroke={active ? '#f59e0b' : '#475569'} strokeWidth={1.5} />
-        <circle cx={w / 2} cy={h / 2} r={4} fill={active ? '#f59e0b' : '#334155'} />
-        {active && (
-          <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={7} fill="#f59e0b" fontFamily="var(--font-mono)">
-            {Math.round(visual?.buzzerFreqHz ?? 0)}Hz
-          </text>
-        )}
+        <circle cx={w / 2} cy={h / 2} r={4.5} fill={active ? '#f59e0b' : '#334155'} />
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={5.8} fontWeight="700" fill={active ? '#f59e0b' : '#cbd5e1'} fontFamily="var(--font-mono)">
+          {active ? `${Math.round(visual?.buzzerFreqHz ?? 0)}Hz` : 'MH-FMD 5V'}
+        </text>
       </g>
     );
   }
@@ -894,7 +951,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke={closed ? '#22c55e' : '#38bdf8'} strokeWidth={1.4} />
-        <rect x={8} y={8} width={w - 16} height={h - 22} rx={2} fill="#0b2d4d" />
+        <rect x={8} y={8} width={w - 16} height={h - 22} rx={2} fill="#0284c7" stroke="#7dd3fc" strokeWidth={0.8} />
         <line x1={16} y1={h / 2} x2={w / 2 - 8} y2={h / 2} stroke="#cbd5e1" strokeWidth={1.8} />
         <line
           x1={w / 2 - 8}
@@ -904,20 +961,21 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           stroke={closed ? '#22c55e' : '#f59e0b'}
           strokeWidth={2}
         />
-        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={7} fill="#e2e8f0" fontFamily="var(--font-mono)">
-          {closed ? 'NO CLOSED' : 'RELAY'}
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          {closed ? 'SRD-05VDC NO' : 'SRD-05VDC-SL-C'}
         </text>
       </g>
     );
   }
 
   if (t.startsWith('battery')) {
+    const is9v = t.includes('9v');
     return (
       <g>
         <rect x={4} y={6} width={w - 8} height={h - 12} rx={4} fill="#1f2937" stroke="#f59e0b" strokeWidth={1.4} />
         <rect x={4} y={6} width={Math.min(18, w * 0.25)} height={h - 12} rx={3} fill="#b45309" />
-        <text x={w / 2 + 4} y={h / 2 + 3} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-          {def.shortName}
+        <text x={w / 2 + 4} y={h / 2 + 3} textAnchor="middle" fontSize={7.2} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          {is9v ? '6F22 9V ALK' : 'INR18650 3.7V'}
         </text>
       </g>
     );
@@ -990,8 +1048,8 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             />
           )),
         )}
-        <text x={w / 2} y={h - 22} textAnchor="middle" fontSize={8} fontWeight="700" fill={is22 ? '#0f172a' : '#f8fafc'} fontFamily="var(--font-mono)">
-          {def.shortName}
+        <text x={w / 2} y={h - 22} textAnchor="middle" fontSize={7.2} fontWeight="700" fill={is22 ? '#0f172a' : '#f8fafc'} fontFamily="var(--font-mono)">
+          {is22 ? 'AOSONG AM2302 · DHT22' : 'AOSONG DHT11'}
         </text>
         {visual?.textOverlay && (
           <text x={w / 2} y={h - 9} textAnchor="middle" fontSize={7.5} fontWeight="600" fill={is22 ? '#0369a1' : '#fde047'} fontFamily="var(--font-mono)">
@@ -1006,11 +1064,16 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#3b1d6a" stroke="#a855f7" strokeWidth={1.4} />
-        {/* Bosch Metallic Pressure Cap */}
-        <rect x={w / 2 - 14} y={h / 2 - 16} width={28} height={24} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
-        <circle cx={w / 2 + 6} cy={h / 2 - 8} r={2.2} fill="#1e293b" />
-        <text x={w / 2} y={h / 2 + 20} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f3e8ff" fontFamily="var(--font-mono)">
-          {def.shortName}
+        <circle cx={8} cy={8} r={2.3} fill="#0b0f14" stroke="#eab308" strokeWidth={1} />
+        <circle cx={w - 8} cy={8} r={2.3} fill="#0b0f14" stroke="#eab308" strokeWidth={1} />
+        {/* Bosch Metallic LGA-8 Pressure Cap + SMD Pull-ups */}
+        <rect x={w / 2 - 14} y={h / 2 - 18} width={28} height={24} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+        <circle cx={w / 2 + 6} cy={h / 2 - 10} r={2.2} fill="#1e293b" />
+        <rect x={16} y={h / 2 - 8} width={8} height={4} rx={0.6} fill="#cbd5e1" />
+        <rect x={16} y={h / 2} width={8} height={4} rx={0.6} fill="#cbd5e1" />
+        <rect x={w - 26} y={h / 2 - 6} width={12} height={8} rx={1} fill="#11151c" stroke="#475569" strokeWidth={0.7} />
+        <text x={w / 2} y={h / 2 + 20} textAnchor="middle" fontSize={7.2} fontWeight="700" fill="#f3e8ff" fontFamily="var(--font-mono)">
+          {t.includes('bmp') ? 'BOSCH BMP280 · 0x76' : 'BOSCH BME280 · 0x76'}
         </text>
         {visual?.textOverlay && (
           <text x={w / 2} y={h / 2 + 31} textAnchor="middle" fontSize={7} fill="#38bdf8" fontFamily="var(--font-mono)">
@@ -1025,15 +1088,18 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
+        <circle cx={8} cy={h - 8} r={2.3} fill="#0b0f14" stroke="#eab308" strokeWidth={1} />
+        <circle cx={w - 8} cy={h - 8} r={2.3} fill="#0b0f14" stroke="#eab308" strokeWidth={1} />
+        <rect x={w / 2 - 16} y={h / 2 - 16} width={32} height={32} rx={2} fill="none" stroke="#cbd5e1" strokeDasharray="2 1.5" strokeWidth={0.9} />
         <rect x={w / 2 - 14} y={h / 2 - 14} width={28} height={28} rx={2} fill="#11151c" stroke="#475569" />
         <circle cx={w / 2 - 8} cy={h / 2 - 8} r={1.8} fill="#94a3b8" />
-        {/* X / Y Axis Arrows */}
-        <path d={`M${w / 2 + 20},${h / 2 + 8} H${w - 14} M${w - 18},${h / 2 + 5} L${w - 14},${h / 2 + 8} L${w - 18},${h / 2 + 11}`} stroke="#f8fafc" strokeWidth={1.2} fill="none" />
+        <rect x={16} y={h / 2 - 16} width={10} height={6} rx={1} fill="#d97706" />
+        <path d={`M${w / 2 + 22},${h / 2 + 8} H${w - 14} M${w - 18},${h / 2 + 5} L${w - 14},${h / 2 + 8} L${w - 18},${h / 2 + 11}`} stroke="#f8fafc" strokeWidth={1.2} fill="none" />
         <text x={w - 12} y={h / 2 + 4} fontSize={7} fill="#f8fafc" fontFamily="var(--font-mono)">X</text>
-        <path d={`M18,${h / 2 + 16} V${h / 2 - 6} M15,${h / 2 - 2} L18,${h / 2 - 6} L21,${h / 2 - 2}`} stroke="#f8fafc" strokeWidth={1.2} fill="none" />
-        <text x={24} y={h / 2 - 4} fontSize={7} fill="#f8fafc" fontFamily="var(--font-mono)">Y</text>
-        <text x={w / 2} y={h / 2 + 27} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          MPU6050
+        <path d={`M18,${h / 2 + 16} V${h / 2 - 4} M15,${h / 2} L18,${h / 2 - 4} L21,${h / 2}`} stroke="#f8fafc" strokeWidth={1.2} fill="none" />
+        <text x={24} y={h / 2 - 2} fontSize={7} fill="#f8fafc" fontFamily="var(--font-mono)">Y</text>
+        <text x={w / 2} y={h / 2 + 29} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          TDK MPU-6050 · GY-521
         </text>
       </g>
     );
@@ -1043,15 +1109,28 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
-        {/* R100 Current Shunt Resistor */}
-        <rect x={20} y={h / 2 - 12} width={36} height={22} rx={2} fill="#11151c" stroke="#cbd5e1" strokeWidth={1} />
-        <text x={38} y={h / 2 + 2} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">R100</text>
-        {/* Screw Terminal Block */}
-        <rect x={w - 44} y={h / 2 - 14} width={34} height={26} rx={2} fill="#15803d" stroke="#22c55e" strokeWidth={1} />
-        <circle cx={w - 35} cy={h / 2 - 1} r={4} fill="#cbd5e1" />
-        <circle cx={w - 19} cy={h / 2 - 1} r={4} fill="#cbd5e1" />
-        <text x={w / 2} y={h / 2 + 24} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          INA219
+        <circle cx={8} cy={8} r={2.3} fill="#0b0f14" stroke="#eab308" strokeWidth={1} />
+        <circle cx={w - 8} cy={8} r={2.3} fill="#0b0f14" stroke="#eab308" strokeWidth={1} />
+        {/* 2512 R100 Current Shunt Resistor with metallic endcaps */}
+        <rect x={14} y={h / 2 - 14} width={6} height={24} rx={1} fill="#cbd5e1" />
+        <rect x={46} y={h / 2 - 14} width={6} height={24} rx={1} fill="#cbd5e1" />
+        <rect x={20} y={h / 2 - 14} width={26} height={24} rx={1} fill="#11151c" stroke="#475569" strokeWidth={0.9} />
+        <text x={33} y={h / 2 + 1} textAnchor="middle" fontSize={7} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">R100</text>
+        {/* SOT23-8 INA219 IC */}
+        <rect x={62} y={h / 2 - 9} width={16} height={14} rx={1.5} fill="#0f172a" stroke="#64748b" strokeWidth={0.8} />
+        <rect x={64} y={h / 2 - 12} width={3} height={3} fill="#cbd5e1" />
+        <rect x={69} y={h / 2 - 12} width={3} height={3} fill="#cbd5e1" />
+        <rect x={74} y={h / 2 - 12} width={3} height={3} fill="#cbd5e1" />
+        <rect x={64} y={h / 2 + 5} width={3} height={3} fill="#cbd5e1" />
+        <rect x={74} y={h / 2 + 5} width={3} height={3} fill="#cbd5e1" />
+        {/* Phoenix Green Screw Terminal Block */}
+        <rect x={w - 46} y={h / 2 - 16} width={36} height={28} rx={2} fill="#15803d" stroke="#22c55e" strokeWidth={1} />
+        <circle cx={w - 36} cy={h / 2 - 2} r={4.5} fill="#cbd5e1" stroke="#475569" strokeWidth={0.7} />
+        <line x1={w - 39} y1={h / 2 - 2} x2={w - 33} y2={h / 2 - 2} stroke="#334155" strokeWidth={1} />
+        <circle cx={w - 20} cy={h / 2 - 2} r={4.5} fill="#cbd5e1" stroke="#475569" strokeWidth={0.7} />
+        <line x1={w - 23} y1={h / 2 - 2} x2={w - 17} y2={h / 2 - 2} stroke="#334155" strokeWidth={1} />
+        <text x={w / 2} y={h - 22} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
+          TI INA219B · 0x40
         </text>
       </g>
     );
@@ -1062,11 +1141,11 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#133d32" stroke="#22c55e" strokeWidth={1.4} />
         {/* Metallic SX1276 RF Shield Can */}
-        <rect x={w / 2 - 30} y={14} width={60} height={32} rx={2} fill="#94a3b8" stroke="#475569" strokeWidth={1.1} />
+        <rect x={w / 2 - 34} y={14} width={68} height={36} rx={2} fill="#94a3b8" stroke="#475569" strokeWidth={1.1} />
         {/* Brass SMA Antenna Port */}
         <rect x={w - 8} y={h / 2 - 8} width={10} height={16} rx={1} fill="#eab308" stroke="#a16207" strokeWidth={0.9} />
-        <text x={w / 2} y={29} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)">SX1276</text>
-        <text x={w / 2} y={40} textAnchor="middle" fontSize={6.5} fill="#1e293b" fontFamily="var(--font-mono)">LoRa RF</text>
+        <text x={w / 2} y={30} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)">SEMTECH SX1276</text>
+        <text x={w / 2} y={42} textAnchor="middle" fontSize={6.2} fontWeight="600" fill="#1e293b" fontFamily="var(--font-mono)">RFM95W · 868MHz</text>
         {visual?.textOverlay && (
           <text x={w / 2} y={h - 6} textAnchor="middle" fontSize={6.5} fill="#4ade80" fontFamily="var(--font-mono)">
             {visual.textOverlay}
@@ -1081,12 +1160,13 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0f3460" stroke="#38bdf8" strokeWidth={1.4} />
-        <rect x={16} y={h / 2 - 12} width={isCan ? 42 : 30} height={22} rx={2} fill="#11151c" stroke="#475569" />
+        <rect x={14} y={h / 2 - 14} width={isCan ? 44 : 30} height={24} rx={2} fill="#11151c" stroke="#475569" />
+        {isCan && <rect x={64} y={h / 2 - 8} width={20} height={10} rx={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />}
         <rect x={w - 36} y={h / 2 - 14} width={26} height={28} rx={2} fill="#15803d" stroke="#22c55e" strokeWidth={1} />
         <circle cx={w - 23} cy={h / 2 - 6} r={3.5} fill="#cbd5e1" />
         <circle cx={w - 23} cy={h / 2 + 6} r={3.5} fill="#cbd5e1" />
-        <text x={w / 2 - 8} y={h / 2 + 24} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-          {isCan ? 'MCP2515 CAN' : 'MAX485'}
+        <text x={w / 2 - 6} y={h - 10} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          {isCan ? 'MCP2515 + TJA1050' : 'MAXIM MAX485CSA'}
         </text>
       </g>
     );
@@ -1096,12 +1176,20 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
-        {/* Ceramic Patch Antenna */}
-        <rect x={w / 2 - 20} y={h / 2 - 18} width={40} height={36} rx={3} fill="#d6c5a3" stroke="#9b8a6b" strokeWidth={1.1} />
-        <circle cx={w / 2} cy={h / 2} r={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
-        <circle cx={14} cy={h - 14} r={2.5} fill="#22c55e" />
-        <text x={w / 2} y={h - 12} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          NEO-6M GPS
+        <circle cx={8} cy={8} r={2.2} fill="#0b0f14" stroke="#eab308" strokeWidth={0.9} />
+        <circle cx={w - 8} cy={8} r={2.2} fill="#0b0f14" stroke="#eab308" strokeWidth={0.9} />
+        {/* Chamfered Ceramic GPS Patch Antenna + Shielded Frame */}
+        <rect x={w / 2 - 22} y={14} width={44} height={36} rx={3} fill="#d6c5a3" stroke="#9b8a6b" strokeWidth={1.1} />
+        <circle cx={w / 2} cy={32} r={3.2} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
+        {/* MS621FE Coin Cell + U.FL Antenna Socket + EEPROM */}
+        <circle cx={20} cy={32} r={8} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.9} />
+        <rect x={w - 24} y={22} width={10} height={10} rx={2} fill="#eab308" stroke="#a16207" strokeWidth={0.8} />
+        <circle cx={14} cy={h - 14} r={2.6} fill="#22c55e" stroke="#14532d" strokeWidth={0.6} />
+        <text x={w / 2} y={h - 17} textAnchor="middle" fontSize={6.6} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          u-blox NEO-6M-0-001
+        </text>
+        <text x={w / 2} y={h - 7} textAnchor="middle" fontSize={5.5} fill="#bfdbfe" fontFamily="var(--font-mono)">
+          GY-NEO6MV2
         </text>
       </g>
     );
@@ -1111,11 +1199,21 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     return (
       <g>
         <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
-        {/* Brushed Steel MicroSD Card Cage */}
-        <rect x={w / 2 - 26} y={h / 2 - 16} width={52} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
-        <rect x={w / 2 - 18} y={h / 2 + 12} width={36} height={10} rx={1} fill="#11151c" />
-        <text x={w / 2} y={h / 2 + 2} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
-          microSD
+        <circle cx={8} cy={8} r={2.2} fill="#0b0f14" stroke="#eab308" strokeWidth={0.9} />
+        <circle cx={w - 8} cy={8} r={2.2} fill="#0b0f14" stroke="#eab308" strokeWidth={0.9} />
+        {/* Brushed Steel MicroSD Push-Push Cage */}
+        <rect x={w / 2 - 28} y={14} width={56} height={36} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+        <rect x={w / 2 - 20} y={18} width={14} height={6} rx={1} fill="#94a3b8" />
+        <rect x={w / 2 + 6} y={18} width={14} height={6} rx={1} fill="#94a3b8" />
+        <rect x={w / 2 - 19} y={44} width={38} height={9} rx={1} fill="#11151c" />
+        {/* 74LVC125A Buffer + AMS1117-3.3 */}
+        <rect x={14} y={58} width={22} height={9} rx={1} fill="#0f172a" stroke="#64748b" strokeWidth={0.7} />
+        <rect x={w - 30} y={58} width={16} height={9} rx={1} fill="#0f172a" stroke="#64748b" strokeWidth={0.7} />
+        <text x={w / 2} y={34} textAnchor="middle" fontSize={5.2} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
+          microSD PUSH-PUSH
+        </text>
+        <text x={w / 2} y={h - 21} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
+          MicroSD SPI · 74LVC125A
         </text>
       </g>
     );
@@ -1137,8 +1235,8 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         ) : (
           <path d={`M${w / 2 - 13},${h / 2 - 6} A13,13 0 0,1 ${w / 2 + 13},${h / 2 - 6} L${w / 2 + 13},${h / 2 + 8} L${w / 2 - 13},${h / 2 + 8} Z`} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
         )}
-        <text x={w / 2} y={h / 2 + 21} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
-          {def.shortName}
+        <text x={w / 2} y={h / 2 + 21} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          {t.includes('2n2222') ? '2N2222A' : t.includes('2n2907') ? '2N2907A' : t.includes('irf540') ? 'IRF540N' : t.includes('irf9540') ? 'IRF9540N' : def.shortName}
         </text>
       </g>
     );
@@ -1165,6 +1263,16 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
 
   // 17. IC PACKAGES (555, 74HC*, etc.) & GENERIC MODULES
   const isIc = t.startsWith('ic-');
+  const fullIcLabel =
+    t === 'ic-555'
+      ? 'TI NE555P'
+      : t === 'ic-74hc595'
+        ? 'SN74HC595N'
+        : t === 'ic-74hc08'
+          ? 'SN74HC08N'
+          : t === 'ic-74hc04'
+            ? 'SN74HC04N'
+            : def.shortName;
   const modFill = isIc
     ? '#14171d'
     : def.category === 'comm'
@@ -1191,18 +1299,19 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         <>
           <path d={`M${w / 2 - 6},0 A6,6 0 0,0 ${w / 2 + 6},0`} fill="#0b0f14" stroke="#475569" />
           <rect x={28} y={6} width={w - 56} height={h - 12} rx={1.5} fill="#0e1116" stroke="#2a3442" strokeWidth={0.8} />
+          <circle cx={34} cy={14} r={2} fill="#64748b" />
         </>
       )}
       <text
         x={w / 2}
         y={h / 2 + (visual?.textOverlay ? -3 : 3)}
         textAnchor="middle"
-        fontSize={isIc ? 8 : 8.5}
+        fontSize={isIc ? 7.2 : 8}
         fontWeight="700"
         fill="#e6edf3"
         fontFamily="var(--font-mono)"
       >
-        {def.shortName}
+        {fullIcLabel}
       </text>
       {visual?.textOverlay && (
         <text x={w / 2} y={h / 2 + 10} textAnchor="middle" fontSize={7} fill="#38bdf8" fontFamily="var(--font-mono)">
