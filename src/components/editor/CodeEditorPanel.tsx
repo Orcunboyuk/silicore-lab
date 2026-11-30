@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import {
   EditorView,
   highlightActiveLine,
@@ -49,10 +49,29 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
   onAddFile,
   onCompileAndLoad,
 }) => {
+  const FONT_STORAGE_KEY = 'silicore.editorFontSize';
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const fontCompRef = useRef(new Compartment());
   const [newFileName, setNewFileName] = useState('');
   const [addingFile, setAddingFile] = useState(false);
+  const [fontSize, setFontSize] = useState<number>(() => {
+    try {
+      const stored = localStorage.getItem(FONT_STORAGE_KEY);
+      const parsed = stored ? parseFloat(stored) : NaN;
+      if (Number.isFinite(parsed)) return Math.min(18, Math.max(10, parsed));
+    } catch {}
+    return 12.5;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FONT_STORAGE_KEY, String(fontSize));
+    } catch {}
+  }, [fontSize]);
+
+  const buildFontTheme = (px: number) =>
+    EditorView.theme({ '&': { fontSize: `${px}px` } });
 
   const activeFile = useMemo(
     () => files.find((f) => f.name === activeFileName) ?? files[0],
@@ -71,7 +90,6 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
     const customTheme = EditorView.theme({
       '&': {
         height: '100%',
-        fontSize: '12.5px',
         fontFamily: 'var(--font-mono)',
         backgroundColor: theme === 'dark' ? '#0b0f14' : '#ffffff',
       },
@@ -94,6 +112,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       getLangExtension(activeFile),
       customTheme,
+      fontCompRef.current.of(buildFontTheme(fontSize)),
       ...(theme === 'dark' ? [oneDark] : []),
       keymap.of([
         indentWithTab,
@@ -136,6 +155,14 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
     // Rebuild editor cleanly on file tab switch or theme switch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFile?.name, theme]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: fontCompRef.current.reconfigure(buildFontTheme(fontSize)),
+    });
+  }, [fontSize]);
 
   // Keep doc synchronized when switching templates without changing filename
   useEffect(() => {
@@ -256,18 +283,36 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          className="wb-mini-btn"
-          style={{
-            borderColor: 'var(--accent-copper)',
-            color: 'var(--accent-copper)',
-            fontWeight: 600,
-          }}
-          onClick={onCompileAndLoad}
-        >
-          {lang === 'tr' ? 'Derle & Yükle (Ctrl+S)' : 'Build & Load (Ctrl+S)'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-code-font-down"
+            onClick={() => setFontSize((s) => Math.max(10, Number((s - 1).toFixed(1))))}
+          >
+            A-
+          </button>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-code-font-up"
+            onClick={() => setFontSize((s) => Math.min(18, Number((s + 1).toFixed(1))))}
+          >
+            A+
+          </button>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            style={{
+              borderColor: 'var(--accent-copper)',
+              color: 'var(--accent-copper)',
+              fontWeight: 600,
+            }}
+            onClick={onCompileAndLoad}
+          >
+            {lang === 'tr' ? 'Derle & Yükle (Ctrl+S)' : 'Build & Load (Ctrl+S)'}
+          </button>
+        </div>
       </div>
 
       {/* CodeMirror Surface */}

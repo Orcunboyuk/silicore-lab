@@ -1125,7 +1125,7 @@ export const App: React.FC = () => {
                 />
               )}
               {lowerTab === 'silicon' && (
-                <SiliconInspectorPanel snapshot={snapshot} lang={lang} />
+                <SiliconInspectorPanel snapshot={snapshot} parts={parts} lang={lang} />
               )}
               {lowerTab === 'bus' && <BusSnifferPanel snapshot={snapshot} lang={lang} />}
               {lowerTab === 'power' && (

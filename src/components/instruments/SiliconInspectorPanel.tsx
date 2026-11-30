@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { CATALOG_MAP } from '../../catalog';
 import type { Lang } from '../../i18n';
-import type { SimStateSnapshot } from '../../types/simulator';
+import type { PlacedComponent, SimStateSnapshot } from '../../types/simulator';
 
 export interface SiliconInspectorPanelProps {
   snapshot: SimStateSnapshot | null;
+  parts: PlacedComponent[];
   lang: Lang;
 }
 
 export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
   snapshot,
+  parts,
   lang,
 }) => {
   const mcuIds = useMemo(
@@ -24,6 +27,26 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
   }, [mcuIds, selectedMcu]);
 
   const tel = snapshot?.mcuTelemetry.get(selectedMcu);
+
+  const netVoltageMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!snapshot || !selectedMcu) return map;
+    snapshot.nodes.forEach((node) => {
+      for (const ep of node.pins) {
+        if (ep.partId === selectedMcu) {
+          map.set(ep.pinId, node.voltage);
+        }
+      }
+    });
+    return map;
+  }, [snapshot, selectedMcu]);
+
+  const catalogPins = useMemo(() => {
+    const part = parts.find((p) => p.id === selectedMcu);
+    if (!part) return [];
+    const def = CATALOG_MAP[part.type];
+    return def ? def.pins : [];
+  }, [parts, selectedMcu]);
 
   if (!tel) {
     return (
@@ -125,6 +148,65 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
           <span className="wb-pill active">IRQ: {tel.activeInterrupts.join(', ')}</span>
         )}
       </div>
+
+      {/* Live Pin Matrix (Catalog Pins + Electrical Nodes + MCU States) */}
+      {catalogPins.length > 0 && (
+        <div
+          data-testid="silicon-gpio-grid"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(106px, 1fr))',
+            gap: 4,
+            padding: '6px 8px',
+            borderBottom: '1px solid var(--border-hairline)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 10.5,
+          }}
+        >
+          {catalogPins.map((pin) => {
+            const st = tel.pinStates[pin.id];
+            const netV = netVoltageMap.get(pin.id);
+            const v = st?.voltage ?? netV;
+            const isHigh = v !== undefined ? v >= 1.8 : st?.logicLevel === 1;
+            const isPwm = (st?.pwmFreqHz ?? 0) > 0;
+            const dotColor = isPwm
+              ? 'var(--accent-copper)'
+              : isHigh
+                ? 'var(--accent-signal)'
+                : '#475569';
+            return (
+              <div
+                key={pin.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '2px 5px',
+                  borderRadius: 3,
+                  background: 'var(--bg-well)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}>
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      background: dotColor,
+                      display: 'inline-block',
+                    }}
+                  />
+                  {pin.name}
+                </span>
+                <span style={{ color: isHigh ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                  {v !== undefined ? `${v.toFixed(1)}V` : 'Z'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* GPIO Matrix */}
       <table className="wb-table">

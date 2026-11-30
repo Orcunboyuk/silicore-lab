@@ -134,7 +134,7 @@ def main():
             shot_desktop = os.path.join(ARTIFACT_DIR, "e2e_v3_desktop_1440.png")
             page.screenshot(path=shot_desktop)
 
-            # 4b. Test Ctrl+K EDA Command Palette search + Escape close
+            # 4b. Test Ctrl+K EDA Command Palette search + Escape close & CodeEditor font zoom + Light Theme capture
             page.keyboard.press("Control+k")
             page.wait_for_selector('[data-testid="command-palette-modal"]')
             page.fill('[data-testid="command-palette-input"]', "DHT22")
@@ -144,7 +144,25 @@ def main():
             page.keyboard.press("Escape")
             page.wait_for_selector('[data-testid="command-palette-modal"]', state="detached")
 
-            # 5. Cycle other instrument tabs cleanly & check Wave 5 Scope HOLD + Serial CSV
+            page.click('[data-testid="btn-code-font-up"]')
+            page.click('[data-testid="btn-code-font-down"]')
+
+            page.keyboard.press("Control+k")
+            page.wait_for_selector('[data-testid="command-palette-modal"]')
+            page.fill('[data-testid="command-palette-input"]', "Tema")
+            time.sleep(0.08)
+            page.keyboard.press("Enter")
+            time.sleep(0.15)
+            shot_light = os.path.join(ARTIFACT_DIR, "e2e_v7_light_1440.png")
+            page.screenshot(path=shot_light)
+            page.keyboard.press("Control+k")
+            page.wait_for_selector('[data-testid="command-palette-modal"]')
+            page.fill('[data-testid="command-palette-input"]', "Tema")
+            time.sleep(0.08)
+            page.keyboard.press("Enter")
+            time.sleep(0.1)
+
+            # 5. Cycle other instrument tabs cleanly & check Wave 5/7 controls
             for tab_id in ["tab-plotter", "tab-scope", "tab-silicon", "tab-bus", "tab-power", "tab-serial"]:
                 page.click(f'[data-testid="{tab_id}"]')
                 time.sleep(0.1)
@@ -155,6 +173,10 @@ def main():
                     page.click('[data-testid="btn-scope-hold"]')
                     time.sleep(0.05)
                     page.click('[data-testid="btn-scope-hold"]')
+                elif tab_id == "tab-silicon":
+                    page.wait_for_selector('[data-testid="silicon-gpio-grid"]')
+                    gpio_txt = page.locator('[data-testid="silicon-gpio-grid"]').inner_text()
+                    assert "D9" in gpio_txt and "5V" in gpio_txt, f"Unexpected GPIO grid text: {gpio_txt}"
                 elif tab_id == "tab-serial":
                     page.wait_for_selector('[data-testid="btn-serial-csv"]')
 

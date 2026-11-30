@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { ComponentDefinition } from '../../types/catalog';
 import type { ComponentRuntimeVisual, PinElectricalState, PlacedComponent } from '../../types/simulator';
+import { renderExtendedHardwareSvg } from './ExtendedSensorSvgAssets';
 
 interface HardwareSvgProps {
   part: PlacedComponent;
@@ -1157,6 +1158,9 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
       </g>
     );
   }
+
+  const extSvg = renderExtendedHardwareSvg(part, def, w, h);
+  if (extSvg) return extSvg;
 
   // 17. IC PACKAGES (555, 74HC*, etc.) & GENERIC MODULES
   const isIc = t.startsWith('ic-');
