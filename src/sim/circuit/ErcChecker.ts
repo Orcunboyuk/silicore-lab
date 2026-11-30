@@ -463,22 +463,44 @@ function checkPowerBudgets(ctx: Ctx): void {
     );
   }
 
-  // Per-MCU total VCC/GND package current budget
+  // Per-MCU GPIO pin overcurrent & total VCC/GND package current budget
   for (const mcu of mcuParts) {
-    const branch = ctx.result.branches.get(mcu.id);
-    if (!branch) continue;
     const def = getCatalogDef(ctx.catalogMap, mcu.type);
+    const maxPinMa = def?.mcu?.maxPinCurrentMa ?? 40;
+
+    if (ctx.result.mcuPinCurrentsMa) {
+      const prefix = `${mcu.id}:`;
+      for (const [key, pinMa] of ctx.result.mcuPinCurrentsMa) {
+        if (!key.startsWith(prefix)) continue;
+        if (pinMa <= maxPinMa) continue;
+        const pinId = key.slice(prefix.length);
+        const netId = ctx.netlist.pinToNet.get(key);
+        emit(
+          ctx,
+          'ERC008',
+          pinMa > maxPinMa * 1.2 ? 'error' : 'warning',
+          `MCU "${mcu.label ?? mcu.id}" / ${pinId} pini aşırı akım çekiyor (${pinMa.toFixed(1)} mA > limit ${maxPinMa} mA). Akım sınırlama direnci veya transistör/MOSFET sürücü ekleyin.`,
+          `MCU "${mcu.label ?? mcu.id}" / ${pinId} pin overcurrent (${pinMa.toFixed(1)} mA > limit ${maxPinMa} mA). Add a current-limiting resistor or transistor/MOSFET driver.`,
+          [mcu.id],
+          netId,
+        );
+      }
+    }
+
+    const branch = ctx.result.branches.get(mcu.id);
+    const pkgMa = ctx.result.mcuPackageCurrentsMa?.get(mcu.id) ?? branch?.currentMa ?? 0;
+    if (pkgMa <= 0) continue;
     const maxMcuMa = Math.max(
       def?.mcu?.maxTotalCurrentMa ?? 200,
       (def?.mcu?.activeCurrentMa ?? 0) * 1.25,
     );
-    if (branch.currentMa > maxMcuMa * 1.1) {
+    if (pkgMa > maxMcuMa * 1.05) {
       emit(
         ctx,
         'ERC009',
         'error',
-        `MCU "${mcu.label ?? mcu.id}" paket akım limiti (${maxMcuMa.toFixed(0)} mA) aşıldı: ${branch.currentMa.toFixed(1)} mA. Yükleri transistör/MOSFET veya sürücü üzerinden sürün.`,
-        `MCU "${mcu.label ?? mcu.id}" package current limit (${maxMcuMa.toFixed(0)} mA) exceeded: ${branch.currentMa.toFixed(1)} mA. Drive heavy loads through a transistor, MOSFET, or driver IC.`,
+        `MCU "${mcu.label ?? mcu.id}" paket akım limiti (${maxMcuMa.toFixed(0)} mA) aşıldı: ${pkgMa.toFixed(1)} mA. Yükleri transistör/MOSFET veya sürücü üzerinden sürün.`,
+        `MCU "${mcu.label ?? mcu.id}" package current limit (${maxMcuMa.toFixed(0)} mA) exceeded: ${pkgMa.toFixed(1)} mA. Drive heavy loads through a transistor, MOSFET, or driver IC.`,
         [mcu.id],
       );
     }

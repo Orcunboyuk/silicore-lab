@@ -67,6 +67,8 @@ export class SimulationEngine {
   private lastNodes = new Map<string, ElectricalNode>();
   private lastBranches = new Map<string, BranchTelemetry>();
   private lastPinVoltages = new Map<string, number>();
+  private lastMcuPinCurrentsMa = new Map<string, number>();
+  private lastMcuPackageCurrentsMa = new Map<string, number>();
   private lastErc: ErcDiagnostic[] = [];
   private compileDiagnostics: CompileDiagnostic[] = [];
   private serialLines: SerialEntry[] = [];
@@ -217,6 +219,8 @@ export class SimulationEngine {
       this.lastNodes = solved.nodes;
       this.lastBranches = solved.branches;
       this.lastPinVoltages = solved.pinVoltages;
+      this.lastMcuPinCurrentsMa = solved.mcuPinCurrentsMa ?? new Map();
+      this.lastMcuPackageCurrentsMa = solved.mcuPackageCurrentsMa ?? new Map();
       this.totalCurrentMa = solved.totalCurrentMa;
       this.totalPowerMw = solved.totalPowerMw;
 
@@ -238,6 +242,8 @@ export class SimulationEngine {
         nodes: this.lastNodes,
         branches: this.lastBranches,
         pinVoltages: this.lastPinVoltages,
+        mcuPinCurrentsMa: this.lastMcuPinCurrentsMa,
+        mcuPackageCurrentsMa: this.lastMcuPackageCurrentsMa,
         state: this.solverState,
         totalCurrentMa: this.totalCurrentMa,
         totalPowerMw: this.totalPowerMw,

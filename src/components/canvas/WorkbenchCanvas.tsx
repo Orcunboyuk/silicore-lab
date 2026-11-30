@@ -36,6 +36,7 @@ export interface WorkbenchCanvasProps {
   onQuickProbeLogic?: (slot: number, endpoint: WireEndpoint) => void;
   onQuickProbeScope?: (slot: number, endpoint: WireEndpoint) => void;
   onDropNewPart?: (partType: string, x: number, y: number) => void;
+  onInspectSelected?: () => void;
 }
 
 interface WorldPoint {
@@ -403,6 +404,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   onQuickProbeLogic,
   onQuickProbeScope,
   onDropNewPart,
+  onInspectSelected,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -435,6 +437,16 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const dragWpRef = useRef<{
     wireId: string;
     wpIndex: number;
+  } | null>(null);
+
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    origZoom: number;
+    origPanX: number;
+    origPanY: number;
   } | null>(null);
 
   const [wiringFrom, setWiringFrom] = useState<WireEndpoint | null>(null);
@@ -692,6 +704,34 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   };
 
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'touch') {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointersRef.current.size === 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const rect = svgRef.current?.getBoundingClientRect();
+        const midX = (pts[0].x + pts[1].x) / 2 - (rect?.left ?? 0);
+        const midY = (pts[0].y + pts[1].y) / 2 - (rect?.top ?? 0);
+        panRef.current = null;
+        dragPartRef.current = null;
+        dragWpRef.current = null;
+        pinchRef.current = {
+          dist,
+          midX,
+          midY,
+          origZoom: cam.zoom,
+          origPanX: cam.panX,
+          origPanY: cam.panY,
+        };
+        try {
+          (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic events
+        }
+        return;
+      }
+    }
+
     // Middle mouse button or Space+left drag pans canvas
     if (e.button === 1 || (e.button === 0 && spacePressed)) {
       e.preventDefault();
@@ -741,6 +781,27 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'touch' && activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinchRef.current && activePointersRef.current.size >= 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const rect = svgRef.current?.getBoundingClientRect();
+        const midX = (pts[0].x + pts[1].x) / 2 - (rect?.left ?? 0);
+        const midY = (pts[0].y + pts[1].y) / 2 - (rect?.top ?? 0);
+        const p = pinchRef.current;
+        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, p.origZoom * (dist / p.dist)));
+        const scale = nextZoom / p.origZoom;
+        userAdjustedCamRef.current = true;
+        setCam({
+          zoom: nextZoom,
+          panX: midX - (p.midX - p.origPanX) * scale,
+          panY: midY - (p.midY - p.origPanY) * scale,
+        });
+        return;
+      }
+    }
+
     const worldPt = clientToWorld(e.clientX, e.clientY);
     setMouseWorld({ x: snap(worldPt.x), y: snap(worldPt.y) });
 
@@ -779,6 +840,10 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   };
 
   const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     panRef.current = null;
     dragPartRef.current = null;
     dragWpRef.current = null;
@@ -945,6 +1010,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         height="100%"
         style={{
           display: 'block',
+          touchAction: 'none',
           cursor: spacePressed || panRef.current
             ? 'grabbing'
             : toolMode === 'dmm'
@@ -957,6 +1023,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         onPointerDown={handleSvgPointerDown}
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
+        onPointerCancel={handleSvgPointerUp}
       >
         <defs>
           <pattern
@@ -1562,6 +1629,73 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
           V
         </button>
       </div>
+
+      {/* Bottom-Right Quick Selection Action Pill (touch-friendly Rotate / Inspect / Delete) */}
+      {(selectedPartId || selectedWireId) && (
+        <div
+          data-testid="canvas-selection-actions"
+          style={{
+            position: 'absolute',
+            right: 10,
+            bottom: 10,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 'var(--radius-md)',
+            padding: '3px 6px',
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--ink-primary)',
+            zIndex: 15,
+          }}
+        >
+          <span style={{ maxWidth: 88, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink-secondary)' }}>
+            {selectedPartId ?? selectedWireId}
+          </span>
+          {selectedPartId && (
+            <button
+              type="button"
+              className="wb-mini-btn"
+              data-testid="btn-canvas-rotate"
+              title={lang === 'tr' ? '90° Döndür (R)' : 'Rotate 90° (R)'}
+              onClick={() => onRotatePart(selectedPartId)}
+            >
+              ↻
+            </button>
+          )}
+          {onInspectSelected && (
+            <button
+              type="button"
+              className="wb-mini-btn wb-show-sm"
+              data-testid="btn-canvas-inspect"
+              title={lang === 'tr' ? 'Özellikleri Düzenle' : 'Edit Properties'}
+              onClick={onInspectSelected}
+            >
+              {lang === 'tr' ? 'Ayar' : 'Edit'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-canvas-delete"
+            style={{ color: 'var(--accent-danger)' }}
+            title={lang === 'tr' ? 'Sil (Del)' : 'Delete (Del)'}
+            onClick={() => {
+              if (selectedWireId) {
+                onDeleteWire(selectedWireId);
+                onSelectWire(null);
+              } else if (selectedPartId) {
+                onDeletePart(selectedPartId);
+                onSelectPart(null);
+              }
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Top-Left Contextual Canvas Hint while Wiring or Probing */}
       {(wiringFrom || toolMode === 'dmm') && (

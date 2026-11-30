@@ -119,6 +119,20 @@ def main():
                     time.sleep(0.15)
                     assert page.locator('[data-testid="power-rail-meter"]').is_visible(), f"[{name}] Power rail meter not visible"
                     check_no_overflow(page, f"{name}:power-erc", vw)
+
+                    # Verify touch-action: none on SVG canvas + adding a part switches to canvas & shows touch action pill
+                    page.click('[data-testid="mobile-tab-parts"]')
+                    time.sleep(0.12)
+                    page.locator('.wb-catalog-item').first.click()
+                    time.sleep(0.15)
+                    assert page.locator('[data-testid="workbench-svg"]').is_visible(), f"[{name}] Expected auto-switch to canvas after adding part"
+                    touch_action = page.eval_on_selector('[data-testid="workbench-svg"]', 'el => getComputedStyle(el).touchAction')
+                    assert touch_action == 'none', f"[{name}] Expected SVG touch-action: none, got {touch_action}"
+                    assert page.locator('[data-testid="canvas-selection-actions"]').is_visible(), f"[{name}] Expected touch selection action pill"
+                    page.click('[data-testid="btn-canvas-rotate"]')
+                    page.click('[data-testid="btn-canvas-delete"]')
+                    time.sleep(0.1)
+                    check_no_overflow(page, f"{name}:mobile-add-edit-delete", vw)
                 else:
                     # Tablet landscape & Desktop: both canvas and right dock visible side by side
                     canvas_box = page.locator('[data-testid="workbench-svg"]').bounding_box()

@@ -62,6 +62,8 @@ export interface CircuitSolveResult {
   nodes: Map<string, ElectricalNode>;
   branches: Map<string, BranchTelemetry>;
   pinVoltages: Map<string, number>;
+  mcuPinCurrentsMa?: Map<string, number>;
+  mcuPackageCurrentsMa?: Map<string, number>;
   state: SolverPersistentState;
   totalCurrentMa: number;
   totalPowerMw: number;
@@ -270,6 +272,7 @@ interface ResistorEl {
 interface SourceEl {
   kind: 'source';
   partId: string;
+  pinId?: string;
   a: string;
   k: string;
   v: number;
@@ -679,6 +682,14 @@ export class CircuitSolver {
     let totalCurrentMa = 0;
     let totalPowerMw = 0;
 
+    const mcuIds = new Set(
+      parts
+        .filter((p) => {
+          const d = getCatalogDef(catalogMap, p.type);
+          return Boolean(d?.mcu) || MCU_PATTERN.test(p.type);
+        })
+        .map((p) => p.id),
+    );
     const mcuOrPsuIds = new Set(
       parts
         .filter((p) => {
@@ -692,12 +703,20 @@ export class CircuitSolver {
         .map((p) => p.id),
     );
 
+    const mcuPinCurrentsMa = new Map<string, number>();
+    const mcuGpioTotalMa = new Map<string, number>();
+
     built.all.forEach((el, i) => {
       const va = nodeVoltages.get(el.a) ?? 0;
       const vk = nodeVoltages.get(el.k) ?? 0;
       const current = currents[i];
       const powerMw = Math.abs((va - vk) * current) * 1000;
       const ma = Math.abs(current) * 1000;
+
+      if (el.kind === 'source' && el.pinId && mcuIds.has(el.partId)) {
+        mcuPinCurrentsMa.set(pinKey(el.partId, el.pinId), ma);
+        mcuGpioTotalMa.set(el.partId, (mcuGpioTotalMa.get(el.partId) ?? 0) + ma);
+      }
 
       if (!(el.kind === 'source' && mcuOrPsuIds.has(el.partId))) {
         let stat = partStats.get(el.partId);
@@ -716,6 +735,13 @@ export class CircuitSolver {
         totalPowerMw += el.v * current * 1000;
       }
     });
+
+    const mcuPackageCurrentsMa = new Map<string, number>();
+    for (const mcuId of mcuIds) {
+      const quiescentMa = partStats.get(mcuId)?.currentMa ?? 0;
+      const gpioMa = mcuGpioTotalMa.get(mcuId) ?? 0;
+      mcuPackageCurrentsMa.set(mcuId, quiescentMa + gpioMa);
+    }
 
     /* --------------------------- Thermal / burn --------------------------- */
     const branchMap = new Map<string, BranchTelemetry>();
@@ -753,19 +779,31 @@ export class CircuitSolver {
 
       state.partTempsC.set(part.id, temp);
 
-      if (strict && ledMa > LED_BURN_MA && !state.burnedParts.has(part.id)) {
-        state.burnedParts.add(part.id);
+      const isResistor = /^resistor/.test(part.type);
+      const maxResistorMw = isResistor ? Math.max(50, Number(part.attrs?.powerRatingW ?? 0.25) * 1000) : undefined;
+
+      if (strict && !state.burnedParts.has(part.id)) {
+        if (ledMa > LED_BURN_MA) {
+          state.burnedParts.add(part.id);
+        } else if (maxResistorMw !== undefined && powerMw > maxResistorMw * 4) {
+          state.burnedParts.add(part.id);
+        }
       }
 
       const burned = state.burnedParts.has(part.id);
-      const stressed = !burned && (ledMa > LED_STRESS_MA || temp > 85 || (part.type === 'resistor' && powerMw > 250));
+      const resistorOverPower = maxResistorMw !== undefined && powerMw > maxResistorMw;
+      const stressed = !burned && (ledMa > LED_STRESS_MA || temp > 85 || resistorOverPower);
 
       if (!stat && !burned) continue;
 
       let reason: string | undefined;
-      if (burned) reason = `burned out: ${ledMa.toFixed(1)} mA > ${LED_BURN_MA} mA`;
-      else if (ledMa > LED_STRESS_MA) reason = `overcurrent: ${ledMa.toFixed(1)} mA`;
-      else if (part.type === 'resistor' && powerMw > 250) reason = `power: ${powerMw.toFixed(0)} mW`;
+      if (burned) {
+        reason =
+          ledMa > 0
+            ? `burned out: ${ledMa.toFixed(1)} mA > ${LED_BURN_MA} mA`
+            : `burned out: ${powerMw.toFixed(0)} mW`;
+      } else if (ledMa > LED_STRESS_MA) reason = `overcurrent: ${ledMa.toFixed(1)} mA`;
+      else if (resistorOverPower) reason = `power: ${powerMw.toFixed(0)} mW > ${maxResistorMw!.toFixed(0)} mW`;
       else if (temp > 85) reason = `temperature: ${temp.toFixed(0)} C`;
 
       branchMap.set(part.id, {
@@ -867,6 +905,8 @@ export class CircuitSolver {
       nodes,
       branches: branchMap,
       pinVoltages,
+      mcuPinCurrentsMa,
+      mcuPackageCurrentsMa,
       state,
       totalCurrentMa,
       totalPowerMw,
@@ -908,11 +948,13 @@ export class CircuitSolver {
       r: number,
       label: string,
       mode: PinDriveSource['mode'] = 'voltage',
+      pinId?: string,
     ): void => {
       if (!a || !k || a === k) return;
       sources.push({
         kind: 'source',
         partId,
+        pinId,
         a,
         k,
         v,
@@ -1326,6 +1368,7 @@ export class CircuitSolver {
         Math.max(drive.resistanceOhm, MIN_RESISTANCE),
         drive.label ?? `${partId}.${pinId}`,
         drive.mode,
+        pinId,
       );
       sourcePins.add(key);
     }

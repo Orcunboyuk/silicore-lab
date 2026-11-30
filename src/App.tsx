@@ -515,6 +515,9 @@ export const App: React.FC = () => {
       pushCircuitUpdate(nextParts, wires);
       setSelectedPartId(newPart.id);
       setSelectedWireId(null);
+      if (typeof window !== 'undefined' && window.innerWidth < 900) {
+        setMobileView('canvas');
+      }
     },
     [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
   );
@@ -972,6 +975,7 @@ export const App: React.FC = () => {
               onQuickProbeLogic={handleQuickProbeLogic}
               onQuickProbeScope={handleQuickProbeScope}
               onDropNewPart={handleDropNewPart}
+              onInspectSelected={() => setMobileView('parts')}
             />
 
             <MultimeterOverlay
@@ -1188,6 +1192,7 @@ export const App: React.FC = () => {
                   onSelectPart={(id) => {
                     setSelectedPartId(id);
                     setSelectedWireId(null);
+                    if (isMobile) setMobileView('canvas');
                   }}
                 />
               )}
