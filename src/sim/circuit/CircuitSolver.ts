@@ -1093,22 +1093,40 @@ export class CircuitSolver {
 
         case 'pushbutton':
         case 'slide-switch':
-        case 'dip-switch': {
+        case 'dip-switch':
+        case 'dip-switch-4': {
           const closed =
             attrBool(attrs, 'pressed', false) ||
             attrBool(attrs, 'closed', false) ||
             attrBool(attrs, 'on', false);
           if (type === 'slide-switch') {
-            const position = attrNumber(attrs, 'position', closed ? 0 : 1);
-            const common = findPin(pins, '2', 'com') ?? pins[1];
-            const first = findPin(pins, '1') ?? pins[0];
-            const third = findPin(pins, '3') ?? pins[2];
-            const target = position === 0 ? first : third;
-            pushResistor(part.id, n(common), n(target), 0.05);
-            pushResistor(part.id, n(common), n(position === 0 ? third : first), 1e9);
-          } else if (type === 'dip-switch') {
-            for (let i = 0; i + 1 < pins.length; i += 2) {
-              pushResistor(part.id, n(pins[i]), n(pins[i + 1]), closed ? 0.05 : 1e9);
+            const isActive =
+              attrs.position !== undefined ? attrNumber(attrs, 'position', 0) !== 0 : closed;
+            const common = findPin(pins, 'com', '2') ?? pins[0];
+            const others = pins.filter((p) => p !== common);
+            const noPin = findPin(others, 'no', '1') ?? others[0];
+            const ncPin = findPin(others, 'nc', '3') ?? others[1];
+            if (noPin && ncPin) {
+              // Resting / Normally-Closed (isActive=false): COM <-> NC closed; Actuated (isActive=true): COM <-> NO closed
+              pushResistor(part.id, n(common), n(noPin), isActive ? 0.05 : 1e9);
+              pushResistor(part.id, n(common), n(ncPin), isActive ? 1e9 : 0.05);
+            }
+          } else if (type === 'dip-switch' || type === 'dip-switch-4') {
+            let matchedNamed = false;
+            for (let k = 1; k <= 4; k++) {
+              const pA = findPin(pins, `s${k}a`);
+              const pB = findPin(pins, `s${k}b`);
+              if (pA && pB) {
+                matchedNamed = true;
+                const swKey = `sw${k}`;
+                const swClosed = attrs[swKey] !== undefined ? attrBool(attrs, swKey, false) : closed;
+                pushResistor(part.id, n(pA), n(pB), swClosed ? 0.05 : 1e9);
+              }
+            }
+            if (!matchedNamed) {
+              for (let i = 0; i + 1 < pins.length; i += 2) {
+                pushResistor(part.id, n(pins[i]), n(pins[i + 1]), closed ? 0.05 : 1e9);
+              }
             }
           } else {
             pushResistor(part.id, n(pins[0]), n(pins[1]), closed ? 0.05 : 1e9);
