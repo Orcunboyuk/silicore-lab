@@ -307,7 +307,8 @@ export function stepDiscreteLogicAndTimers(
         const activeLow = attrs.activeLow === true || attrs.activeLow === 'true';
         const inputEnergized = activeLow ? inVoltage < 1.0 : inVoltage > 2.0;
         const coilEnergized = coil > 3.5;
-        const closed = inputEnergized || coilEnergized;
+        const manualClosed = attrs.closed === true || attrs.closed === 'true';
+        const closed = manualClosed ? true : inPin ? coil > 2.5 && inputEnergized : coilEnergized;
         state.logicStates.set(`${part.id}:relayClosed${suffix}`, closed);
       }
       continue;

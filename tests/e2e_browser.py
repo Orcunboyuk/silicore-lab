@@ -129,6 +129,7 @@ def main():
             page.wait_for_selector('[data-testid="grader-result-banner"]')
             grader_txt = page.locator('[data-testid="grader-result-banner"]').inner_text()
             assert "PASS · 100/100" in grader_txt, f"Expected PASS · 100/100 on sonar+oled, got: {grader_txt}"
+            page.wait_for_selector('[data-testid="btn-grader-export-json"]', state="visible")
             page.click('[data-testid="btn-close-grader"]')
 
             shot_desktop = os.path.join(ARTIFACT_DIR, "e2e_v3_desktop_1440.png")
@@ -184,10 +185,17 @@ def main():
                     page.wait_for_selector('[data-testid="silicon-gpio-grid"]')
                     gpio_txt = page.locator('[data-testid="silicon-gpio-grid"]').inner_text()
                     assert "D9" in gpio_txt and "5V" in gpio_txt, f"Unexpected GPIO grid text: {gpio_txt}"
+                    page.click('[data-testid="gpio-filter-out"]')
+                    time.sleep(0.05)
+                    page.click('[data-testid="gpio-filter-all"]')
                 elif tab_id == "tab-bus":
                     page.wait_for_selector('[data-testid="btn-bus-csv"]')
                 elif tab_id == "tab-power":
                     page.wait_for_selector('[data-testid="btn-export-bom"]')
+                    page.wait_for_selector('[data-testid="erc-filter-all"]')
+                    page.click('[data-testid="erc-filter-error"]')
+                    time.sleep(0.05)
+                    page.click('[data-testid="erc-filter-all"]')
                 elif tab_id == "tab-serial":
                     page.wait_for_selector('[data-testid="btn-serial-csv"]')
 

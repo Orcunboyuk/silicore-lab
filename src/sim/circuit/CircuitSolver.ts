@@ -387,11 +387,23 @@ function pickReferenceNet(
   return bestNet;
 }
 
-function findPowerPin(pins: ResolvedPin[], positive: boolean): ResolvedPin | undefined {
+function findPowerPin(
+  pins: ResolvedPin[],
+  positive: boolean,
+  allowFallback = true,
+): ResolvedPin | undefined {
   if (positive) {
-    return pickPin(pins, ['+', 'vcc', 'v+', 'vin', 'vbus', 'pwr', 'power', 'vdd', '5v', '3v3', 'out', 'pos', 'positive'], 0);
+    return (
+      findPin(pins, '+', 'vcc', 'v+', 'vin', 'vbus', 'pwr', 'power', 'vdd', '5v', '3v3', 'out', 'pos', 'positive') ??
+      pins.find((p) => p.type === 'power') ??
+      (allowFallback ? pins[0] : undefined)
+    );
   }
-  return pickPin(pins, ['-', 'gnd', 'v-', 'vss', 'ground', 'neg', 'negative', '0v'], 1);
+  return (
+    findPin(pins, '-', 'gnd', 'v-', 'vss', 'ground', 'neg', 'negative', '0v') ??
+    pins.find((p) => p.type === 'gnd') ??
+    (allowFallback ? pins[1] : undefined)
+  );
 }
 
 function diodeAnodeCathode(
@@ -1090,6 +1102,22 @@ export class CircuitSolver {
           continue;
         }
 
+        case 'seven-seg-1':
+        case 'seven-seg-4': {
+          const commonAnode = attrBool(attrs, 'commonAnode', false);
+          const common =
+            findPin(pins, 'com', 'common', 'k', 'cathode') ?? pins[pins.length - 1];
+          const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
+          for (const seg of segs) {
+            const p = findPin(pins, seg);
+            if (!p) continue;
+            const vf = LED_FORWARD_VOLTAGE.red ?? 1.85;
+            if (commonAnode) pushDiode(part.id, n(common), n(p), vf, LED_DYNAMIC_RESISTANCE, 'led', 'red');
+            else pushDiode(part.id, n(p), n(common), vf, LED_DYNAMIC_RESISTANCE, 'led', 'red');
+          }
+          continue;
+        }
+
         case 'diode-1n4148':
         case 'diode': {
           const { anode, cathode } = diodeAnodeCathode(pins);
@@ -1261,8 +1289,8 @@ export class CircuitSolver {
       if (def?.electrical && (def.electrical.typicalCurrentMa ?? 0) > 0) {
         const category = def.category;
         if (category === 'sensor' || category === 'display' || category === 'comm' || category === 'actuator') {
-          const plus = findPowerPin(pins, true);
-          const minus = findPowerPin(pins, false);
+          const plus = findPowerPin(pins, true, false);
+          const minus = findPowerPin(pins, false, false);
           const v = def.electrical.nominalVoltage || 5;
           pushResistor(
             part.id,

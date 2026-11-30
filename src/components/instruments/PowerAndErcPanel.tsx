@@ -71,6 +71,7 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
   onSelectPart,
 }) => {
   const [batteryMah, setBatteryMah] = useState(2200);
+  const [ercFilter, setErcFilter] = useState<'all' | 'error' | 'warning'>('all');
 
   const branches = useMemo(() => {
     if (!snapshot) return [];
@@ -78,6 +79,7 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
   }, [snapshot]);
 
   const erc = snapshot?.erc ?? [];
+  const filteredErc = ercFilter === 'all' ? erc : erc.filter((d) => d.severity === ercFilter);
   const totalMa = snapshot?.totalCurrentMa ?? 0;
   const totalMw = snapshot?.totalPowerMw ?? 0;
   const runtimeHours = totalMa > 0.1 ? batteryMah / totalMa : Infinity;
@@ -143,18 +145,47 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
       {/* ERC Diagnostics */}
       <div className="wb-section-head" style={{ padding: '4px 8px' }}>
         <span>{lang === 'tr' ? 'Elektrik Kural Denetimi (ERC)' : 'Electrical Rules Check (ERC)'}</span>
-        <span
-          className="mono"
-          style={{
-            color: erc.some((d) => d.severity === 'error')
-              ? 'var(--accent-danger)'
-              : erc.length > 0
-                ? 'var(--accent-warn)'
-                : 'var(--accent-signal)',
-          }}
-        >
-          {erc.length === 0 ? 'PASS (0)' : `${erc.length} issues`}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            data-testid="erc-filter-all"
+            className={`wb-pill ${ercFilter === 'all' ? 'active' : ''}`}
+            style={{ height: 20, fontSize: 10, cursor: 'pointer' }}
+            onClick={() => setErcFilter('all')}
+          >
+            {lang === 'tr' ? 'Tümü' : 'All'} ({erc.length})
+          </button>
+          <button
+            type="button"
+            data-testid="erc-filter-error"
+            className={`wb-pill ${ercFilter === 'error' ? 'active' : ''}`}
+            style={{ height: 20, fontSize: 10, cursor: 'pointer' }}
+            onClick={() => setErcFilter('error')}
+          >
+            ERR ({erc.filter((d) => d.severity === 'error').length})
+          </button>
+          <button
+            type="button"
+            data-testid="erc-filter-warning"
+            className={`wb-pill ${ercFilter === 'warning' ? 'active' : ''}`}
+            style={{ height: 20, fontSize: 10, cursor: 'pointer' }}
+            onClick={() => setErcFilter('warning')}
+          >
+            WARN ({erc.filter((d) => d.severity === 'warning').length})
+          </button>
+          <span
+            className="mono"
+            style={{
+              color: erc.some((d) => d.severity === 'error')
+                ? 'var(--accent-danger)'
+                : erc.length > 0
+                  ? 'var(--accent-warn)'
+                  : 'var(--accent-signal)',
+            }}
+          >
+            {erc.length === 0 ? 'PASS (0)' : `${erc.length} issues`}
+          </span>
+        </div>
       </div>
 
       <div style={{ borderBottom: '1px solid var(--border-hairline)' }}>
@@ -164,8 +195,12 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
               ? 'ERC hatası veya kısa devre saptanmadı.'
               : 'Zero electrical rule violations detected.'}
           </div>
+        ) : filteredErc.length === 0 ? (
+          <div style={{ padding: '6px 8px', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            {lang === 'tr' ? 'Bu filtrede ERC uyarısı yok.' : 'No ERC diagnostics in this filter.'}
+          </div>
         ) : (
-          erc.map((diag) => (
+          filteredErc.map((diag) => (
             <div
               key={diag.id}
               onClick={() => diag.partIds[0] && onSelectPart(diag.partIds[0])}
