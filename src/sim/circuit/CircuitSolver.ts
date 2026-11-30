@@ -1012,13 +1012,21 @@ export class CircuitSolver {
 
         case 'potentiometer':
         case 'slide-pot': {
-          const total = attrNumber(attrs, 'resistance', 10000);
-          const alpha = clamp(attrNumber(attrs, 'value', 0.5), 0.001, 0.999);
+          const total = attrNumber(attrs, 'resistanceOhm', attrNumber(attrs, 'resistance', 10000));
+          const rawPos =
+            attrs.position !== undefined
+              ? Number(attrs.position)
+              : attrs.value !== undefined
+                ? Number(attrs.value)
+                : 50;
+          const norm = Number.isFinite(rawPos) ? (rawPos > 1 ? rawPos / 100 : rawPos) : 0.5;
+          const alpha = clamp(norm, 0.001, 0.999);
           const p1 = pickPin(pins, ['1', 'vcc', '+', 'top', 'a'], 0);
           const wiper = pickPin(pins, ['2', 'sig', 'wiper', 'w', 'out', 's'], 1);
           const p3 = pickPin(pins, ['3', 'gnd', '-', 'bot', 'b'], 2);
-          pushResistor(part.id, n(p1), n(wiper), Math.max(0.01, alpha * total));
-          pushResistor(part.id, n(wiper), n(p3), Math.max(0.01, (1 - alpha) * total));
+          // alpha=0 => wiper at GND (0V), alpha=1 => wiper at VCC
+          pushResistor(part.id, n(p1), n(wiper), Math.max(0.01, (1 - alpha) * total));
+          pushResistor(part.id, n(wiper), n(p3), Math.max(0.01, alpha * total));
           continue;
         }
 

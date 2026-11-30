@@ -26,15 +26,27 @@ export const ComponentPalette: React.FC<ComponentPaletteProps> = ({ lang, onAddC
       </div>
 
       <div style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-hairline)' }}>
-        <input
-          type="search"
-          data-testid="catalog-search"
-          className="wb-input"
-          style={{ width: '100%' }}
-          placeholder={t.searchParts}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input
+            type="search"
+            data-testid="catalog-search"
+            className="wb-input"
+            style={{ width: '100%' }}
+            placeholder={t.searchParts}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query.trim().length > 0 && (
+            <button
+              type="button"
+              className="wb-mini-btn"
+              onClick={() => setQuery('')}
+              title={lang === 'tr' ? 'Aramayı temizle' : 'Clear search'}
+            >
+              ×
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="wb-cat-pills">
@@ -58,39 +70,56 @@ export const ComponentPalette: React.FC<ComponentPaletteProps> = ({ lang, onAddC
       </div>
 
       <div className="wb-catalog-list" data-testid="catalog-list">
-        {items.map((def) => (
-          <button
-            key={def.type}
-            type="button"
-            className="wb-catalog-item"
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData('application/x-silicore-part', def.type);
-              e.dataTransfer.effectAllowed = 'copy';
-            }}
-            data-part-type={def.type}
-            onClick={() => onAddComponent(def)}
-            title={lang === 'tr' ? def.descriptionTr : def.descriptionEn}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <strong style={{ fontSize: 12, color: 'var(--ink-primary)' }}>{def.shortName}</strong>
-              <span className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                {def.pins.length}p
-                {def.electrical?.i2cDefaultAddr !== undefined
-                  ? ` · 0x${def.electrical.i2cDefaultAddr.toString(16).toUpperCase()}`
-                  : ''}
-              </span>
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {def.name}
-            </div>
-            {def.sponsor && (
-              <div className="mono" style={{ fontSize: 9.5, color: 'var(--accent-cyan)' }}>
-                {def.sponsor.vendor} · {def.sponsor.partNumber}
+        {items.length === 0 ? (
+          <div style={{ padding: 14, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center', color: 'var(--ink-muted)', fontSize: 11.5 }}>
+            <span>{lang === 'tr' ? 'Eşleşen bileşen bulunamadı.' : 'No matching components found.'}</span>
+            <button
+              type="button"
+              className="wb-mini-btn"
+              data-testid="btn-catalog-clear"
+              onClick={() => {
+                setQuery('');
+                setCategory('all');
+              }}
+            >
+              {lang === 'tr' ? 'Filtreyi Temizle' : 'Reset Filters'}
+            </button>
+          </div>
+        ) : (
+          items.map((def) => (
+            <button
+              key={def.type}
+              type="button"
+              className="wb-catalog-item"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-silicore-part', def.type);
+                e.dataTransfer.effectAllowed = 'copy';
+              }}
+              data-part-type={def.type}
+              onClick={() => onAddComponent(def)}
+              title={lang === 'tr' ? def.descriptionTr : def.descriptionEn}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                <strong style={{ fontSize: 12, color: 'var(--ink-primary)' }}>{def.shortName}</strong>
+                <span className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                  {def.pins.length}p
+                  {def.electrical?.i2cDefaultAddr !== undefined
+                    ? ` · 0x${def.electrical.i2cDefaultAddr.toString(16).toUpperCase()}`
+                    : ''}
+                </span>
               </div>
-            )}
-          </button>
-        ))}
+              <div style={{ fontSize: 11, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {def.name}
+              </div>
+              {def.sponsor && (
+                <div className="mono" style={{ fontSize: 9.5, color: 'var(--accent-cyan)' }}>
+                  {def.sponsor.vendor} · {def.sponsor.partNumber}
+                </div>
+              )}
+            </button>
+          ))
+        )}
       </div>
     </div>
   );

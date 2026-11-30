@@ -705,7 +705,8 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   // 11. POTENTIOMETER & ROTARY ENCODER (Interactive Click/Step Dial)
   if (t.includes('pot') || t.includes('rotary-encoder')) {
     const isEncoder = t.includes('rotary');
-    const val = Number(part.attrs.value ?? 0.5);
+    const rawPos = Number(part.attrs.position ?? part.attrs.value ?? 50);
+    const val = Math.max(0, Math.min(1, Number.isFinite(rawPos) ? (rawPos > 1 ? rawPos / 100 : rawPos) : 0.5));
     const angleDeg = isEncoder ? Number(part.attrs.angle ?? 0) : -135 + val * 270;
     return (
       <g
@@ -717,7 +718,7 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
             onInteractiveToggle?.(part, { steps: curSteps, angle: (curSteps * 18) % 360 });
           } else {
             const next = val >= 0.9 ? 0.1 : Math.round((val + 0.2) * 10) / 10;
-            onInteractiveToggle?.(part, { value: next });
+            onInteractiveToggle?.(part, { position: Math.round(next * 100), value: next });
           }
         }}
       >

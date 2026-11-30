@@ -525,7 +525,8 @@ export function analogReading(
     };
   }
   if (t.includes('potentiometer') || t.includes('pot')) {
-    const alpha = clamp(numericAttr(attrs, 'position', 0.5), 0, 1);
+    const raw = numericAttr(attrs, 'position', numericAttr(attrs, 'value', 50));
+    const alpha = clamp(raw > 1 ? raw / 100 : raw, 0, 1);
     return { voltage: potentiometerVoltage(alpha, vcc), extra: { position: alpha } };
   }
   if (t.includes('acs712')) {

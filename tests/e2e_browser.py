@@ -205,9 +205,14 @@ def main():
             page.click('[data-testid="btn-diagram-format"]')
             page.click('[data-testid="tab-code"]')
 
-            # 7. Test Catalog Add + Undo button + localStorage save
+            # 7. Test Catalog empty-state clear + Add + Undo button + localStorage save
             initial_status = page.locator('[data-testid="statusbar"]').inner_text()
             search_box = page.locator('[data-testid="catalog-search"]')
+            search_box.fill("NONEXISTENT_PART_XYZ")
+            time.sleep(0.05)
+            page.wait_for_selector('[data-testid="btn-catalog-clear"]', state="visible")
+            page.click('[data-testid="btn-catalog-clear"]')
+            time.sleep(0.05)
             search_box.fill("SX1276")
             time.sleep(0.1)
             page.locator('[data-testid="catalog-list"] button').first.click()
