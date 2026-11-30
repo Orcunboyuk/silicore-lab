@@ -25,6 +25,8 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
   const [txInput, setTxInput] = useState('');
   const [lineEnding, setLineEnding] = useState<'nl' | 'crlf' | 'none'>('nl');
   const [clearedSeq, setClearedSeq] = useState<number>(0);
+  const [showTimestamps, setShowTimestamps] = useState<boolean>(false);
+  const [autoScroll, setAutoScroll] = useState<boolean>(true);
 
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const plotCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -41,10 +43,10 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
   }, [snapshot?.serialLines, clearedSeq, targetMcu]);
 
   useEffect(() => {
-    if (mode === 'monitor' && logBoxRef.current) {
+    if (mode === 'monitor' && autoScroll && logBoxRef.current) {
       logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
     }
-  }, [entries.length, mode]);
+  }, [entries.length, mode, autoScroll]);
 
   // Extract multi-channel numeric points for Serial Plotter
   const plotSeries = useMemo(() => {
@@ -151,6 +153,52 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
     ctx.fillText(`min ${minY.toFixed(2)}`, 6, cssH - 4);
   }, [plotSeries, mode, lang]);
 
+  const escapeCsv = (value: string): string => {
+    if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+    return value;
+  };
+
+  const handleExportCsv = () => {
+    let csv = '';
+    let filename = 'silicore-serial.csv';
+    if (mode === 'monitor') {
+      const rows = ['time_ms,part_id,dir,text'];
+      for (const e of entries) {
+        rows.push(
+          `${e.timeMs.toFixed(1)},${escapeCsv(e.partId)},${escapeCsv(e.dir)},${escapeCsv(e.text)}`,
+        );
+      }
+      csv = rows.join('\n');
+      filename = 'silicore-serial.csv';
+    } else {
+      let maxCh = 0;
+      for (const row of plotSeries) maxCh = Math.max(maxCh, row.length);
+      const header = ['sample'];
+      for (let i = 0; i < maxCh; i++) header.push(`ch${i}`);
+      const rows = [header.join(',')];
+      for (let i = 0; i < plotSeries.length; i++) {
+        const row = plotSeries[i];
+        const cols = [String(i)];
+        for (let ch = 0; ch < maxCh; ch++) {
+          const v = row[ch];
+          cols.push(v === undefined ? '' : String(v));
+        }
+        rows.push(cols.join(','));
+      }
+      csv = rows.join('\n');
+      filename = 'silicore-plotter.csv';
+    }
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!txInput) return;
@@ -186,16 +234,40 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          className="wb-mini-btn"
-          onClick={() => {
-            const last = snapshot?.serialLines[snapshot.serialLines.length - 1]?.id ?? 0;
-            setClearedSeq(last);
-          }}
-        >
-          {lang === 'tr' ? 'Temizle' : 'Clear'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className={`wb-pill ${showTimestamps ? 'active' : ''}`}
+            onClick={() => setShowTimestamps((v) => !v)}
+          >
+            TS
+          </button>
+          <button
+            type="button"
+            className={`wb-pill ${autoScroll ? 'active' : ''}`}
+            onClick={() => setAutoScroll((v) => !v)}
+          >
+            Scroll
+          </button>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-serial-csv"
+            onClick={handleExportCsv}
+          >
+            CSV
+          </button>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            onClick={() => {
+              const last = snapshot?.serialLines[snapshot.serialLines.length - 1]?.id ?? 0;
+              setClearedSeq(last);
+            }}
+          >
+            {lang === 'tr' ? 'Temizle' : 'Clear'}
+          </button>
+        </div>
       </div>
 
       {mode === 'monitor' ? (
@@ -222,11 +294,13 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
               </span>
             ) : (
               entries.map((e) => (
-                <span
-                  key={e.id}
-                  style={{ color: e.dir === 'rx' ? 'var(--accent-copper)' : 'var(--accent-signal)' }}
-                >
-                  {e.text}
+                <span key={e.id}>
+                  {showTimestamps && (
+                    <span style={{ color: 'var(--ink-muted)' }}>[{e.timeMs.toFixed(1)}ms] </span>
+                  )}
+                  <span style={{ color: e.dir === 'rx' ? 'var(--accent-copper)' : 'var(--accent-signal)' }}>
+                    {e.text}
+                  </span>
                 </span>
               ))
             )}
@@ -266,11 +340,55 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
           </form>
         </>
       ) : (
-        <div style={{ flex: '1 1 0', minHeight: 0, padding: 4, background: 'var(--bg-well)' }}>
+        <div
+          style={{
+            flex: '1 1 0',
+            minHeight: 0,
+            padding: 4,
+            background: 'var(--bg-well)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          {plotSeries.length > 0 && plotSeries[plotSeries.length - 1].length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '2px 4px',
+                fontSize: 10,
+                fontFamily: 'var(--font-mono)',
+                color: 'var(--ink-secondary)',
+                flex: '0 0 auto',
+              }}
+            >
+              {plotSeries[plotSeries.length - 1].map((val, i) => (
+                <span
+                  key={i}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontVariantNumeric: 'tabular-nums' }}
+                >
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 1,
+                      background: PLOT_COLORS[i % PLOT_COLORS.length],
+                      display: 'inline-block',
+                      flex: '0 0 auto',
+                    }}
+                  />
+                  <span>CH{i}</span>
+                  <span style={{ color: 'var(--ink-muted)' }}>{val.toFixed(2)}</span>
+                </span>
+              ))}
+            </div>
+          )}
           <canvas
             ref={plotCanvasRef}
             data-testid="serial-plotter-canvas"
-            style={{ width: '100%', height: '100%', display: 'block' }}
+            style={{ width: '100%', flex: '1 1 0', minHeight: 0, display: 'block' }}
           />
         </div>
       )}

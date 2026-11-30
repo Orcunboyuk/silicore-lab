@@ -30,6 +30,7 @@ import { PowerAndErcPanel } from './components/instruments/PowerAndErcPanel';
 import { SerialMonitorPanel } from './components/instruments/SerialMonitorPanel';
 import { SiliconInspectorPanel } from './components/instruments/SiliconInspectorPanel';
 import { ComponentPalette } from './components/layout/ComponentPalette';
+import { CommandPaletteModal } from './components/layout/CommandPaletteModal';
 import { InspectorSidebar } from './components/layout/InspectorSidebar';
 import { TemplateGalleryModal } from './components/layout/TemplateGalleryModal';
 import { TopBar } from './components/layout/TopBar';
@@ -224,6 +225,7 @@ export const App: React.FC = () => {
   const [lowerTab, setLowerTab] = useState<LowerTab>('serial');
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [graderOpen, setGraderOpen] = useState(false);
+  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [muted, setMuted] = useState(true);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
   const [strictPhysics, setStrictPhysics] = useState(true);
@@ -530,6 +532,11 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdPaletteOpen((v) => !v);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1144,7 +1151,7 @@ export const App: React.FC = () => {
           >
             {t.ercIssues}: {errCount} err / {warnCount} warn
           </button>
-          <span>{parts.length} parts · {wires.length} wires</span>
+          <span>{parts.length} parts · {wires.length} wires · Ctrl+K</span>
         </div>
       </footer>
 
@@ -1161,6 +1168,27 @@ export const App: React.FC = () => {
         lang={lang}
         onRunScenario={handleRunScenario}
         onClose={() => setGraderOpen(false)}
+      />
+
+      <CommandPaletteModal
+        open={cmdPaletteOpen}
+        lang={lang}
+        onClose={() => setCmdPaletteOpen(false)}
+        onSelectTemplate={handleSelectTemplate}
+        onAddComponent={handleAddComponent}
+        onRunOrPause={() => {
+          if (!snapshot?.running || snapshot?.paused) handleStartOrResume();
+          else workerRef.current?.send({ type: 'pause' });
+        }}
+        onResetSim={() => {
+          piezoRef.current?.stopTone();
+          workerRef.current?.send({ type: 'reset' });
+        }}
+        onOpenGrader={() => setGraderOpen(true)}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onToggleLang={() => setLang((prev) => (prev === 'tr' ? 'en' : 'tr'))}
+        onExportJson={handleExportJson}
+        onResetTemplate={handleResetTemplate}
       />
     </div>
   );

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CATALOG_MAP } from '../../catalog';
 import type { Lang } from '../../i18n';
 import type { ProbePinRef } from '../../sim/SimulationEngine';
-import type { PlacedComponent, SimStateSnapshot } from '../../types/simulator';
+import type { OscilloscopeSample, PlacedComponent, SimStateSnapshot } from '../../types/simulator';
 import { computeScopeFft, measureScopeChannel } from '../../utils/signalMath';
 
 export interface OscilloscopePanelProps {
@@ -14,6 +14,38 @@ export interface OscilloscopePanelProps {
 }
 
 const SCOPE_CH_COLORS = ['#eab308', '#38bdf8', '#a855f7', '#22c55e'];
+
+export function sliceScopeTriggerWindow(
+  samples: OscilloscopeSample[],
+  triggerMode: 'free' | 'rising' | 'falling',
+  triggerCh: 0 | 1 | 2 | 3,
+  triggerLevelV: number,
+  timeZoom: 1 | 2 | 4,
+): OscilloscopeSample[] {
+  const winLen = Math.max(40, Math.floor(400 / timeZoom));
+  if (triggerMode === 'free' || samples.length < 2) {
+    return samples.slice(-winLen);
+  }
+  const minSearch = Math.max(1, samples.length - 800);
+  const findCrossing = (startIdx: number): number => {
+    for (let i = startIdx; i >= minSearch; i--) {
+      const prev = samples[i - 1].ch[triggerCh] ?? 0;
+      const cur = samples[i].ch[triggerCh] ?? 0;
+      const crossing =
+        triggerMode === 'rising'
+          ? prev < triggerLevelV && cur >= triggerLevelV
+          : prev > triggerLevelV && cur <= triggerLevelV;
+      if (crossing) return i;
+    }
+    return -1;
+  };
+  const preferredStart = Math.max(1, samples.length - Math.floor(winLen * 0.75));
+  let triggerIdx = findCrossing(preferredStart);
+  if (triggerIdx < 0) triggerIdx = findCrossing(samples.length - 1);
+  if (triggerIdx < 0) return samples.slice(-winLen);
+  const start = Math.max(0, triggerIdx - Math.floor(winLen * 0.2));
+  return samples.slice(start, start + winLen);
+}
 
 export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   snapshot,
@@ -30,8 +62,22 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   const [fftCh, setFftCh] = useState<0 | 1 | 2 | 3>(0);
   const [editingCh, setEditingCh] = useState<number | null>(null);
   const [enabledCh, setEnabledCh] = useState([true, true, true, true]);
+  const [triggerMode, setTriggerMode] = useState<'free' | 'rising' | 'falling'>('free');
+  const [triggerCh, setTriggerCh] = useState<0 | 1 | 2 | 3>(0);
+  const [triggerLevelV, setTriggerLevelV] = useState(2.0);
+  const [timeZoom, setTimeZoom] = useState<1 | 2 | 4>(1);
+  const [frozen, setFrozen] = useState(false);
+  const [frozenSamples, setFrozenSamples] = useState<OscilloscopeSample[]>([]);
 
-  const samples = snapshot?.scopeSamples ?? [];
+  const baseSamples = useMemo(
+    () => (frozen ? frozenSamples : (snapshot?.scopeSamples ?? [])),
+    [frozen, frozenSamples, snapshot?.scopeSamples],
+  );
+
+  const visibleSamples = useMemo(
+    () => sliceScopeTriggerWindow(baseSamples, triggerMode, triggerCh, triggerLevelV, timeZoom),
+    [baseSamples, triggerMode, triggerCh, triggerLevelV, timeZoom],
+  );
 
   const allPinOptions = useMemo(() => {
     const opts: { label: string; ref: ProbePinRef }[] = [];
@@ -50,13 +96,13 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   }, [parts]);
 
   const metrics = useMemo(() => {
-    return ([0, 1, 2, 3] as const).map((idx) => measureScopeChannel(samples, idx));
-  }, [samples]);
+    return ([0, 1, 2, 3] as const).map((idx) => measureScopeChannel(baseSamples, idx));
+  }, [baseSamples]);
 
   const fftData = useMemo(() => {
     if (!showFft) return { bins: [], sampleRateHz: 0, dominantFreqHz: 0 };
-    return computeScopeFft(samples, fftCh);
-  }, [samples, fftCh, showFft]);
+    return computeScopeFft(baseSamples, fftCh);
+  }, [baseSamples, fftCh, showFft]);
 
   // Draw Time-Domain Scope Canvas
   useEffect(() => {
@@ -104,7 +150,21 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
     ctx.stroke();
 
     const pxPerVolt = cssH / 8 / vPerDiv;
-    const slice = samples.slice(-400);
+
+    if (triggerMode !== 'free') {
+      const trigY = Math.max(0, Math.min(cssH, gndY - triggerLevelV * pxPerVolt));
+      ctx.save();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, trigY);
+      ctx.lineTo(cssW, trigY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const slice = visibleSamples;
 
     if (slice.length > 1) {
       for (let c = 0; c < 4; c++) {
@@ -121,7 +181,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
         ctx.stroke();
       }
     }
-  }, [samples, vPerDiv, enabledCh]);
+  }, [visibleSamples, vPerDiv, enabledCh, triggerMode, triggerLevelV]);
 
   // Draw FFT Frequency Spectrum Canvas
   useEffect(() => {
@@ -214,6 +274,68 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
               CH{c + 1}
             </button>
           ))}
+
+          <select
+            className="wb-select"
+            style={{ height: 22, fontSize: 11 }}
+            value={triggerMode}
+            onChange={(e) => setTriggerMode(e.target.value as 'free' | 'rising' | 'falling')}
+          >
+            <option value="free">Free</option>
+            <option value="rising">Rising</option>
+            <option value="falling">Falling</option>
+          </select>
+
+          <select
+            className="wb-select"
+            style={{ height: 22, fontSize: 11 }}
+            value={triggerCh}
+            disabled={triggerMode === 'free'}
+            onChange={(e) => setTriggerCh(Number(e.target.value) as 0 | 1 | 2 | 3)}
+          >
+            <option value={0}>CH1</option>
+            <option value={1}>CH2</option>
+            <option value={2}>CH3</option>
+            <option value={3}>CH4</option>
+          </select>
+
+          <input
+            className="wb-input"
+            type="number"
+            step={0.5}
+            min={0}
+            max={12}
+            value={triggerLevelV}
+            onChange={(e) => setTriggerLevelV(Number(e.target.value))}
+            style={{ height: 22, fontSize: 11, width: 48 }}
+          />
+
+          <select
+            className="wb-select"
+            style={{ height: 22, fontSize: 11 }}
+            value={timeZoom}
+            onChange={(e) => setTimeZoom(Number(e.target.value) as 1 | 2 | 4)}
+          >
+            <option value={1}>1x</option>
+            <option value={2}>2x</option>
+            <option value={4}>4x</option>
+          </select>
+
+          <button
+            type="button"
+            data-testid="btn-scope-hold"
+            className={`wb-pill ${frozen ? 'active' : ''}`}
+            onClick={() => {
+              if (frozen) {
+                setFrozen(false);
+              } else {
+                setFrozenSamples(snapshot?.scopeSamples ?? []);
+                setFrozen(true);
+              }
+            }}
+          >
+            HOLD
+          </button>
 
           <button
             type="button"
