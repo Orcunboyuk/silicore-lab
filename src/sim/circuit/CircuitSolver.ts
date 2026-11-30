@@ -609,7 +609,7 @@ export class CircuitSolver {
     state.logicStates.set(NODE_V_KEY, new Map(nodeVoltages));
 
     /* --------------------------- Connectivity ---------------------------- */
-    const connectivity = buildConnectivity(built, refNet);
+    const connectivity = buildConnectivity(built, refNet, nodeVoltages);
     const floatingNets = new Set<string>();
     const railVoltage = Math.max(5, ...built.sources.map((s) => s.v), 0);
     const timeSec = simTimeNs / 1e9;
@@ -1319,7 +1319,11 @@ export class CircuitSolver {
 /* Connectivity, floating nets, shorts                                        */
 /* -------------------------------------------------------------------------- */
 
-function buildConnectivity(built: BuiltElements, refNet: string): Set<string> {
+function buildConnectivity(
+  built: BuiltElements,
+  refNet: string,
+  nodeVoltages: Map<string, number>,
+): Set<string> {
   const adjacency = new Map<string, string[]>();
   const link = (a: string, b: string) => {
     let la = adjacency.get(a);
@@ -1339,6 +1343,31 @@ function buildConnectivity(built: BuiltElements, refNet: string): Set<string> {
   for (const r of built.resistors) if (r.r < 1e8) link(r.a, r.k);
   for (const s of built.sources) link(s.a, s.k);
   for (const c of built.capacitors) link(c.a, c.k);
+  for (const d of built.diodes) {
+    if ((nodeVoltages.get(d.a) ?? 0) - (nodeVoltages.get(d.k) ?? 0) > d.vf * 0.5) {
+      link(d.a, d.k);
+    }
+  }
+  for (const bjt of built.bjts) {
+    const vb = nodeVoltages.get(bjt.baseNet) ?? 0;
+    const ve = nodeVoltages.get(bjt.emitterNet) ?? 0;
+    if (bjt.type === 'npn' && vb - ve > 0.68) {
+      link(bjt.collectorNet, bjt.emitterNet);
+      link(bjt.baseNet, bjt.emitterNet);
+    } else if (bjt.type === 'pnp' && ve - vb > 0.68) {
+      link(bjt.emitterNet, bjt.collectorNet);
+      link(bjt.emitterNet, bjt.baseNet);
+    }
+  }
+  for (const m of built.mosfets) {
+    const vg = nodeVoltages.get(m.gateNet) ?? 0;
+    const vs = nodeVoltages.get(m.sourceNet) ?? 0;
+    if (m.type === 'nmos' && vg - vs > 2.2) {
+      link(m.drainNet, m.sourceNet);
+    } else if (m.type === 'pmos' && vs - vg > 2.2) {
+      link(m.sourceNet, m.drainNet);
+    }
+  }
 
   const seen = new Set<string>([refNet]);
   const queue = [refNet];

@@ -523,5 +523,268 @@ export function renderExtendedHardwareSvg(
     );
   }
 
+  if (t === 'vl53l0x') {
+    const distanceMm = Number(part.attrs?.distanceMm ?? 200);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#581c87" stroke="#a855f7" strokeWidth={1.3} />
+        <circle cx={6} cy={6} r={2} fill="#d8b4fe" />
+        <circle cx={w - 6} cy={6} r={2} fill="#d8b4fe" />
+        <circle cx={6} cy={h - 6} r={2} fill="#d8b4fe" />
+        <circle cx={w - 6} cy={h - 6} r={2} fill="#d8b4fe" />
+        <rect x={cx - 28} y={cy - 16} width={56} height={28} rx={3} fill="#0f172a" stroke="#334155" strokeWidth={1} />
+        <circle cx={cx - 10} cy={cy - 2} r={7.5} fill="#1e293b" stroke="#475569" strokeWidth={1} />
+        <circle cx={cx - 10} cy={cy - 2} r={4.2} fill="#0b1220" />
+        <circle cx={cx - 10} cy={cy - 2} r={1.4} fill="#ef4444" opacity={0.85} />
+        <circle cx={cx + 10} cy={cy - 2} r={7.5} fill="#1e293b" stroke="#475569" strokeWidth={1} />
+        <circle cx={cx + 10} cy={cy - 2} r={4.2} fill="#111827" />
+        <rect x={14} y={cy - 8} width={6} height={4} rx={0.8} fill="#d4d4d8" />
+        <rect x={14} y={cy + 2} width={6} height={4} rx={0.8} fill="#d4d4d8" />
+        <rect x={w - 20} y={cy - 8} width={6} height={4} rx={0.8} fill="#d4d4d8" />
+        <rect x={w - 20} y={cy + 2} width={6} height={4} rx={0.8} fill="#d4d4d8" />
+        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e9d5ff" fontFamily="var(--font-mono)">VL53L0X</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#f5d0fe" fontFamily="var(--font-mono)">{distanceMm}mm</text>
+      </g>
+    );
+  }
+
+  if (t === 'bh1750') {
+    const lux = Math.round(Number(part.attrs?.lux ?? 500));
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e3a8a" stroke="#60a5fa" strokeWidth={1.3} />
+        <circle cx={6} cy={6} r={2} fill="#fbbf24" />
+        <circle cx={w - 6} cy={6} r={2} fill="#fbbf24" />
+        <rect x={cx - 16} y={cy - 16} width={32} height={28} rx={4} fill="#fef3c7" stroke="#d97706" strokeWidth={1.2} />
+        <rect x={cx - 11} y={cy - 10} width={22} height={16} rx={2} fill="#fde68a" stroke="#b45309" strokeWidth={0.8} />
+        <rect x={cx - 8} y={cy - 7} width={4} height={4} fill="#f59e0b" />
+        <rect x={cx + 4} y={cy - 7} width={4} height={4} fill="#f59e0b" />
+        <rect x={cx - 2} y={cy + 1} width={4} height={4} fill="#f59e0b" />
+        <rect x={14} y={cy - 10} width={5} height={3} rx={0.6} fill="#0f172a" />
+        <rect x={14} y={cy - 2} width={5} height={3} rx={0.6} fill="#d4d4d8" />
+        <rect x={w - 19} y={cy - 10} width={5} height={3} rx={0.6} fill="#d4d4d8" />
+        <rect x={w - 19} y={cy - 2} width={5} height={3} rx={0.6} fill="#0f172a" />
+        <text x={cx} y={12} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">BH1750</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#bfdbfe" fontFamily="var(--font-mono)">{lux}lx</text>
+      </g>
+    );
+  }
+
+  if (t === 'tcs34725') {
+    const color = String(part.attrs?.color ?? '#ff0000');
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0f766e" stroke="#2dd4bf" strokeWidth={1.3} />
+        <circle cx={7} cy={7} r={2.8} fill="none" stroke="#99f6e4" strokeWidth={1} />
+        <circle cx={w - 7} cy={7} r={2.8} fill="none" stroke="#99f6e4" strokeWidth={1} />
+        <circle cx={7} cy={h - 7} r={2.8} fill="none" stroke="#99f6e4" strokeWidth={1} />
+        <circle cx={w - 7} cy={h - 7} r={2.8} fill="none" stroke="#99f6e4" strokeWidth={1} />
+        <rect x={cx - 26} y={cy - 18} width={36} height={28} rx={3} fill="#134e4a" stroke="#5eead4" strokeWidth={0.9} />
+        {[0, 1, 2].map((col) =>
+          [0, 1].map((row) => (
+            <rect key={`${col}-${row}`} x={cx - 20 + col * 10} y={cy - 12 + row * 10} width={8} height={8} rx={1.2} fill={color} opacity={0.85} stroke="#0f172a" strokeWidth={0.5} />
+          )),
+        )}
+        <circle cx={cx + 24} cy={cy - 4} r={6} fill="#fff7ed" stroke="#fde68a" strokeWidth={1} />
+        <circle cx={cx + 24} cy={cy - 4} r={3} fill="#ffffff" opacity={0.9} />
+        <rect x={18} y={cy + 14} width={8} height={4} rx={0.8} fill="#d4d4d8" />
+        <rect x={30} y={cy + 14} width={8} height={4} rx={0.8} fill="#0f172a" />
+        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#ccfbf1" fontFamily="var(--font-mono)">TCS34725</text>
+      </g>
+    );
+  }
+
+  if (t === 'apds9960') {
+    const gesture = String(part.attrs?.gesture ?? 'NONE');
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#4c1d95" stroke="#a78bfa" strokeWidth={1.3} />
+        <circle cx={7} cy={7} r={2.8} fill="none" stroke="#ddd6fe" strokeWidth={1} />
+        <circle cx={w - 7} cy={7} r={2.8} fill="none" stroke="#ddd6fe" strokeWidth={1} />
+        <circle cx={7} cy={h - 7} r={2.8} fill="none" stroke="#ddd6fe" strokeWidth={1} />
+        <circle cx={w - 7} cy={h - 7} r={2.8} fill="none" stroke="#ddd6fe" strokeWidth={1} />
+        <rect x={cx - 22} y={cy - 18} width={44} height={28} rx={3} fill="#0f172a" stroke="#64748b" strokeWidth={1} />
+        <circle cx={cx - 8} cy={cy - 4} r={5.5} fill="#1e293b" stroke="#475569" strokeWidth={0.8} />
+        <circle cx={cx - 8} cy={cy - 4} r={2.8} fill="#312e81" />
+        <circle cx={cx + 8} cy={cy - 4} r={5.5} fill="#1e293b" stroke="#475569" strokeWidth={0.8} />
+        <circle cx={cx + 8} cy={cy - 4} r={2.8} fill="#0f172a" />
+        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#ede9fe" fontFamily="var(--font-mono)">APDS9960</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6} fontWeight="700" fill="#ddd6fe" fontFamily="var(--font-mono)">{gesture}</text>
+      </g>
+    );
+  }
+
+  if (t === 'hmc5883l') {
+    const heading = Number(part.attrs?.heading ?? 0);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#064e3b" stroke="#34d399" strokeWidth={1.3} />
+        <circle cx={6} cy={6} r={2} fill="#fbbf24" />
+        <circle cx={w - 6} cy={6} r={2} fill="#fbbf24" />
+        <rect x={14} y={cy - 10} width={14} height={14} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={0.9} />
+        <circle cx={21} cy={cy - 3} r={1.2} fill="#94a3b8" />
+        <g transform={`rotate(${heading} ${cx + 14} ${cy - 2})`}>
+          <circle cx={cx + 14} cy={cy - 2} r={14} fill="#052e2b" stroke="#6ee7b7" strokeWidth={1} />
+          <line x1={cx + 14} y1={cy - 14} x2={cx + 14} y2={cy + 10} stroke="#34d399" strokeWidth={0.8} />
+          <line x1={cx + 2} y1={cy - 2} x2={cx + 26} y2={cy - 2} stroke="#34d399" strokeWidth={0.8} />
+          <polygon points={`${cx + 14},${cy - 12} ${cx + 11},${cy - 1} ${cx + 17},${cy - 1}`} fill="#ef4444" />
+          <polygon points={`${cx + 14},${cy + 8} ${cx + 11},${cy - 1} ${cx + 17},${cy - 1}`} fill="#e2e8f0" />
+        </g>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#d1fae5" fontFamily="var(--font-mono)">HMC5883L</text>
+      </g>
+    );
+  }
+
+  if (t === 'max30102') {
+    const bpm = Math.round(Number(part.attrs?.bpm ?? 75));
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#7f1d1d" stroke="#f87171" strokeWidth={1.3} />
+        <circle cx={6} cy={6} r={2} fill="#fbbf24" />
+        <circle cx={w - 6} cy={6} r={2} fill="#fbbf24" />
+        <rect x={cx - 22} y={cy - 18} width={44} height={30} rx={4} fill="#111827" stroke="#94a3b8" strokeWidth={1} />
+        <rect x={cx - 16} y={cy - 12} width={14} height={18} rx={2} fill="#1f2937" stroke="#ef4444" strokeWidth={0.8} />
+        <circle cx={cx - 9} cy={cy - 3} r={4.2} fill="#ef4444" opacity={0.9} />
+        <rect x={cx + 2} y={cy - 12} width={14} height={18} rx={2} fill="#1f2937" stroke="#fb7185" strokeWidth={0.8} />
+        <circle cx={cx + 9} cy={cy - 3} r={4.2} fill="#7f1d1d" stroke="#fb7185" strokeWidth={0.8} />
+        <circle cx={cx + 9} cy={cy - 3} r={2} fill="#fb7185" opacity={0.55} />
+        <text x={cx} y={14} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">MAX30102</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fca5a5" fontFamily="var(--font-mono)">{bpm} BPM</text>
+      </g>
+    );
+  }
+
+  if (t === 'hall-a3144') {
+    const magnetic = Boolean(part.attrs?.magnetic);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e40af" stroke="#60a5fa" strokeWidth={1.3} />
+        <polygon points={`${cx - 14},${cy - 14} ${cx + 14},${cy - 14} ${cx + 10},${cy + 8} ${cx - 10},${cy + 8}`} fill="#0f172a" stroke="#475569" strokeWidth={1} />
+        <rect x={cx - 14} y={cy - 14} width={28} height={5} rx={1} fill="#334155" />
+        <line x1={cx - 8} y1={cy + 8} x2={cx - 10} y2={h - 10} stroke="#cbd5e1" strokeWidth={2} strokeLinecap="round" />
+        <line x1={cx} y1={cy + 8} x2={cx} y2={h - 8} stroke="#cbd5e1" strokeWidth={2} strokeLinecap="round" />
+        <line x1={cx + 8} y1={cy + 8} x2={cx + 10} y2={h - 10} stroke="#cbd5e1" strokeWidth={2} strokeLinecap="round" />
+        <circle cx={w - 16} cy={cy - 2} r={5} fill="#0284c7" stroke="#7dd3fc" strokeWidth={0.8} />
+        <line x1={w - 16} y1={cy - 5} x2={w - 16} y2={cy + 1} stroke="#e0f2fe" strokeWidth={1.2} strokeLinecap="round" />
+        <circle cx={16} cy={cy + 2} r={3.2} fill={magnetic ? '#22c55e' : '#334155'} stroke={magnetic ? '#86efac' : '#64748b'} strokeWidth={0.8} />
+        <text x={cx} y={14} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">A3144 HALL</text>
+      </g>
+    );
+  }
+
+  if (t === 'sw420-vibration') {
+    const vibration = Boolean(part.attrs?.vibration);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1d4ed8" stroke="#60a5fa" strokeWidth={1.3} />
+        <rect x={10} y={cy - 18} width={14} height={34} rx={7} fill="#d97706" stroke="#fbbf24" strokeWidth={1} />
+        <path d={`M13,${cy - 12} h8 l-8,6 h8 l-8,6 h8 l-8,6 h8`} fill="none" stroke="#fef3c7" strokeWidth={1.2} strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={cx + 2} cy={cy - 6} r={6} fill="#0284c7" stroke="#7dd3fc" strokeWidth={0.9} />
+        <line x1={cx + 2} y1={cy - 10} x2={cx + 2} y2={cy - 3} stroke="#e0f2fe" strokeWidth={1.2} strokeLinecap="round" />
+        <rect x={cx + 14} y={cy - 10} width={20} height={14} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={0.8} />
+        <text x={cx + 24} y={cy} textAnchor="middle" fontSize={4.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">LM393</text>
+        <circle cx={w - 12} cy={14} r={3} fill={vibration ? '#ef4444' : '#334155'} stroke={vibration ? '#fca5a5' : '#64748b'} strokeWidth={0.7} />
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">SW-420</text>
+      </g>
+    );
+  }
+
+  if (t === 'at24c256-eeprom') {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e293b" stroke="#64748b" strokeWidth={1.3} />
+        <rect x={cx - 20} y={cy - 18} width={40} height={28} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={1} />
+        <circle cx={cx - 14} cy={cy - 12} r={1.8} fill="#94a3b8" />
+        {[0, 1, 2, 3].map((i) => (
+          <React.Fragment key={i}>
+            <rect x={cx - 24} y={cy - 14 + i * 7} width={4} height={2.2} fill="#cbd5e1" />
+            <rect x={cx + 20} y={cy - 14 + i * 7} width={4} height={2.2} fill="#cbd5e1" />
+          </React.Fragment>
+        ))}
+        <text x={cx} y={cy - 1} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">24C256</text>
+        {['A0', 'A1', 'A2'].map((label, i) => {
+          const px = cx - 20 + i * 20;
+          return (
+            <g key={label}>
+              <rect x={px - 5} y={h - 18} width={10} height={6} rx={1} fill="#334155" stroke="#94a3b8" strokeWidth={0.6} />
+              <text x={px} y={h - 7} textAnchor="middle" fontSize={4.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">{label}</text>
+            </g>
+          );
+        })}
+        <rect x={14} y={14} width={4} height={8} rx={0.8} fill="#d4d4d8" />
+        <rect x={20} y={14} width={4} height={8} rx={0.8} fill="#d4d4d8" />
+        <text x={cx} y={12} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">AT24C256</text>
+      </g>
+    );
+  }
+
+  if (t === 'ads1115') {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1d4ed8" stroke="#60a5fa" strokeWidth={1.3} />
+        {[{ x: 8, y: 8 }, { x: w - 8, y: 8 }, { x: 8, y: h - 8 }, { x: w - 8, y: h - 8 }].map((p, i) => (
+          <circle key={i} cx={p.x} cy={p.y} r={3.2} fill="#b45309" stroke="#fcd34d" strokeWidth={0.9} />
+        ))}
+        <rect x={cx - 24} y={cy - 14} width={48} height={24} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={1} />
+        {[0, 1, 2, 3, 4].map((i) => (
+          <React.Fragment key={i}>
+            <rect x={cx - 28} y={cy - 10 + i * 5} width={4} height={1.8} fill="#cbd5e1" />
+            <rect x={cx + 24} y={cy - 10 + i * 5} width={4} height={1.8} fill="#cbd5e1" />
+          </React.Fragment>
+        ))}
+        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={6} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">ADS1115</text>
+        <rect x={24} y={cy - 4} width={6} height={3} rx={0.6} fill="#d4d4d8" />
+        <rect x={24} y={cy + 2} width={6} height={3} rx={0.6} fill="#d4d4d8" />
+        <rect x={w - 34} y={cy - 2} width={10} height={4} rx={1} fill="#475569" stroke="#94a3b8" strokeWidth={0.6} />
+        <text x={cx} y={14} textAnchor="middle" fontSize={7} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">ADS1115 16-BIT</text>
+      </g>
+    );
+  }
+
+  if (t === 'mcp4725') {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#991b1b" stroke="#f87171" strokeWidth={1.3} />
+        <circle cx={7} cy={7} r={2.2} fill="#fbbf24" />
+        <circle cx={w - 7} cy={7} r={2.2} fill="#fbbf24" />
+        <rect x={cx - 14} y={cy - 12} width={28} height={20} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={1} />
+        {[0, 1, 2].map((i) => (
+          <React.Fragment key={i}>
+            <rect x={cx - 18} y={cy - 8 + i * 7} width={4} height={2} fill="#cbd5e1" />
+            <rect x={cx + 14} y={cy - 8 + i * 7} width={4} height={2} fill="#cbd5e1" />
+          </React.Fragment>
+        ))}
+        <text x={cx} y={cy + 2} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">4725</text>
+        <rect x={16} y={cy - 4} width={5} height={3} rx={0.6} fill="#d4d4d8" />
+        <rect x={w - 21} y={cy - 4} width={5} height={3} rx={0.6} fill="#d4d4d8" />
+        <rect x={w - 21} y={cy + 3} width={5} height={3} rx={0.6} fill="#0f172a" />
+        <text x={cx} y={h - 7} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">MCP4725 DAC</text>
+      </g>
+    );
+  }
+
+  if (t === 'level-shifter-4ch') {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#991b1b" stroke="#f87171" strokeWidth={1.3} />
+        {[0, 1, 2, 3].map((i) => {
+          const bx = 16 + i * 18;
+          return (
+            <g key={i}>
+              <rect x={bx - 4} y={cy - 16} width={8} height={4} rx={0.8} fill="#d4d4d8" />
+              <rect x={bx - 4} y={cy + 12} width={8} height={4} rx={0.8} fill="#d4d4d8" />
+              <rect x={bx - 6} y={cy - 7} width={12} height={14} rx={1.5} fill="#0f172a" stroke="#475569" strokeWidth={0.7} />
+              <rect x={bx - 8} y={cy - 4} width={2} height={2} fill="#cbd5e1" />
+              <rect x={bx - 8} y={cy + 2} width={2} height={2} fill="#cbd5e1" />
+              <rect x={bx + 6} y={cy - 1} width={2} height={2} fill="#cbd5e1" />
+            </g>
+          );
+        })}
+        <text x={cx} y={12} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">HV &lt;-&gt; LV</text>
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">4CH</text>
+      </g>
+    );
+  }
+
   return null;
 }

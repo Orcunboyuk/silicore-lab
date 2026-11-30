@@ -1045,6 +1045,38 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   onInteractiveToggle={(p, patch) => onSetPartAttrs(p.id, patch)}
                 />
 
+                {/* Custom User Label */}
+                {part.label && part.label.trim().length > 0 && (() => {
+                  const lbl = part.label.trim();
+                  const pillW = Math.max(26, lbl.length * 5.2 + 10);
+                  return (
+                    <g data-testid={`part-label-${part.id}`} pointerEvents="none">
+                      <rect
+                        x={w / 2 - pillW / 2}
+                        y={-18}
+                        width={pillW}
+                        height={12}
+                        rx={3}
+                        fill="#0f172a"
+                        fillOpacity={0.9}
+                        stroke="#334155"
+                        strokeWidth={0.8}
+                      />
+                      <text
+                        x={w / 2}
+                        y={-9.5}
+                        textAnchor="middle"
+                        fontSize={8}
+                        fontWeight="600"
+                        fill="#e2e8f0"
+                        fontFamily="var(--font-mono)"
+                      >
+                        {lbl}
+                      </text>
+                    </g>
+                  );
+                })()}
+
                 {/* Thermal stress / burnout overlay */}
                 {(branch?.stressed || branch?.burnedOut) && (
                   <g pointerEvents="none">
