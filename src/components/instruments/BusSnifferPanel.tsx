@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { Lang } from '../../i18n';
 import type { SimStateSnapshot, VirtualPacketEvent } from '../../types/simulator';
 
@@ -9,6 +9,13 @@ export interface BusSnifferPanelProps {
 
 export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang }) => {
   const [mediumFilter, setMediumFilter] = useState<'all' | VirtualPacketEvent['medium']>('all');
+  const [clearedAtNs, setClearedAtNs] = useState(0);
+
+  useEffect(() => {
+    if ((snapshot?.simTimeNs ?? 0) < clearedAtNs) {
+      setClearedAtNs(0);
+    }
+  }, [snapshot?.simTimeNs, clearedAtNs]);
 
   const scannedSet = useMemo(() => {
     const s = new Set<number>();
@@ -22,9 +29,58 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
 
   const packets = useMemo(() => {
     const list = snapshot?.virtualPackets ?? [];
-    const filtered = mediumFilter === 'all' ? list : list.filter((p) => p.medium === mediumFilter);
+    const filtered = list.filter((p) => p.timestampNs > clearedAtNs && (mediumFilter === 'all' || p.medium === mediumFilter));
     return filtered.slice(-80).reverse();
-  }, [snapshot?.virtualPackets, mediumFilter]);
+  }, [snapshot?.virtualPackets, mediumFilter, clearedAtNs]);
+
+  const escapeCsv = (v: string): string => {
+    if (/[",\n\r]/.test(v)) {
+      return `"${v.replace(/"/g, '""')}"`;
+    }
+    return v;
+  };
+
+  const handleExportBusCsv = () => {
+    const list = snapshot?.virtualPackets ?? [];
+    const filtered = list.filter((p) => p.timestampNs > clearedAtNs && (mediumFilter === 'all' || p.medium === mediumFilter));
+    const rows = filtered.slice(-80); // chronological order
+    const header = ['time_ms', 'medium', 'source', 'target', 'summary', 'payload', 'meta'];
+    const lines = [header.join(',')];
+    for (const pkt of rows) {
+      const timeMs = (pkt.timestampNs / 1e6).toFixed(2);
+      const medium = String(pkt.medium ?? '');
+      const source = String(pkt.sourcePartId ?? '');
+      const target = String(pkt.targetPartId ?? '');
+      const summary = String(pkt.summary ?? '');
+      const payload = String(pkt.payload ?? '');
+      let meta = '';
+      if (pkt.rssiDbm !== undefined) {
+        meta = `${pkt.rssiDbm.toFixed(0)}dBm SNR:${pkt.snrDb?.toFixed(1) ?? '-'}`;
+      } else if (pkt.canId !== undefined) {
+        meta = `0x${pkt.canId.toString(16).toUpperCase()}${pkt.extendedId ? 'X' : ''}`;
+      } else if (pkt.topic) {
+        meta = String(pkt.topic);
+      }
+      const line = [
+        escapeCsv(timeMs),
+        escapeCsv(medium),
+        escapeCsv(source),
+        escapeCsv(target),
+        escapeCsv(summary),
+        escapeCsv(payload),
+        escapeCsv(meta),
+      ].join(',');
+      lines.push(line);
+    }
+    const csv = lines.join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'silicore-bus-packets.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
@@ -66,6 +122,17 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
               {m.toUpperCase()}
             </button>
           ))}
+          <button type="button" className="wb-mini-btn" data-testid="btn-bus-csv" onClick={handleExportBusCsv}>CSV</button>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            onClick={() => {
+              const lastNs = snapshot?.virtualPackets[snapshot.virtualPackets.length - 1]?.timestampNs ?? snapshot?.simTimeNs ?? 0;
+              setClearedAtNs(lastNs);
+            }}
+          >
+            {lang === 'tr' ? 'Temizle' : 'Clear'}
+          </button>
         </div>
       </div>
 

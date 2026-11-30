@@ -1131,6 +1131,7 @@ export const App: React.FC = () => {
               {lowerTab === 'power' && (
                 <PowerAndErcPanel
                   snapshot={snapshot}
+                  parts={parts}
                   lang={lang}
                   onSelectPart={(id) => {
                     setSelectedPartId(id);

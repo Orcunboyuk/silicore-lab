@@ -1,15 +1,72 @@
 import React, { useMemo, useState } from 'react';
+import { CATALOG_MAP } from '../../catalog';
 import type { Lang } from '../../i18n';
-import type { SimStateSnapshot } from '../../types/simulator';
+import type { PlacedComponent, SimStateSnapshot } from '../../types/simulator';
+
+function escapeCsvCell(value: string): string {
+  if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
+function formatPartSpec(part: PlacedComponent): string {
+  const attrs = part.attrs || {};
+  const parts: string[] = [];
+  if (attrs.resistanceOhm !== undefined) parts.push(`${attrs.resistanceOhm}Ω`);
+  if (attrs.capacitanceF !== undefined) parts.push(`${attrs.capacitanceF}F`);
+  if (attrs.voltage !== undefined) parts.push(`${attrs.voltage}V`);
+  if (attrs.color !== undefined) parts.push(String(attrs.color));
+  return parts.join(' ');
+}
+
+export function buildBomCsv(parts: PlacedComponent[]): string {
+  const groups = new Map<
+    string,
+    { type: string; name: string; spec: string; designators: string[] }
+  >();
+  for (const p of parts) {
+    const spec = formatPartSpec(p);
+    const key = `${p.type}::${spec}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.designators.push(p.id);
+    } else {
+      const def = CATALOG_MAP[p.type];
+      groups.set(key, {
+        type: p.type,
+        name: def?.name ?? p.type,
+        spec,
+        designators: [p.id],
+      });
+    }
+  }
+  const sorted = Array.from(groups.values()).sort(
+    (a, b) => b.designators.length - a.designators.length || a.type.localeCompare(b.type),
+  );
+  const rows = ['type,name,qty,designators,spec'];
+  for (const g of sorted) {
+    rows.push(
+      [
+        escapeCsvCell(g.type),
+        escapeCsvCell(g.name),
+        String(g.designators.length),
+        escapeCsvCell(g.designators.join(', ')),
+        escapeCsvCell(g.spec),
+      ].join(','),
+    );
+  }
+  return rows.join('\n');
+}
 
 export interface PowerAndErcPanelProps {
   snapshot: SimStateSnapshot | null;
+  parts: PlacedComponent[];
   lang: Lang;
   onSelectPart: (partId: string) => void;
 }
 
 export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
   snapshot,
+  parts,
   lang,
   onSelectPart,
 }) => {
@@ -49,19 +106,38 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
           </span>
         </div>
 
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
-          <span>Bat (mAh):</span>
-          <input
-            type="number"
-            className="wb-input"
-            style={{ width: 68, height: 22 }}
-            value={batteryMah}
-            min={100}
-            max={50000}
-            step={100}
-            onChange={(e) => setBatteryMah(Math.max(50, Number(e.target.value) || 2200))}
-          />
-        </label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+            <span>Bat (mAh):</span>
+            <input
+              type="number"
+              className="wb-input"
+              style={{ width: 68, height: 22 }}
+              value={batteryMah}
+              min={100}
+              max={50000}
+              step={100}
+              onChange={(e) => setBatteryMah(Math.max(50, Number(e.target.value) || 2200))}
+            />
+          </label>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-export-bom"
+            onClick={() => {
+              const csv = buildBomCsv(parts);
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'silicore-bom.csv';
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            BOM .CSV
+          </button>
+        </div>
       </div>
 
       {/* ERC Diagnostics */}

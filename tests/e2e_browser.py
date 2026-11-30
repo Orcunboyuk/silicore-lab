@@ -177,6 +177,10 @@ def main():
                     page.wait_for_selector('[data-testid="silicon-gpio-grid"]')
                     gpio_txt = page.locator('[data-testid="silicon-gpio-grid"]').inner_text()
                     assert "D9" in gpio_txt and "5V" in gpio_txt, f"Unexpected GPIO grid text: {gpio_txt}"
+                elif tab_id == "tab-bus":
+                    page.wait_for_selector('[data-testid="btn-bus-csv"]')
+                elif tab_id == "tab-power":
+                    page.wait_for_selector('[data-testid="btn-export-bom"]')
                 elif tab_id == "tab-serial":
                     page.wait_for_selector('[data-testid="btn-serial-csv"]')
 
@@ -223,9 +227,12 @@ def main():
             shot_pico = os.path.join(ARTIFACT_DIR, "e2e_v3_pico.png")
             page.screenshot(path=shot_pico)
 
-            # 9. Capture multi-mcu-lora and analog-555-astable visual builds too
+            # 9. Test Template Gallery search filter + capture multi-mcu-lora and analog-555-astable visual builds
             page.click('[data-testid="btn-templates"]')
             page.wait_for_selector('[data-testid="template-gallery-modal"]')
+            page.fill('[data-testid="tpl-search"]', "LoRa")
+            time.sleep(0.05)
+            page.wait_for_selector('[data-testid="tpl-load-multi-mcu-lora"]', state="visible")
             page.click('[data-testid="tpl-load-multi-mcu-lora"]')
             page.click('[data-testid="btn-sim-run"]')
             time.sleep(0.6)
