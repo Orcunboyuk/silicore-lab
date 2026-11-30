@@ -63,6 +63,12 @@ export const ComponentPalette: React.FC<ComponentPaletteProps> = ({ lang, onAddC
             key={def.type}
             type="button"
             className="wb-catalog-item"
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData('application/x-silicore-part', def.type);
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
+            data-part-type={def.type}
             onClick={() => onAddComponent(def)}
             title={lang === 'tr' ? def.descriptionTr : def.descriptionEn}
           >

@@ -11,9 +11,31 @@ export interface ClassroomGraderModalProps {
 
 const BUILTIN_SCENARIOS: AutoGraderScenario[] = [
   {
-    id: 'lab-01-blink-serial',
-    titleTr: 'Deney 1: GPIO Çıkış & Seri Haberleşme Doğrulaması',
-    titleEn: 'Lab 1: GPIO Output & Serial Telemetry Verification',
+    id: 'sonar-oled-i2c',
+    titleTr: 'Deney 1: Sonar + OLED I2C (0x3C) & ERC',
+    titleEn: 'Lab 1: Sonar + OLED I2C (0x3C) & ERC',
+    durationMs: 300,
+    assertions: [
+      {
+        id: 'erc-clean',
+        kind: 'no_erc_errors',
+        descriptionTr: 'Devrede kritik ERC kısa devre veya ters kutup hatası olmamalı',
+        descriptionEn: 'Circuit must have zero critical ERC errors',
+      },
+      {
+        id: 'i2c-oled-0x3c',
+        kind: 'i2c_addr_seen',
+        partId: 'uno',
+        expectedNumber: 0x3c,
+        descriptionTr: '0x3C I2C adresi (SSD1306 OLED) aktif taranmalı',
+        descriptionEn: 'I2C device 0x3C discovered on bus',
+      },
+    ],
+  },
+  {
+    id: 'esp32-weather-serial',
+    titleTr: 'Deney 2: ESP32 Hava İstasyonu (Seri + ERC)',
+    titleEn: 'Lab 2: ESP32 Weather Station (Serial + ERC)',
     durationMs: 250,
     assertions: [
       {
@@ -23,35 +45,71 @@ const BUILTIN_SCENARIOS: AutoGraderScenario[] = [
         descriptionEn: 'Circuit must have zero critical ERC errors',
       },
       {
-        id: 'pin-check',
-        kind: 'pin_voltage_min',
-        partId: 'uno1',
-        pinId: '13',
-        expectedNumber: 3.0,
-        descriptionTr: 'Arduino D13 (veya ana çıkış pini) aktif gerilim üretmeli',
-        descriptionEn: 'Primary LED output pin drives HIGH voltage',
+        id: 'serial-temp',
+        kind: 'serial_contains',
+        partId: 'esp',
+        expectedText: 'temp=',
+        descriptionTr: 'ESP32 seri çıktısı "temp=" ile başlamalı',
+        descriptionEn: 'ESP32 serial output must start with "temp="',
       },
     ],
   },
   {
-    id: 'lab-02-i2c-scan',
-    titleTr: 'Deney 2: I2C Sensör / Ekran Veri Yolu Tarama Kontrolü',
-    titleEn: 'Lab 2: I2C Bus Discovery Check',
-    durationMs: 300,
+    id: 'pico-micropython-i2c',
+    titleTr: 'Deney 3: Pico MicroPython I2C OLED (0x3C) & ERC',
+    titleEn: 'Lab 3: Pico MicroPython I2C OLED (0x3C) & ERC',
+    durationMs: 250,
     assertions: [
       {
         id: 'erc-clean',
         kind: 'no_erc_errors',
-        descriptionTr: 'ERC elektrik kuralları temiz geçmeli',
-        descriptionEn: 'ERC electrical check passes',
+        descriptionTr: 'Devrede kritik ERC kısa devre veya ters kutup hatası olmamalı',
+        descriptionEn: 'Circuit must have zero critical ERC errors',
       },
       {
-        id: 'i2c-oled',
+        id: 'i2c-oled-0x3c',
         kind: 'i2c_addr_seen',
-        partId: 'uno1',
+        partId: 'pico',
         expectedNumber: 0x3c,
-        descriptionTr: '0x3C I2C adresi aktif taranmalı',
+        descriptionTr: '0x3C I2C adresi (SSD1306 OLED) aktif taranmalı',
         descriptionEn: 'I2C device 0x3C discovered on bus',
+      },
+    ],
+  },
+  {
+    id: 'uno-traffic-gpio',
+    titleTr: 'Deney 4: Uno Trafik Işığı Dijital Çıkış & ERC',
+    titleEn: 'Lab 4: Uno Traffic Light Digital Output & ERC',
+    durationMs: 200,
+    assertions: [
+      {
+        id: 'erc-clean',
+        kind: 'no_erc_errors',
+        descriptionTr: 'Devrede kritik ERC kısa devre veya ters kutup hatası olmamalı',
+        descriptionEn: 'Circuit must have zero critical ERC errors',
+      },
+      {
+        id: 'pin-led',
+        kind: 'pin_voltage_min',
+        partId: 'uno',
+        pinId: '13',
+        expectedNumber: 3.0,
+        descriptionTr: 'Arduino D13 dijital çıkışı HIGH (3.0V) seviyesi üretmeli',
+        descriptionEn: 'Arduino D13 digital output must drive HIGH level (3.0V)',
+      },
+    ],
+  },
+  {
+    id: 'generic-erc-safety',
+    titleTr: 'Deney 5: Genel Devre Elektrik Kuralı (ERC)',
+    titleEn: 'Lab 5: Circuit ERC Electrical Safety Check',
+    durationMs: 120,
+    assertions: [
+      {
+        id: 'erc-clean',
+        kind: 'no_erc_errors',
+        descriptionTr: 'Devrede kritik ERC kısa devre veya ters kutup hatası olmamalı',
+        descriptionEn: 'Circuit must have zero critical ERC errors',
       },
     ],
   },
@@ -69,18 +127,50 @@ export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
   const [apiUrl, setApiUrl] = useState('/backend/api');
   const [joinCode, setJoinCode] = useState('');
   const [apiStatus, setApiStatus] = useState<string | null>(null);
+  const [useCustomJson, setUseCustomJson] = useState(false);
+  const [customJsonText, setCustomJsonText] = useState('');
+  const [customJsonError, setCustomJsonError] = useState<string | null>(null);
+  const [customScenario, setCustomScenario] = useState<AutoGraderScenario | null>(null);
 
   if (!open) return null;
 
-  const scenario = BUILTIN_SCENARIOS[selectedIdx] ?? BUILTIN_SCENARIOS[0];
+  const scenario = useCustomJson && customScenario ? customScenario : BUILTIN_SCENARIOS[selectedIdx] ?? BUILTIN_SCENARIOS[0];
 
   const handleRun = async () => {
+    let scenarioToRun: AutoGraderScenario = BUILTIN_SCENARIOS[selectedIdx] ?? BUILTIN_SCENARIOS[0];
+    if (useCustomJson) {
+      try {
+        const parsed = JSON.parse(customJsonText) as AutoGraderScenario;
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.assertions)) {
+          setCustomJsonError(
+            lang === 'tr' ? 'Geçersiz AutoGraderScenario: "assertions" dizisi zorunludur.' : 'Invalid AutoGraderScenario: an "assertions" array is required.',
+          );
+          return;
+        }
+        setCustomJsonError(null);
+        setCustomScenario(parsed);
+        scenarioToRun = parsed;
+      } catch (err) {
+        setCustomJsonError(err instanceof Error ? err.message : 'Invalid JSON syntax.');
+        return;
+      }
+    }
     setRunning(true);
     try {
-      const res = await onRunScenario(scenario);
+      const res = await onRunScenario(scenarioToRun);
       setResult(res);
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleToggleCustomJson = () => {
+    const nextOpen = !useCustomJson;
+    setUseCustomJson(nextOpen);
+    if (nextOpen) {
+      setCustomJsonText(JSON.stringify(scenario, null, 2));
+      setCustomJsonError(null);
+      setCustomScenario(null);
     }
   };
 
@@ -150,10 +240,71 @@ export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
                   ? 'Testi Çalıştır'
                   : 'Run Grader'}
             </button>
+            <button type="button" className="wb-btn" onClick={handleToggleCustomJson} data-testid="btn-toggle-custom-json">
+              {useCustomJson
+                ? lang === 'tr'
+                  ? 'Özel JSON Kapat'
+                  : 'Close Custom JSON'
+                : lang === 'tr'
+                  ? 'Özel JSON Aç'
+                  : 'Custom JSON'}
+            </button>
           </div>
+
+          {useCustomJson && (
+            <div
+              data-testid="custom-json-panel"
+              style={{
+                border: '1px solid var(--border-hairline)',
+                borderRadius: 'var(--radius-md)',
+                padding: 10,
+                background: 'var(--bg-well)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                {lang === 'tr'
+                  ? 'Öğretmenler kendi AutoGraderScenario JSON senaryosunu buraya yapıştırıp çalıştırabilir.'
+                  : 'Instructors can paste and run a custom AutoGraderScenario JSON here.'}
+              </span>
+              <textarea
+                data-testid="custom-json-textarea"
+                value={customJsonText}
+                onChange={(e) => {
+                  setCustomJsonText(e.target.value);
+                  if (customJsonError) setCustomJsonError(null);
+                }}
+                rows={10}
+                spellCheck={false}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11,
+                  padding: 6,
+                  border: '1px solid var(--border-hairline)',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-base, #0d1117)',
+                  color: 'var(--ink-primary)',
+                  resize: 'vertical',
+                }}
+              />
+              {customJsonError && (
+                <div
+                  data-testid="custom-json-error"
+                  style={{ fontSize: 11.5, color: 'var(--accent-danger)' }}
+                >
+                  {lang === 'tr' ? 'JSON ayrıştırma hatası:' : 'JSON parse error:'} {customJsonError}
+                </div>
+              )}
+            </div>
+          )}
 
           {result && (
             <div
+              data-testid="grader-result-banner"
               style={{
                 border: '1px solid var(--border-hairline)',
                 borderRadius: 'var(--radius-md)',

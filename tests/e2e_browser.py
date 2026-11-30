@@ -100,12 +100,24 @@ def main():
             }""")
             assert oled_has_pixels > 10, f"OLED canvas rendered 0 pixels! ({oled_has_pixels})"
 
-            # 4. Verify Logic Analyzer has zero I2C SCAN flood spam
+            # 4. Verify Logic Analyzer has zero I2C SCAN flood spam + test live pin Voltage toggle
             page.click('[data-testid="tab-logic"]')
             time.sleep(0.2)
             page.wait_for_selector('[data-testid="logic-analyzer-canvas"]')
             logic_text = page.locator('.wb-dock-lower').inner_text()
             assert "I2C SCAN" not in logic_text, f"Logic Analyzer flooded with I2C SCAN frames: {logic_text}"
+            page.click('[data-testid="btn-toggle-voltages"]')
+            time.sleep(0.1)
+            page.click('[data-testid="btn-toggle-voltages"]')
+
+            # Verify default template AutoGrader achieves PASS 100/100
+            page.click('[data-testid="btn-autograder"]')
+            time.sleep(0.15)
+            page.get_by_role("button", name="Testi Çalıştır").click()
+            page.wait_for_selector('[data-testid="grader-result-banner"]')
+            grader_txt = page.locator('[data-testid="grader-result-banner"]').inner_text()
+            assert "PASS · 100/100" in grader_txt, f"Expected PASS · 100/100 on sonar+oled, got: {grader_txt}"
+            page.click('[data-testid="btn-close-grader"]')
 
             shot_desktop = os.path.join(ARTIFACT_DIR, "e2e_v3_desktop_1440.png")
             page.screenshot(path=shot_desktop)
@@ -161,15 +173,31 @@ def main():
             shot_pico = os.path.join(ARTIFACT_DIR, "e2e_v3_pico.png")
             page.screenshot(path=shot_pico)
 
-            # 9. Test AutoGrader modal on esp32-weather-station
+            # 9. Capture multi-mcu-lora and analog-555-astable visual builds too
+            page.click('[data-testid="btn-templates"]')
+            page.wait_for_selector('[data-testid="template-gallery-modal"]')
+            page.click('[data-testid="tpl-load-multi-mcu-lora"]')
+            page.click('[data-testid="btn-sim-run"]')
+            time.sleep(0.6)
+            page.click('[data-testid="tab-bus"]')
+            time.sleep(0.15)
+            shot_lora = os.path.join(ARTIFACT_DIR, "e2e_v4_lora.png")
+            page.screenshot(path=shot_lora)
+
+            page.click('[data-testid="btn-templates"]')
+            page.wait_for_selector('[data-testid="template-gallery-modal"]')
+            page.click('[data-testid="tpl-load-analog-555-astable"]')
+            page.click('[data-testid="btn-sim-run"]')
+            time.sleep(0.5)
+            page.click('[data-testid="tab-scope"]')
+            time.sleep(0.2)
+            shot_555 = os.path.join(ARTIFACT_DIR, "e2e_v4_555.png")
+            page.screenshot(path=shot_555)
+
+            # Switch to esp32-weather-station for compact laptop check
             page.click('[data-testid="btn-templates"]')
             page.wait_for_selector('[data-testid="template-gallery-modal"]')
             page.click('[data-testid="tpl-load-esp32-weather-station"]')
-            page.click('[data-testid="btn-autograder"]')
-            time.sleep(0.15)
-            page.get_by_role("button", name="Testi Çalıştır").click()
-            time.sleep(0.6)
-            page.click('[data-testid="btn-close-grader"]')
 
             # 10. Test compact 1024x768 laptop viewport + single-row TopBar height
             page.set_viewport_size({"width": 1024, "height": 768})
@@ -195,7 +223,7 @@ def main():
         print(
             f"E2E_OK oled_lit_pixels={oled_has_pixels} pico_oled={pico_oled_pixels} "
             f"topbar_h_1440={topbar_h_1440:.1f} topbar_h_1024={topbar_h_1024:.1f} "
-            f"screenshots=[{shot_desktop}, {shot_pico}, {shot_laptop}]"
+            f"screenshots=[{shot_desktop}, {shot_pico}, {shot_lora}, {shot_555}, {shot_laptop}]"
         )
     finally:
         httpd.shutdown()

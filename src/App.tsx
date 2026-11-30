@@ -459,6 +459,75 @@ export const App: React.FC = () => {
     syncHistoryFlags();
   }, [pushCircuitUpdate, syncHistoryFlags]);
 
+  const handleResetTemplate = useCallback(() => {
+    const tpl =
+      PROJECT_TEMPLATES.find((item) => item.id === activeTemplateId) ??
+      PROJECT_TEMPLATES.find((item) => item.id === 'uno-ultrasonic-oled-buzzer') ??
+      PROJECT_TEMPLATES[0];
+    try {
+      window.localStorage?.removeItem(STORAGE_KEY_PROJECT);
+    } catch {
+      // Ignore storage errors
+    }
+    handleSelectTemplate(tpl);
+  }, [activeTemplateId, handleSelectTemplate]);
+
+  const handleAddComponent = useCallback(
+    (def: ComponentDefinition, atX?: number, atY?: number) => {
+      recordHistorySnapshot(parts, wires);
+      const existingNums = parts
+        .filter((p) => p.type === def.type)
+        .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
+      const nextNum = existingNums.length ? Math.max(...existingNums) + 1 : 1;
+      const prefix = def.shortName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'part';
+      const newPart: PlacedComponent = {
+        id: `${prefix}${nextNum}`,
+        type: def.type,
+        x: atX ?? 180 + (parts.length % 5) * 30,
+        y: atY ?? 140 + (parts.length % 4) * 30,
+        rotation: 0,
+        attrs: { ...def.defaultAttrs },
+      };
+      const nextParts = [...parts, newPart];
+      pushCircuitUpdate(nextParts, wires);
+      setSelectedPartId(newPart.id);
+      setSelectedWireId(null);
+    },
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+  );
+
+  const handleDropNewPart = useCallback(
+    (partType: string, x: number, y: number) => {
+      const def = CATALOG_MAP[partType];
+      if (def) handleAddComponent(def, x, y);
+    },
+    [handleAddComponent],
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (!selectedPartId) return;
+    const orig = parts.find((p) => p.id === selectedPartId);
+    const def = orig ? CATALOG_MAP[orig.type] : undefined;
+    if (!orig || !def) return;
+    recordHistorySnapshot(parts, wires);
+    const existingNums = parts
+      .filter((p) => p.type === def.type)
+      .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
+    const nextNum = existingNums.length ? Math.max(...existingNums) + 1 : 1;
+    const prefix = def.shortName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'part';
+    const dup: PlacedComponent = {
+      id: `${prefix}${nextNum}`,
+      type: orig.type,
+      x: orig.x + 30,
+      y: orig.y + 30,
+      rotation: orig.rotation,
+      attrs: { ...orig.attrs },
+    };
+    pushCircuitUpdate([...parts, dup], wires);
+    setSelectedPartId(dup.id);
+    setSelectedWireId(null);
+  }, [selectedPartId, parts, wires, pushCircuitUpdate, recordHistorySnapshot]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -480,49 +549,15 @@ export const App: React.FC = () => {
         } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
           e.preventDefault();
           handleRedo();
+        } else if (key === 'd') {
+          e.preventDefault();
+          handleDuplicateSelected();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
-
-  const handleResetTemplate = useCallback(() => {
-    const tpl =
-      PROJECT_TEMPLATES.find((item) => item.id === activeTemplateId) ??
-      PROJECT_TEMPLATES.find((item) => item.id === 'uno-ultrasonic-oled-buzzer') ??
-      PROJECT_TEMPLATES[0];
-    try {
-      window.localStorage?.removeItem(STORAGE_KEY_PROJECT);
-    } catch {
-      // Ignore storage errors
-    }
-    handleSelectTemplate(tpl);
-  }, [activeTemplateId, handleSelectTemplate]);
-
-  const handleAddComponent = useCallback(
-    (def: ComponentDefinition) => {
-      recordHistorySnapshot(parts, wires);
-      const existingNums = parts
-        .filter((p) => p.type === def.type)
-        .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
-      const nextNum = existingNums.length ? Math.max(...existingNums) + 1 : 1;
-      const prefix = def.shortName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'part';
-      const newPart: PlacedComponent = {
-        id: `${prefix}${nextNum}`,
-        type: def.type,
-        x: 180 + (parts.length % 5) * 30,
-        y: 140 + (parts.length % 4) * 30,
-        rotation: 0,
-        attrs: { ...def.defaultAttrs },
-      };
-      const nextParts = [...parts, newPart];
-      pushCircuitUpdate(nextParts, wires);
-      setSelectedPartId(newPart.id);
-      setSelectedWireId(null);
-    },
-    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
-  );
+  }, [handleUndo, handleRedo, handleDuplicateSelected]);
 
   const handleMovePart = useCallback(
     (partId: string, x: number, y: number) => {
@@ -854,6 +889,7 @@ export const App: React.FC = () => {
               }
               onQuickProbeLogic={handleQuickProbeLogic}
               onQuickProbeScope={handleQuickProbeScope}
+              onDropNewPart={handleDropNewPart}
             />
 
             <MultimeterOverlay

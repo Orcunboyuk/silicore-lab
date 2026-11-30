@@ -965,7 +965,200 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     );
   }
 
-  // 17. IC PACKAGES (555, 74HC*, etc.) & MODULES (LoRa, CAN, RS485, GPS, Sensors)
+  // 16D. SENSOR, COMM, POWER & DISCRETE HARDWARE PACKAGES
+  if (t === 'dht22' || t === 'dht11') {
+    const is22 = t === 'dht22';
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill={is22 ? '#e2e8f0' : '#0284c7'} stroke={is22 ? '#94a3b8' : '#38bdf8'} strokeWidth={1.4} />
+        <rect x={0} y={0} width={w} height={22} rx={3} fill="#0f172a" fillOpacity={0.85} />
+        {/* Perforated grille louvers */}
+        {[0, 1, 2].map((r) =>
+          [0, 1, 2, 3].map((c) => (
+            <rect
+              key={`${r}-${c}`}
+              x={18 + c * 22}
+              y={30 + r * 14}
+              width={16}
+              height={9}
+              rx={1.5}
+              fill={is22 ? '#cbd5e1' : '#0369a1'}
+              stroke={is22 ? '#64748b' : '#7dd3fc'}
+              strokeWidth={0.7}
+            />
+          )),
+        )}
+        <text x={w / 2} y={h - 22} textAnchor="middle" fontSize={8} fontWeight="700" fill={is22 ? '#0f172a' : '#f8fafc'} fontFamily="var(--font-mono)">
+          {def.shortName}
+        </text>
+        {visual?.textOverlay && (
+          <text x={w / 2} y={h - 9} textAnchor="middle" fontSize={7.5} fontWeight="600" fill={is22 ? '#0369a1' : '#fde047'} fontFamily="var(--font-mono)">
+            {visual.textOverlay}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (t.includes('bme280') || t.includes('bmp280')) {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#3b1d6a" stroke="#a855f7" strokeWidth={1.4} />
+        {/* Bosch Metallic Pressure Cap */}
+        <rect x={w / 2 - 14} y={h / 2 - 16} width={28} height={24} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+        <circle cx={w / 2 + 6} cy={h / 2 - 8} r={2.2} fill="#1e293b" />
+        <text x={w / 2} y={h / 2 + 20} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f3e8ff" fontFamily="var(--font-mono)">
+          {def.shortName}
+        </text>
+        {visual?.textOverlay && (
+          <text x={w / 2} y={h / 2 + 31} textAnchor="middle" fontSize={7} fill="#38bdf8" fontFamily="var(--font-mono)">
+            {visual.textOverlay}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (t.includes('mpu6050')) {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
+        <rect x={w / 2 - 14} y={h / 2 - 14} width={28} height={28} rx={2} fill="#11151c" stroke="#475569" />
+        <circle cx={w / 2 - 8} cy={h / 2 - 8} r={1.8} fill="#94a3b8" />
+        {/* X / Y Axis Arrows */}
+        <path d={`M${w / 2 + 20},${h / 2 + 8} H${w - 14} M${w - 18},${h / 2 + 5} L${w - 14},${h / 2 + 8} L${w - 18},${h / 2 + 11}`} stroke="#f8fafc" strokeWidth={1.2} fill="none" />
+        <text x={w - 12} y={h / 2 + 4} fontSize={7} fill="#f8fafc" fontFamily="var(--font-mono)">X</text>
+        <path d={`M18,${h / 2 + 16} V${h / 2 - 6} M15,${h / 2 - 2} L18,${h / 2 - 6} L21,${h / 2 - 2}`} stroke="#f8fafc" strokeWidth={1.2} fill="none" />
+        <text x={24} y={h / 2 - 4} fontSize={7} fill="#f8fafc" fontFamily="var(--font-mono)">Y</text>
+        <text x={w / 2} y={h / 2 + 27} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          MPU6050
+        </text>
+      </g>
+    );
+  }
+
+  if (t.includes('ina219')) {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
+        {/* R100 Current Shunt Resistor */}
+        <rect x={20} y={h / 2 - 12} width={36} height={22} rx={2} fill="#11151c" stroke="#cbd5e1" strokeWidth={1} />
+        <text x={38} y={h / 2 + 2} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">R100</text>
+        {/* Screw Terminal Block */}
+        <rect x={w - 44} y={h / 2 - 14} width={34} height={26} rx={2} fill="#15803d" stroke="#22c55e" strokeWidth={1} />
+        <circle cx={w - 35} cy={h / 2 - 1} r={4} fill="#cbd5e1" />
+        <circle cx={w - 19} cy={h / 2 - 1} r={4} fill="#cbd5e1" />
+        <text x={w / 2} y={h / 2 + 24} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          INA219
+        </text>
+      </g>
+    );
+  }
+
+  if (t.includes('lora') || t.includes('sx1276') || t.includes('rfm95')) {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#133d32" stroke="#22c55e" strokeWidth={1.4} />
+        {/* Metallic SX1276 RF Shield Can */}
+        <rect x={w / 2 - 30} y={14} width={60} height={32} rx={2} fill="#94a3b8" stroke="#475569" strokeWidth={1.1} />
+        {/* Brass SMA Antenna Port */}
+        <rect x={w - 8} y={h / 2 - 8} width={10} height={16} rx={1} fill="#eab308" stroke="#a16207" strokeWidth={0.9} />
+        <text x={w / 2} y={29} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)">SX1276</text>
+        <text x={w / 2} y={40} textAnchor="middle" fontSize={6.5} fill="#1e293b" fontFamily="var(--font-mono)">LoRa RF</text>
+        {visual?.textOverlay && (
+          <text x={w / 2} y={h - 6} textAnchor="middle" fontSize={6.5} fill="#4ade80" fontFamily="var(--font-mono)">
+            {visual.textOverlay}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (t.includes('can-mcp2515') || t.includes('rs485-max485')) {
+    const isCan = t.includes('can');
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0f3460" stroke="#38bdf8" strokeWidth={1.4} />
+        <rect x={16} y={h / 2 - 12} width={isCan ? 42 : 30} height={22} rx={2} fill="#11151c" stroke="#475569" />
+        <rect x={w - 36} y={h / 2 - 14} width={26} height={28} rx={2} fill="#15803d" stroke="#22c55e" strokeWidth={1} />
+        <circle cx={w - 23} cy={h / 2 - 6} r={3.5} fill="#cbd5e1" />
+        <circle cx={w - 23} cy={h / 2 + 6} r={3.5} fill="#cbd5e1" />
+        <text x={w / 2 - 8} y={h / 2 + 24} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          {isCan ? 'MCP2515 CAN' : 'MAX485'}
+        </text>
+      </g>
+    );
+  }
+
+  if (t.includes('gps-neo6m')) {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
+        {/* Ceramic Patch Antenna */}
+        <rect x={w / 2 - 20} y={h / 2 - 18} width={40} height={36} rx={3} fill="#d6c5a3" stroke="#9b8a6b" strokeWidth={1.1} />
+        <circle cx={w / 2} cy={h / 2} r={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={0.8} />
+        <circle cx={14} cy={h - 14} r={2.5} fill="#22c55e" />
+        <text x={w / 2} y={h - 12} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
+          NEO-6M GPS
+        </text>
+      </g>
+    );
+  }
+
+  if (t.includes('microsd')) {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#0e4f8a" stroke="#38bdf8" strokeWidth={1.4} />
+        {/* Brushed Steel MicroSD Card Cage */}
+        <rect x={w / 2 - 26} y={h / 2 - 16} width={52} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+        <rect x={w / 2 - 18} y={h / 2 + 12} width={36} height={10} rx={1} fill="#11151c" />
+        <text x={w / 2} y={h / 2 + 2} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
+          microSD
+        </text>
+      </g>
+    );
+  }
+
+  if (t.startsWith('npn-') || t.startsWith('pnp-') || t.startsWith('nmos-') || t.startsWith('pmos-')) {
+    const isFet = t.includes('mos');
+    return (
+      <g>
+        <line x1={10} y1={10} x2={w / 2 - 8} y2={h / 2} stroke="#cbd5e1" strokeWidth={2} />
+        <line x1={30} y1={50} x2={w / 2} y2={h / 2} stroke="#cbd5e1" strokeWidth={2} />
+        <line x1={50} y1={10} x2={w / 2 + 8} y2={h / 2} stroke="#cbd5e1" strokeWidth={2} />
+        {isFet ? (
+          <g>
+            <rect x={w / 2 - 14} y={h / 2 - 16} width={28} height={10} rx={1} fill="#cbd5e1" stroke="#64748b" />
+            <circle cx={w / 2} cy={h / 2 - 11} r={2.5} fill="#0b0f14" />
+            <rect x={w / 2 - 14} y={h / 2 - 6} width={28} height={18} rx={1.5} fill="#11151c" stroke="#475569" />
+          </g>
+        ) : (
+          <path d={`M${w / 2 - 13},${h / 2 - 6} A13,13 0 0,1 ${w / 2 + 13},${h / 2 - 6} L${w / 2 + 13},${h / 2 + 8} L${w / 2 - 13},${h / 2 + 8} Z`} fill="#11151c" stroke="#475569" strokeWidth={1.1} />
+        )}
+        <text x={w / 2} y={h / 2 + 21} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          {def.shortName}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'bench-psu') {
+    const v = Number(part.attrs.voltage ?? 5);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={5} fill="#181f29" stroke="#f59e0b" strokeWidth={1.5} />
+        <rect x={12} y={20} width={w - 24} height={28} rx={3} fill="#05080c" stroke="#334155" />
+        <text x={w / 2} y={39} textAnchor="middle" fontSize={12} fontWeight="700" fill="#22c55e" fontFamily="var(--font-mono)">
+          {v.toFixed(2)}V
+        </text>
+        <text x={w / 2} y={h - 10} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
+          LAB PSU
+        </text>
+      </g>
+    );
+  }
+
+  // 17. IC PACKAGES (555, 74HC*, etc.) & GENERIC MODULES
   const isIc = t.startsWith('ic-');
   const modFill = isIc
     ? '#14171d'
@@ -989,12 +1182,17 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   return (
     <g>
       <rect x={0} y={0} width={w} height={h} rx={isIc ? 2 : 4} fill={modFill} stroke={modStroke} strokeWidth={1.3} />
-      {isIc && <path d={`M${w / 2 - 6},0 A6,6 0 0,0 ${w / 2 + 6},0`} fill="#0b0f14" stroke="#475569" />}
+      {isIc && (
+        <>
+          <path d={`M${w / 2 - 6},0 A6,6 0 0,0 ${w / 2 + 6},0`} fill="#0b0f14" stroke="#475569" />
+          <rect x={28} y={6} width={w - 56} height={h - 12} rx={1.5} fill="#0e1116" stroke="#2a3442" strokeWidth={0.8} />
+        </>
+      )}
       <text
         x={w / 2}
         y={h / 2 + (visual?.textOverlay ? -3 : 3)}
         textAnchor="middle"
-        fontSize={8.5}
+        fontSize={isIc ? 8 : 8.5}
         fontWeight="700"
         fill="#e6edf3"
         fontFamily="var(--font-mono)"

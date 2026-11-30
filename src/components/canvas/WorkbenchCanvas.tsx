@@ -35,6 +35,7 @@ export interface WorkbenchCanvasProps {
   onDmmProbeSelect: (slot: 'red' | 'black', endpoint: WireEndpoint) => void;
   onQuickProbeLogic?: (slot: number, endpoint: WireEndpoint) => void;
   onQuickProbeScope?: (slot: number, endpoint: WireEndpoint) => void;
+  onDropNewPart?: (partType: string, x: number, y: number) => void;
 }
 
 interface WorldPoint {
@@ -401,6 +402,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   onDmmProbeSelect,
   onQuickProbeLogic,
   onQuickProbeScope,
+  onDropNewPart,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -440,6 +442,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const [mouseWorld, setMouseWorld] = useState<WorldPoint>({ x: 0, y: 0 });
   const [hoveredPin, setHoveredPin] = useState<{ partId: string; pin: PinDefinition } | null>(null);
   const [dmmNextSlot, setDmmNextSlot] = useState<'red' | 'black'>('red');
+  const [showVoltages, setShowVoltages] = useState(false);
   const [pinContextMenu, setPinContextMenu] = useState<{
     x: number;
     y: number;
@@ -829,6 +832,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     ? endpointNetMap.get(`${hoveredPin.partId}:${hoveredPin.pin.id}`)?.netId
     : undefined;
 
+  const wiredPinSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const w of wires) {
+      s.add(endpointKey(w.from));
+      s.add(endpointKey(w.to));
+    }
+    return s;
+  }, [wires]);
+
   // Format hovered pin live electrical readout
   const hoveredPinReadout = useMemo(() => {
     if (!hoveredPin) return null;
@@ -907,6 +919,23 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       }}
       onContextMenu={(e) => {
         if (wiringFrom) e.preventDefault();
+      }}
+      onDragOver={(e) => {
+        if (onDropNewPart && e.dataTransfer.types.includes('application/x-silicore-part')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        if (!onDropNewPart) return;
+        const partType = e.dataTransfer.getData('application/x-silicore-part');
+        if (!partType) return;
+        e.preventDefault();
+        const def = CATALOG_MAP[partType];
+        const pt = clientToWorld(e.clientX, e.clientY);
+        const dropX = snap(pt.x - (def?.width ?? 60) / 2);
+        const dropY = snap(pt.y - (def?.height ?? 60) / 2);
+        onDropNewPart(partType, dropX, dropY);
       }}
     >
       <svg
@@ -1363,7 +1392,53 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             );
           })}
 
-          {/* Layer 5: Floating Pin Telemetry Tooltip in World Space */}
+          {/* Layer 5: Optional Wired-Pin Voltage Overlays */}
+          {showVoltages &&
+            parts.map((part) => {
+              const def = CATALOG_MAP[part.type];
+              if (!def || part.type.toLowerCase().startsWith('breadboard')) return null;
+              return def.pins.map((pin) => {
+                const key = `${part.id}:${pin.id}`;
+                if (!wiredPinSet.has(key)) return null;
+                const info = pinWorldMap.get(key);
+                if (!info) return null;
+                const v =
+                  snapshot?.mcuTelemetry.get(part.id)?.pinStates[pin.id]?.voltage ??
+                  endpointNetMap.get(key)?.voltage;
+                if (v === undefined) return null;
+                const vx = info.point.x + info.normal.x * 13;
+                const vy = info.point.y + info.normal.y * 13;
+                const hi = v > 1.8;
+                return (
+                  <g key={`v_${key}`} transform={`translate(${vx}, ${vy})`} pointerEvents="none">
+                    <rect
+                      x={-14}
+                      y={-6}
+                      width={28}
+                      height={12}
+                      rx={2}
+                      fill="#0b0f14"
+                      fillOpacity={0.9}
+                      stroke={hi ? '#22c55e' : '#475569'}
+                      strokeWidth={0.7}
+                    />
+                    <text
+                      x={0}
+                      y={2.5}
+                      textAnchor="middle"
+                      fontSize={6.5}
+                      fontWeight="700"
+                      fill={hi ? '#4ade80' : '#94a3b8'}
+                      fontFamily="var(--font-mono)"
+                    >
+                      {v.toFixed(1)}V
+                    </text>
+                  </g>
+                );
+              });
+            })}
+
+          {/* Layer 6: Floating Pin Telemetry Tooltip in World Space */}
           {hoveredPinReadout && (
             <g
               transform={`translate(${hoveredPinReadout.point.x + 10}, ${hoveredPinReadout.point.y - 24})`}
@@ -1439,6 +1514,20 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         </button>
         <button type="button" className="wb-mini-btn" title={t.fitView} onClick={fitView}>
           {t.fitView}
+        </button>
+        <button
+          type="button"
+          className="wb-mini-btn"
+          data-testid="btn-toggle-voltages"
+          title={lang === 'tr' ? 'Pin Voltaj Etiketlerini Göster/Gizle' : 'Toggle Live Pin Voltages'}
+          style={
+            showVoltages
+              ? { background: 'var(--accent-copper-dim)', borderColor: 'var(--accent-copper)', color: 'var(--accent-copper)' }
+              : undefined
+          }
+          onClick={() => setShowVoltages((v) => !v)}
+        >
+          V
         </button>
       </div>
 
