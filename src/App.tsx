@@ -32,6 +32,7 @@ import { SiliconInspectorPanel } from './components/instruments/SiliconInspector
 import { ComponentPalette } from './components/layout/ComponentPalette';
 import { CommandPaletteModal } from './components/layout/CommandPaletteModal';
 import { InspectorSidebar } from './components/layout/InspectorSidebar';
+import { KeyboardShortcutsModal } from './components/layout/KeyboardShortcutsModal';
 import { TemplateGalleryModal } from './components/layout/TemplateGalleryModal';
 import { TopBar } from './components/layout/TopBar';
 
@@ -226,6 +227,7 @@ export const App: React.FC = () => {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [graderOpen, setGraderOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [muted, setMuted] = useState(true);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
   const [strictPhysics, setStrictPhysics] = useState(true);
@@ -530,12 +532,24 @@ export const App: React.FC = () => {
     setSelectedWireId(null);
   }, [selectedPartId, parts, wires, pushCircuitUpdate, recordHistorySnapshot]);
 
+  const handleSetPartLabel = useCallback(
+    (partId: string, label: string) => {
+      setParts((prev) =>
+        prev.map((p) => (p.id === partId ? { ...p, label: label || undefined } : p)),
+      );
+    },
+    [],
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdPaletteOpen((v) => !v);
         return;
+      }
+      if (e.key === 'Escape') {
+        setShortcutsOpen(false);
       }
       const target = e.target as HTMLElement | null;
       if (
@@ -546,6 +560,11 @@ export const App: React.FC = () => {
           target.isContentEditable ||
           Boolean(target.closest('.cm-editor')))
       ) {
+        return;
+      }
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -892,6 +911,8 @@ export const App: React.FC = () => {
             onSetPartAttrs={handleSetPartAttrs}
             onRotatePart={handleRotatePart}
             onDeletePart={handleDeletePart}
+            onDuplicatePart={() => handleDuplicateSelected()}
+            onSetPartLabel={handleSetPartLabel}
             onDeleteWire={handleDeleteWire}
             onUpdateWireColor={handleUpdateWireColor}
             onClearWireWaypoints={handleClearWireWaypoints}
@@ -1183,6 +1204,16 @@ export const App: React.FC = () => {
             {t.ercIssues}: {errCount} err / {warnCount} warn
           </button>
           <span>{parts.length} parts · {wires.length} wires · Ctrl+K</span>
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-shortcuts-hint"
+            title={lang === 'tr' ? 'Klavye Kısayolları (?)' : 'Keyboard Shortcuts (?)'}
+            style={{ height: 18, padding: '0 6px', fontSize: 10.5 }}
+            onClick={() => setShortcutsOpen(true)}
+          >
+            ?
+          </button>
         </div>
       </footer>
 
@@ -1220,6 +1251,13 @@ export const App: React.FC = () => {
         onToggleLang={() => setLang((prev) => (prev === 'tr' ? 'en' : 'tr'))}
         onExportJson={handleExportJson}
         onResetTemplate={handleResetTemplate}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        lang={lang}
+        onClose={() => setShortcutsOpen(false)}
       />
     </div>
   );

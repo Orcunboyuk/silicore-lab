@@ -246,11 +246,14 @@ class Parser {
 
   peek(o = 0): Token { return this.toks[this.pos + o] ?? this.toks[this.toks.length - 1]; }
   next(): Token { return this.toks[this.pos++]; }
-  check(v: string): boolean { return this.peek().value === v; }
+  check(v: string): boolean {
+    const t = this.peek();
+    return t.type !== 'str' && t.value === v;
+  }
   match(v: string): boolean { if (this.check(v)) { this.pos++; return true; } return false; }
   expect(v: string): Token {
     const t = this.peek();
-    if (t.value !== v) this.err(t, `Expected '${v}'`);
+    if (t.type === 'str' || t.value !== v) this.err(t, `Expected '${v}'`);
     return this.next();
   }
   err(t: Token, msg: string) { this.errors.push({ line: t.line, column: t.col, severity: 'error', message: msg, file: this.file }); }
@@ -642,7 +645,7 @@ class Parser {
   parseAssign(): Node {
     const left = this.parseTernary();
     const ops = ['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='];
-    if (ops.includes(this.peek().value)) {
+    if (this.peek().type === 'op' && ops.includes(this.peek().value)) {
       const op = this.next().value;
       const right = this.parseAssign();
       return { type: 'Assign', op, left, right };
@@ -1594,6 +1597,89 @@ export class ArduinoCppEngine implements IMcuRuntime {
       return self.hooks?.ds18b20Read?.(this.ow?.pin ?? 'D2') ?? 25;
     };
     g['DallasTemperature'] = DallasTemperature;
+
+    // RTClib DateTime & RTC_DS3231 over real I2C (0x68 BCD registers)
+    const fromBcd = (b: number) => ((b >> 4) & 0x0f) * 10 + (b & 0x0f);
+    const toBcd = (n: number) => (((Math.floor(n / 10) % 10) << 4) | (n % 10)) & 0xff;
+    function DateTime(
+      this: any,
+      year = 2026,
+      month = 1,
+      day = 1,
+      hour = 0,
+      minute = 0,
+      second = 0,
+    ) {
+      this._y = Number(year);
+      this._m = Number(month);
+      this._d = Number(day);
+      this._hh = Number(hour);
+      this._mm = Number(minute);
+      this._ss = Number(second);
+    }
+    DateTime.prototype.year = function() { return this._y; };
+    DateTime.prototype.month = function() { return this._m; };
+    DateTime.prototype.day = function() { return this._d; };
+    DateTime.prototype.hour = function() { return this._hh; };
+    DateTime.prototype.minute = function() { return this._mm; };
+    DateTime.prototype.second = function() { return this._ss; };
+    DateTime.prototype.unixtime = function() {
+      return Math.floor(Date.UTC(this._y, this._m - 1, this._d, this._hh, this._mm, this._ss) / 1000);
+    };
+    g['DateTime'] = DateTime;
+
+    function RTC_DS3231(this: any) { this.addr = 0x68; }
+    RTC_DS3231.prototype.begin = function() {
+      if (self.specs.defaultI2c) {
+        self.pinModes.set(self.specs.defaultI2c.sda, 'INPUT_PULLUP');
+        self.pinModes.set(self.specs.defaultI2c.scl, 'INPUT_PULLUP');
+      }
+      return true;
+    };
+    RTC_DS3231.prototype.lostPower = function() { return false; };
+    RTC_DS3231.prototype.adjust = function(dt: any) {
+      const h = self.hooks; if (!h || !dt) return;
+      const y = typeof dt.year === 'function' ? dt.year() : 2026;
+      const mo = typeof dt.month === 'function' ? dt.month() : 1;
+      const d = typeof dt.day === 'function' ? dt.day() : 1;
+      const hr = typeof dt.hour === 'function' ? dt.hour() : 0;
+      const mi = typeof dt.minute === 'function' ? dt.minute() : 0;
+      const s = typeof dt.second === 'function' ? dt.second() : 0;
+      h.i2cBeginTransmission(this.addr);
+      for (const byte of [0x00, toBcd(s), toBcd(mi), toBcd(hr), 1, toBcd(d), toBcd(mo), toBcd(y % 100)]) {
+        h.i2cWriteByte(this.addr, byte);
+      }
+      h.i2cEndTransmission(this.addr);
+    };
+    RTC_DS3231.prototype.now = function() {
+      const h = self.hooks;
+      if (!h) return new (DateTime as any)(2026, 1, 1, 12, 0, 0);
+      h.i2cBeginTransmission(this.addr);
+      h.i2cWriteByte(this.addr, 0x00);
+      h.i2cEndTransmission(this.addr);
+      const data = h.i2cRequestFrom(this.addr, 7);
+      if (!data || data.length < 7) return new (DateTime as any)(2026, 1, 1, 12, 0, 0);
+      return new (DateTime as any)(
+        2000 + fromBcd(data[6] ?? 26),
+        fromBcd((data[5] ?? 1) & 0x1f),
+        fromBcd((data[4] ?? 1) & 0x3f),
+        fromBcd((data[2] ?? 0) & 0x3f),
+        fromBcd((data[1] ?? 0) & 0x7f),
+        fromBcd((data[0] ?? 0) & 0x7f),
+      );
+    };
+    RTC_DS3231.prototype.getTemperature = function() {
+      const h = self.hooks; if (!h) return 25;
+      h.i2cBeginTransmission(this.addr);
+      h.i2cWriteByte(this.addr, 0x11);
+      h.i2cEndTransmission(this.addr);
+      const data = h.i2cRequestFrom(this.addr, 2);
+      if (!data || data.length < 2) return 25;
+      let raw = ((data[0] ?? 0) << 8) | (data[1] ?? 0);
+      if (raw & 0x8000) raw -= 0x10000;
+      return (raw >> 6) * 0.25;
+    };
+    g['RTC_DS3231'] = RTC_DS3231;
 
     // Adafruit SSD1306
     function Adafruit_SSD1306(this: any, w: any, h: any, bus: any, reset: any) {

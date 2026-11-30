@@ -27,6 +27,7 @@ export interface CommandPaletteModalProps {
   onToggleLang: () => void;
   onExportJson: () => void;
   onResetTemplate: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
@@ -42,6 +43,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onToggleLang,
   onExportJson,
   onResetTemplate,
+  onOpenShortcuts,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -113,6 +115,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         badge: 'CMD',
         run: onResetTemplate,
       },
+      ...(onOpenShortcuts
+        ? [
+            {
+              id: 'cmd:shortcuts',
+              kind: 'command' as const,
+              title: lang === 'tr' ? 'Klavye Kısayolları (?)' : 'Keyboard Shortcuts (?)',
+              subtitle: lang === 'tr' ? 'Tüm kısayol tuşlarını göster' : 'Show all keyboard shortcuts',
+              badge: 'CMD',
+              run: onOpenShortcuts,
+            },
+          ]
+        : []),
     ];
 
     const tpls: CommandPaletteAction[] = PROJECT_TEMPLATES.map((tpl) => ({

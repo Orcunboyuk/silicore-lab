@@ -16,6 +16,8 @@ export interface InspectorSidebarProps {
   onDeleteWire: (wireId: string) => void;
   onUpdateWireColor?: (wireId: string, color: string) => void;
   onClearWireWaypoints?: (wireId: string) => void;
+  onDuplicatePart?: (partId: string) => void;
+  onSetPartLabel?: (partId: string, label: string) => void;
 }
 
 export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
@@ -29,6 +31,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   onDeleteWire,
   onUpdateWireColor,
   onClearWireWaypoints,
+  onDuplicatePart,
+  onSetPartLabel,
 }) => {
   const t = UI_TEXT[lang];
 
@@ -114,6 +118,9 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           {selectedPart.id} · {def?.shortName ?? selectedPart.type}
         </span>
         <div style={{ display: 'flex', gap: 4 }}>
+          {onDuplicatePart && (
+            <button type="button" className="wb-mini-btn" data-testid="btn-inspector-dup" title="Ctrl+D" onClick={() => onDuplicatePart(selectedPart.id)}>Dup</button>
+          )}
           <button type="button" className="wb-mini-btn" onClick={() => onRotatePart(selectedPart.id)}>
             R
           </button>
@@ -133,6 +140,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           {lang === 'tr' ? def.descriptionTr : def.descriptionEn}
         </div>
       )}
+
+      <div className="wb-kv-row">
+        <span style={{ fontSize: 11 }}>{lang === 'tr' ? 'Etiket' : 'Label'}</span>
+        <input type="text" className="wb-input" data-testid="input-part-label" style={{ width: 120, height: 22, fontSize: 11 }} value={selectedPart.label ?? ''} placeholder={def?.shortName ?? selectedPart.id} onChange={(e) => onSetPartLabel?.(selectedPart.id, e.target.value)} />
+      </div>
 
       {branch && (
         <div className="wb-kv-row mono" style={{ fontSize: 11 }}>

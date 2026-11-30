@@ -144,6 +144,13 @@ def main():
             page.keyboard.press("Escape")
             page.wait_for_selector('[data-testid="command-palette-modal"]', state="detached")
 
+            page.click('[data-testid="btn-shortcuts-hint"]')
+            page.wait_for_selector('[data-testid="shortcuts-modal"]')
+            sc_txt = page.locator('[data-testid="shortcuts-modal"]').inner_text()
+            assert "Ctrl+K" in sc_txt, f"Shortcuts modal missing Ctrl+K row: {sc_txt}"
+            page.keyboard.press("Escape")
+            page.wait_for_selector('[data-testid="shortcuts-modal"]', state="detached")
+
             page.click('[data-testid="btn-code-font-up"]')
             page.click('[data-testid="btn-code-font-down"]')
 
