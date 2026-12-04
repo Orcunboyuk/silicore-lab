@@ -75,6 +75,14 @@ export interface McuBusHooks {
   espNowRecv?(): { srcMac: string; data: Uint8Array } | null;
   mqttPublish?(topic: string, payload: string): void;
   mqttPoll?(): { topic: string; payload: string } | null;
+  wifiConnect?(ssid: string): { connected: boolean; ip: string; rssi: number };
+  wifiScan?(): Array<{ ssid: string; rssi: number; channel: number }>;
+  httpRequest?(method: string, url: string, body?: string): { status: number; body: string };
+  btBegin?(deviceName: string): void;
+  btSend?(text: string): void;
+  btAvailable?(): number;
+  btRead?(): number;
+  bleNotify?(name: string, charUuid: string, value: string): void;
 }
 
 export interface McuPinOutput {

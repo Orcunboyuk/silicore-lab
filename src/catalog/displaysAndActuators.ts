@@ -156,7 +156,9 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
     { key: 'altitude', labelTr: 'İrtifa (m)', labelEn: 'Altitude (m)', kind: 'slider', min: 0, max: 5000, step: 10, defaultValue: 42 },
   ], ['comm', 'gps', 'uart'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 45, baudRate: 9600 }),
 
-  mk('hc05-bluetooth', 'HC-05 Bluetooth', 'HC-05', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('STATE','STATE', 20, 80, 'gpio'), pin('EN','EN', 50, 80, 'gpio')], [], ['comm', 'bluetooth', 'uart'], { nominalVoltage: 3.3, maxVoltage: 6, typicalCurrentMa: 40, baudRate: 9600 }),
+  mk('hc05-bluetooth', 'HC-05 Bluetooth', 'HC-05', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('STATE','STATE', 20, 80, 'gpio'), pin('EN','EN', 50, 80, 'gpio')], [
+    { key: 'paired', labelTr: 'Eşleştirilmiş (Link)', labelEn: 'Paired (Link)', kind: 'toggle', defaultValue: true },
+  ], ['comm', 'bluetooth', 'uart'], { nominalVoltage: 3.3, maxVoltage: 6, typicalCurrentMa: 40, baudRate: 9600 }),
 
   mk('sim800l', 'SIM800L GSM', 'SIM800L', 'comm', 120, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TXD','TXD', 80, 0, 'uart_tx'), pin('RXD','RXD', 110, 0, 'uart_rx'), pin('RST','RST', 20, 90, 'gpio')], [], ['comm', 'gsm', 'uart'], { nominalVoltage: 4.0, maxVoltage: 4.4, typicalCurrentMa: 2000, baudRate: 9600 }),
 
@@ -215,9 +217,15 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
     { key: 'currentLimit', labelTr: 'Akım Limiti', labelEn: 'Current Limit', kind: 'slider', min: 0, max: 3000, step: 10, unit: 'mA', defaultValue: 500 },
   ], ['power', 'psu'], { nominalVoltage: 5, maxVoltage: 24, typicalCurrentMa: 0 }),
 
-  mk('battery-9v', '9V Battery', '9V', 'power', 80, 60, [pin('+','+', 20, 0, 'power'), pin('-','-', 60, 0, 'gnd')], [], ['power', 'battery'], { nominalVoltage: 9, maxVoltage: 9, typicalCurrentMa: 500 }),
+  mk('battery-9v', '9V Alkaline Battery', '9V', 'power', 80, 60, [pin('+','+', 20, 0, 'power'), pin('-','-', 60, 0, 'gnd')], [
+    { key: 'socPct', labelTr: 'Şarj Durumu (SoC)', labelEn: 'State of Charge (SoC)', kind: 'slider', min: 0, max: 100, step: 1, unit: '%', defaultValue: 100 },
+    { key: 'capacityMah', labelTr: 'Kapasite', labelEn: 'Capacity', kind: 'slider', min: 100, max: 1200, step: 50, unit: 'mAh', defaultValue: 550 },
+  ], ['power', 'battery'], { nominalVoltage: 9, maxVoltage: 9.2, typicalCurrentMa: 500 }),
 
-  mk('battery-18650', '18650 Li-ion', '18650', 'power', 80, 60, [pin('+','+', 20, 0, 'power'), pin('-','-', 60, 0, 'gnd')], [], ['power', 'battery'], { nominalVoltage: 3.7, maxVoltage: 4.2, typicalCurrentMa: 2000 }),
+  mk('battery-18650', '18650 Li-ion Cell (3.7V)', '18650', 'power', 80, 60, [pin('+','+', 20, 0, 'power'), pin('-','-', 60, 0, 'gnd')], [
+    { key: 'socPct', labelTr: 'Şarj Durumu (SoC)', labelEn: 'State of Charge (SoC)', kind: 'slider', min: 0, max: 100, step: 1, unit: '%', defaultValue: 100 },
+    { key: 'capacityMah', labelTr: 'Kapasite', labelEn: 'Capacity', kind: 'slider', min: 500, max: 3500, step: 100, unit: 'mAh', defaultValue: 2600 },
+  ], ['power', 'battery', 'li-ion'], { nominalVoltage: 3.7, maxVoltage: 4.2, typicalCurrentMa: 2600 }),
 
   mk('usb-5v-rail', 'USB 5V Rail', 'USB 5V', 'power', 80, 40, [pin('5V','5V', 20, 0, 'power'), pin('GND','GND', 60, 0, 'gnd')], [], ['power', 'usb'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 500 }),
 
@@ -375,6 +383,51 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
   ], [
     { key: 'pressed', labelTr: 'Tetikli (Basılı)', labelEn: 'Actuated (Pressed)', kind: 'toggle', defaultValue: false },
   ], ['input', 'switch', 'limit', 'cnc'], { nominalVoltage: 5, maxVoltage: 125, typicalCurrentMa: 0 }),
+
+  // Battery Packs, Solar PV, Charger, Audio & BLE (Wave 26)
+  mk('battery-aa-pack', '4xAA 6V Alkaline Battery Pack', '4xAA 6V', 'power', 100, 70, [
+    pin('+','+', 25, 0, 'power'), pin('-','-', 75, 0, 'gnd'),
+  ], [
+    { key: 'socPct', labelTr: 'Şarj Durumu (SoC)', labelEn: 'State of Charge (SoC)', kind: 'slider', min: 0, max: 100, step: 1, unit: '%', defaultValue: 100 },
+    { key: 'capacityMah', labelTr: 'Kapasite', labelEn: 'Capacity', kind: 'slider', min: 500, max: 3000, step: 100, unit: 'mAh', defaultValue: 2400 },
+  ], ['power', 'battery', 'aa', '6v'], { nominalVoltage: 6, maxVoltage: 6.32, typicalCurrentMa: 1500 }),
+
+  mk('battery-lipo-3s', '3S 11.1V 2200mAh LiPo Pack', '3S LiPo', 'power', 110, 70, [
+    pin('+','+', 25, 0, 'power'), pin('-','-', 85, 0, 'gnd'),
+  ], [
+    { key: 'socPct', labelTr: 'Şarj Durumu (SoC)', labelEn: 'State of Charge (SoC)', kind: 'slider', min: 0, max: 100, step: 1, unit: '%', defaultValue: 100 },
+    { key: 'capacityMah', labelTr: 'Kapasite', labelEn: 'Capacity', kind: 'slider', min: 500, max: 5000, step: 100, unit: 'mAh', defaultValue: 2200 },
+  ], ['power', 'battery', 'lipo', '11.1v', '3s'], { nominalVoltage: 11.1, maxVoltage: 12.6, typicalCurrentMa: 5000 }),
+
+  mk('battery-cr2032', 'CR2032 3V Lithium Coin Cell', 'CR2032 3V', 'power', 60, 60, [
+    pin('+','+', 15, 0, 'power'), pin('-','-', 45, 0, 'gnd'),
+  ], [
+    { key: 'socPct', labelTr: 'Şarj Durumu (SoC)', labelEn: 'State of Charge (SoC)', kind: 'slider', min: 0, max: 100, step: 1, unit: '%', defaultValue: 100 },
+  ], ['power', 'battery', 'coin', 'cr2032', '3v'], { nominalVoltage: 3, maxVoltage: 3.1, typicalCurrentMa: 15 }),
+
+  mk('solar-panel-6v', '6V 1W Monocrystalline Solar Panel', 'Solar 6V', 'power', 140, 90, [
+    pin('+','+', 35, 90, 'power'), pin('-','-', 105, 90, 'gnd'),
+  ], [
+    { key: 'irradianceWm2', labelTr: 'Güneş Işınımı', labelEn: 'Solar Irradiance', kind: 'slider', min: 0, max: 1000, step: 25, unit: 'W/m²', defaultValue: 800 },
+  ], ['power', 'solar', 'pv', 'renewable'], { nominalVoltage: 6, maxVoltage: 6.6, typicalCurrentMa: 170 }),
+
+  mk('tp4056-charger', 'TP4056 1A Li-ion Charger Module', 'TP4056', 'power', 120, 70, [
+    pin('IN+','IN+', 0, 20, 'power'), pin('IN-','IN-', 0, 50, 'gnd'),
+    pin('B+','B+', 120, 15, 'power'), pin('B-','B-', 120, 35, 'gnd'),
+    pin('OUT+','OUT+', 120, 50, 'power'), pin('OUT-','OUT-', 120, 65, 'gnd'),
+  ], [], ['power', 'charger', 'tp4056', 'li-ion'], { nominalVoltage: 5, maxVoltage: 8, typicalCurrentMa: 1000 }),
+
+  mk('speaker-8ohm', '8Ω 0.5W Dynamic Mini Speaker', '8Ω Speaker', 'actuator', 80, 80, [
+    pin('+','+', 20, 80, 'gpio'), pin('-','-', 60, 80, 'gnd'),
+  ], [], ['actuator', 'audio', 'speaker', 'sound'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 120 }),
+
+  mk('ble-hm10', 'HM-10 CC2541 BLE 4.0 Module', 'HM-10 BLE', 'comm', 120, 80, [
+    pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 45, 0, 'gnd'),
+    pin('TXD','TXD', 75, 0, 'uart_tx'), pin('RXD','RXD', 100, 0, 'uart_rx'),
+    pin('STATE','STATE', 20, 80, 'gpio'), pin('BRK','BRK', 100, 80, 'gpio'),
+  ], [
+    { key: 'paired', labelTr: 'BLE Bağlı', labelEn: 'BLE Connected', kind: 'toggle', defaultValue: true },
+  ], ['comm', 'ble', 'bluetooth', 'uart', 'hm10'], { nominalVoltage: 3.3, maxVoltage: 6, typicalCurrentMa: 15, baudRate: 9600 }),
 ];
 
 const DISPLAY_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {

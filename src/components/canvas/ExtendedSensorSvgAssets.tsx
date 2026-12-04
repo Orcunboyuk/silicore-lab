@@ -1085,5 +1085,122 @@ export function renderExtendedHardwareSvg(
     );
   }
 
+  if (t === 'battery-aa-pack') {
+    const soc = Math.max(0, Math.min(100, Number(part.attrs?.socPct ?? 100)));
+    return (
+      <g>
+        <rect x={2} y={8} width={w - 4} height={h - 12} rx={4} fill="#18181b" stroke="#52525b" strokeWidth={1.3} />
+        {[0, 1, 2, 3].map((i) => (
+          <g key={i}>
+            <rect x={9 + i * 21} y={14} width={17} height={h - 24} rx={3} fill="#b45309" stroke="#f59e0b" strokeWidth={0.9} />
+            <rect x={9 + i * 21} y={14} width={17} height={14} rx={2} fill="#111827" />
+          </g>
+        ))}
+        <rect x={10} y={h - 14} width={Math.round(((w - 20) * soc) / 100)} height={4} rx={1.5} fill={soc > 20 ? '#22c55e' : '#ef4444'} />
+        <text x={cx} y={24} textAnchor="middle" fontSize={6} fontWeight="700" fill="#fef3c7" fontFamily="var(--font-mono)">4xAA 6V {soc}%</text>
+      </g>
+    );
+  }
+
+  if (t === 'battery-lipo-3s') {
+    const soc = Math.max(0, Math.min(100, Number(part.attrs?.socPct ?? 100)));
+    return (
+      <g>
+        <rect x={2} y={8} width={w - 4} height={h - 12} rx={5} fill="#1e293b" stroke="#38bdf8" strokeWidth={1.4} />
+        <rect x={6} y={12} width={w - 12} height={h - 22} rx={3} fill="#0f172a" stroke="#334155" strokeWidth={0.9} />
+        <text x={cx} y={27} textAnchor="middle" fontSize={7} fontWeight="700" fill="#38bdf8" fontFamily="var(--font-mono)">3S 11.1V LiPo</text>
+        <text x={cx} y={39} textAnchor="middle" fontSize={5.8} fontWeight="600" fill="#cbd5e1" fontFamily="var(--font-mono)">2200mAh 30C · {soc}%</text>
+        <rect x={14} y={h - 19} width={w - 28} height={5} rx={2} fill="#1e293b" />
+        <rect x={14} y={h - 19} width={Math.round(((w - 28) * soc) / 100)} height={5} rx={2} fill={soc > 20 ? '#22c55e' : '#ef4444'} />
+      </g>
+    );
+  }
+
+  if (t === 'battery-cr2032') {
+    const soc = Math.max(0, Math.min(100, Number(part.attrs?.socPct ?? 100)));
+    return (
+      <g>
+        <circle cx={cx} cy={cy + 3} r={24} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.6} />
+        <circle cx={cx} cy={cy + 3} r={19} fill="#94a3b8" stroke="#e2e8f0" strokeWidth={0.9} />
+        <text x={cx} y={cy} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)">CR2032</text>
+        <text x={cx} y={cy + 9} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">3V {soc}%</text>
+      </g>
+    );
+  }
+
+  if (t === 'solar-panel-6v') {
+    const irr = Math.max(0, Math.min(1000, Number(part.attrs?.irradianceWm2 ?? 800)));
+    const glow = irr / 1000;
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h - 6} rx={4} fill="#0f172a" stroke="#94a3b8" strokeWidth={1.6} />
+        {/* Monocrystalline Silicon Cell Grid */}
+        <rect x={6} y={6} width={w - 12} height={h - 18} rx={2} fill={`rgba(29, 78, 216, ${0.4 + glow * 0.55})`} stroke="#60a5fa" strokeWidth={0.9} />
+        {[1, 2, 3, 4, 5].map((c) => (
+          <line key={`c${c}`} x1={6 + (c * (w - 12)) / 6} y1={6} x2={6 + (c * (w - 12)) / 6} y2={h - 12} stroke="#93c5fd" strokeOpacity={0.55} strokeWidth={0.8} />
+        ))}
+        {[1, 2].map((r) => (
+          <line key={`r${r}`} x1={6} y1={6 + (r * (h - 18)) / 3} x2={w - 6} y2={6 + (r * (h - 18)) / 3} stroke="#e2e8f0" strokeOpacity={0.45} strokeWidth={1.1} />
+        ))}
+        <text x={cx} y={h - 18} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#fef08a" fontFamily="var(--font-mono)">PV 6V 1W · {irr}W/m²</text>
+      </g>
+    );
+  }
+
+  if (t === 'tp4056-charger') {
+    const chrg = visual?.textOverlay === 'CHRG 4.2V';
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e3a8a" stroke="#60a5fa" strokeWidth={1.3} />
+        {/* USB-C Port on Left */}
+        <rect x={-2} y={cy - 10} width={14} height={20} rx={2} fill="#94a3b8" stroke="#e2e8f0" strokeWidth={1} />
+        {/* TP4056 + DW01A + FS8205A ICs */}
+        <rect x={34} y={18} width={28} height={22} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={0.9} />
+        <text x={48} y={32} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">TP4056</text>
+        <rect x={72} y={24} width={18} height={14} rx={1.5} fill="#0f172a" stroke="#475569" strokeWidth={0.8} />
+        {/* CHRG (Red) & STDBY (Blue) Status LEDs */}
+        <circle cx={24} cy={14} r={3} fill={chrg ? '#ef4444' : '#334155'} stroke="#fca5a5" strokeWidth={0.7} />
+        <circle cx={24} cy={h - 14} r={3} fill={!chrg ? '#38bdf8' : '#334155'} stroke="#7dd3fc" strokeWidth={0.7} />
+        <text x={cx + 6} y={h - 7} textAnchor="middle" fontSize={5.8} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">TP4056 1A LI-ION</text>
+      </g>
+    );
+  }
+
+  if (t === 'speaker-8ohm') {
+    const active = Boolean(visual?.buzzerActive && (visual?.buzzerFreqHz ?? 0) > 0);
+    return (
+      <g>
+        <circle cx={cx} cy={cy - 4} r={30} fill="#18181b" stroke={active ? '#38bdf8' : '#52525b'} strokeWidth={1.8} />
+        <circle cx={cx} cy={cy - 4} r={22} fill="#27272a" stroke="#3f3f46" strokeWidth={1.2} />
+        <circle cx={cx} cy={cy - 4} r={9} fill="#09090b" stroke="#71717a" strokeWidth={1.1} />
+        {active && (
+          <g>
+            <circle cx={cx} cy={cy - 4} r={34} fill="none" stroke="#38bdf8" strokeWidth={1.2} strokeDasharray="4 3" opacity={0.85} />
+            <circle cx={cx} cy={cy - 4} r={39} fill="none" stroke="#38bdf8" strokeWidth={0.9} strokeDasharray="3 4" opacity={0.45} />
+          </g>
+        )}
+        <text x={cx} y={h - 4} textAnchor="middle" fontSize={5.8} fontWeight="700" fill={active ? '#38bdf8' : '#e4e4e7'} fontFamily="var(--font-mono)">
+          {active ? `${Math.round(visual?.buzzerFreqHz ?? 0)}Hz` : '8Ω 0.5W SPK'}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'ble-hm10') {
+    const paired = Boolean(part.attrs?.paired ?? true);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e40af" stroke="#60a5fa" strokeWidth={1.3} />
+        {/* PCB Meander 2.4GHz BLE Antenna */}
+        <path d="M16,14 h12 v8 h8 v-8 h8 v8 h8 v-8 h8" fill="none" stroke="#fbbf24" strokeWidth={1.5} />
+        {/* TI CC2541 BLE SoC */}
+        <rect x={cx - 16} y={cy - 6} width={32} height={24} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={1} />
+        <text x={cx} y={cy + 8} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">CC2541</text>
+        <circle cx={w - 14} cy={18} r={3} fill={paired ? '#38bdf8' : '#334155'} stroke="#7dd3fc" strokeWidth={0.8} />
+        <text x={cx} y={h - 6} textAnchor="middle" fontSize={6} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">HM-10 BLE 4.0</text>
+      </g>
+    );
+  }
+
   return null;
 }

@@ -53,6 +53,14 @@ export interface McuBusHooks {
   espNowRecv?(): { srcMac: string; data: Uint8Array } | null;
   mqttPublish?(topic: string, payload: string): void;
   mqttPoll?(): { topic: string; payload: string } | null;
+  wifiConnect?(ssid: string): { connected: boolean; ip: string; rssi: number };
+  wifiScan?(): Array<{ ssid: string; rssi: number; channel: number }>;
+  httpRequest?(method: string, url: string, body?: string): { status: number; body: string };
+  btBegin?(deviceName: string): void;
+  btSend?(text: string): void;
+  btAvailable?(): number;
+  btRead?(): number;
+  bleNotify?(name: string, charUuid: string, value: string): void;
 }
 
 export interface PeripheralCoordinatorOptions {
@@ -330,13 +338,28 @@ export class PeripheralCoordinator {
         }
       },
       toneChange(pin: string, freqHz: number, active: boolean) {
-        // route to first buzzer
-        for (const part of coord.env.components) {
-          if (part.type.toLowerCase().includes('buzzer') || part.type.toLowerCase().includes('piezo')) {
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        const audioParts = coord.env.components.filter((p) => {
+          const t = p.type.toLowerCase();
+          return t.includes('buzzer') || t.includes('piezo') || t.includes('speaker');
+        });
+        let matched = false;
+        if (mcuNet) {
+          for (const part of audioParts) {
+            for (const pName of ['SIG', '+', '1', 'IN', 'A']) {
+              if (coord.env.netlist.netOf(part.id, pName) === mcuNet) {
+                coord.actuators.buzzers.tone(part.id, freqHz, active);
+                matched = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!matched) {
+          for (const part of audioParts) {
             coord.actuators.buzzers.tone(part.id, freqHz, active);
           }
         }
-        void pin;
       },
       servoWrite(pin: string, angleOrUs: number) {
         for (const part of coord.env.components) {
@@ -493,6 +516,30 @@ export class PeripheralCoordinator {
       },
       mqttPoll() {
         return coord.fabric.mqttPoll(mcuId);
+      },
+      wifiConnect(ssid: string) {
+        return coord.fabric.wifiConnect(mcuId, ssid);
+      },
+      wifiScan() {
+        return coord.fabric.wifiScan(mcuId);
+      },
+      httpRequest(method: string, url: string, body?: string) {
+        return coord.fabric.httpRequest(mcuId, method, url, body);
+      },
+      btBegin(deviceName: string) {
+        coord.fabric.btBegin(mcuId, deviceName);
+      },
+      btSend(text: string) {
+        coord.fabric.btSend(mcuId, text);
+      },
+      btAvailable() {
+        return coord.fabric.btAvailable(mcuId);
+      },
+      btRead() {
+        return coord.fabric.btRead(mcuId);
+      },
+      bleNotify(name: string, charUuid: string, value: string) {
+        coord.fabric.bleNotify(mcuId, name, charUuid, value);
       },
     };
 

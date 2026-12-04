@@ -745,6 +745,28 @@ export class SimulationEngine {
           smoke: blown,
           tempC: branch?.tempC ?? this.ambientTempC,
         });
+      } else if (part.type.startsWith('battery-')) {
+        const soc = Number(this.solverState.logicStates.get(`${part.id}:batSoc`) ?? part.attrs.socPct ?? 100);
+        const ocv = Number(this.solverState.logicStates.get(`${part.id}:batOcv`) ?? 0);
+        visuals.set(part.id, {
+          partId: part.id,
+          textOverlay: ocv > 0 ? `${ocv.toFixed(2)}V ${soc.toFixed(0)}%` : `${soc.toFixed(0)}%`,
+          tempC: branch?.tempC ?? this.ambientTempC,
+        });
+      } else if (part.type === 'solar-panel-6v') {
+        const irr = Number(part.attrs.irradianceWm2 ?? 800);
+        visuals.set(part.id, {
+          partId: part.id,
+          textOverlay: `${irr.toFixed(0)} W/m²`,
+          tempC: branch?.tempC ?? this.ambientTempC,
+        });
+      } else if (part.type === 'tp4056-charger') {
+        const vin = (this.lastPinVoltages.get(pinKey(part.id, 'IN+')) ?? 0) - (this.lastPinVoltages.get(pinKey(part.id, 'IN-')) ?? 0);
+        visuals.set(part.id, {
+          partId: part.id,
+          textOverlay: vin > 4.25 ? 'CHRG 4.2V' : 'BAT OUT',
+          tempC: branch?.tempC ?? this.ambientTempC,
+        });
       } else if (part.type === 'relay-1ch' || part.type === 'relay-4ch') {
         const relayClosed = Boolean(
           this.solverState.logicStates.get(`${part.id}:relayClosed`) ??

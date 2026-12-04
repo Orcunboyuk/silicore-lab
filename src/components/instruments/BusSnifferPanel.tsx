@@ -123,7 +123,7 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
           VirtualBus / VirtualEther Stream
         </span>
         <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
-          {(['all', 'lora', 'can', 'rs485', 'espnow', 'mqtt', 'uart'] as const).map((m) => (
+          {(['all', 'wifi', 'http', 'bluetooth', 'ble', 'lora', 'can', 'rs485', 'espnow', 'mqtt', 'uart'] as const).map((m) => (
             <button
               key={m}
               type="button"

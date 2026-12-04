@@ -110,6 +110,12 @@ export class VirtualCommsFabric {
   private readonly rs485Queues = new Map<string, number[]>();
   private readonly espNowQueues = new Map<string, EspNowPacket[]>();
   private readonly mqttQueues = new Map<string, MqttMessage[]>();
+  private readonly btQueues = new Map<string, number[]>();
+
+  // Wi-Fi / BLE / HTTP registry
+  private readonly wifiState = new Map<string, { ssid: string; ip: string; rssi: number; connected: boolean }>();
+  private readonly btNames = new Map<string, string>();
+  private readonly bleServices = new Map<string, { name: string; lastValue: string }>();
 
   // mqtt broker retained messages
   private readonly mqttRetained = new Map<string, MqttMessage>();
@@ -129,6 +135,7 @@ export class VirtualCommsFabric {
       this.rs485Queues.set(id, []);
       this.espNowQueues.set(id, []);
       this.mqttQueues.set(id, []);
+      this.btQueues.set(id, []);
       this.espMacs.set(id, `AA:BB:CC:DD:EE:${id.charCodeAt(0).toString(16).padStart(2, '0')}`);
     }
     this.rebuild();
@@ -411,29 +418,61 @@ export class VirtualCommsFabric {
 
   espNowSend(srcMcuId: string, targetMac: string, data: Uint8Array): boolean {
     const now = this.env.nowNs();
-    const dstMcuId = Array.from(this.espMacs.entries()).find(([, mac]) => mac === targetMac)?.[0];
-    if (!dstMcuId) return false;
+    const normMac = targetMac.trim().toUpperCase();
+    const isBroadcast = normMac === 'FF:FF:FF:FF:FF:FF' || normMac === 'BROADCAST' || normMac === '*';
+    const targets: string[] = isBroadcast
+      ? this.mcuPartIds.filter((id) => id !== srcMcuId)
+      : Array.from(this.espMacs.entries())
+          .filter(([, mac]) => mac.toUpperCase() === normMac)
+          .map(([id]) => id);
 
-    const pkt: EspNowPacket = { srcMac: this.espMacs.get(srcMcuId) ?? srcMcuId, data: new Uint8Array(data) };
-    this.espNowQueues.get(dstMcuId)?.push(pkt);
+    if (targets.length === 0) {
+      // Still log single-MCU broadcast packet so user sees TX activity in Bus Sniffer
+      if (isBroadcast) {
+        this.pushPacket({
+          id: this.newPacketId(),
+          medium: 'espnow',
+          sourcePartId: srcMcuId,
+          targetPartId: 'FF:FF:FF:FF:FF:FF',
+          timestampNs: now,
+          summary: `ESP-NOW BCAST ${data.length}B`,
+          payload: Array.from(data).map((b) => b.toString(16).padStart(2, '0')).join(' '),
+        });
+        this.env.recorder.recordEspNow({
+          startNs: now,
+          endNs: now + data.length * 100,
+          sourcePartId: srcMcuId,
+          targetMac: normMac,
+          data: Array.from(data),
+        });
+        return true;
+      }
+      return false;
+    }
 
-    this.pushPacket({
-      id: this.newPacketId(),
-      medium: 'espnow',
-      sourcePartId: srcMcuId,
-      targetPartId: dstMcuId,
-      timestampNs: now,
-      summary: `ESP-NOW -> ${targetMac} ${data.length}B`,
-      payload: Array.from(data).map((b) => b.toString(16).padStart(2, '0')).join(' '),
-    });
+    const srcMac = this.espMacs.get(srcMcuId) ?? srcMcuId;
+    for (const dstMcuId of targets) {
+      const pkt: EspNowPacket = { srcMac, data: new Uint8Array(data) };
+      this.espNowQueues.get(dstMcuId)?.push(pkt);
 
-    this.env.recorder.recordEspNow({
-      startNs: now,
-      endNs: now + data.length * 100,
-      sourcePartId: srcMcuId,
-      targetMac,
-      data: Array.from(data),
-    });
+      this.pushPacket({
+        id: this.newPacketId(),
+        medium: 'espnow',
+        sourcePartId: srcMcuId,
+        targetPartId: dstMcuId,
+        timestampNs: now,
+        summary: `ESP-NOW ${isBroadcast ? 'BCAST' : '-> ' + normMac} ${data.length}B`,
+        payload: Array.from(data).map((b) => b.toString(16).padStart(2, '0')).join(' '),
+      });
+
+      this.env.recorder.recordEspNow({
+        startNs: now,
+        endNs: now + data.length * 100,
+        sourcePartId: srcMcuId,
+        targetMac: normMac,
+        data: Array.from(data),
+      });
+    }
     return true;
   }
 
@@ -479,21 +518,154 @@ export class VirtualCommsFabric {
     return { topic: msg.topic, payload: msg.payload };
   }
 
-  /* ---- HTTP (virtual) ---- */
+  /* ---- Wi-Fi & HTTP (virtual lab LAN) ---- */
 
-  httpGet(url: string): { status: number; body: string } {
-    // simple in-scene virtual endpoints
+  wifiConnect(srcMcuId: string, ssid: string): { connected: boolean; ip: string; rssi: number } {
+    const idx = Math.max(0, this.mcuPartIds.indexOf(srcMcuId));
+    const ip = `192.168.1.${100 + idx}`;
+    const rssi = -46 - (idx * 5);
+    this.wifiState.set(srcMcuId, { ssid, ip, rssi, connected: true });
+    this.pushPacket({
+      id: this.newPacketId(),
+      medium: 'wifi',
+      sourcePartId: srcMcuId,
+      targetPartId: ssid,
+      timestampNs: this.env.nowNs(),
+      summary: `WiFi JOIN "${ssid}" -> ${ip}`,
+      payload: `DHCP ACK ${ip} RSSI=${rssi}dBm`,
+      rssiDbm: rssi,
+    });
+    return { connected: true, ip, rssi };
+  }
+
+  wifiScan(srcMcuId: string): Array<{ ssid: string; rssi: number; channel: number }> {
+    const nets = [
+      { ssid: 'SILICORE-LAB-2.4G', rssi: -42, channel: 6 },
+      { ssid: 'IOT-MESH-GATEWAY', rssi: -61, channel: 1 },
+      { ssid: 'BENCH-AP-5G', rssi: -74, channel: 11 },
+    ];
+    this.pushPacket({
+      id: this.newPacketId(),
+      medium: 'wifi',
+      sourcePartId: srcMcuId,
+      targetPartId: 'SCAN',
+      timestampNs: this.env.nowNs(),
+      summary: `WiFi SCAN (${nets.length} APs)`,
+      payload: nets.map((n) => `${n.ssid}(${n.rssi}dBm)`).join(', '),
+    });
+    return nets;
+  }
+
+  httpRequest(srcMcuId: string, method: string, url: string, body = ''): { status: number; body: string } {
     const now = this.env.nowNs();
+    const m = method.toUpperCase();
+    const simSec = Math.floor(now / 1e9);
+    const ambient = this.env.ambientTempC();
+    let status = 200;
+    let respBody = `{"ok":true,"method":"${m}","url":"${url}","uptime_s":${simSec}}`;
+    if (url.includes('/api/time')) {
+      respBody = `{"epoch":${1764820800 + simSec},"uptime_s":${simSec},"tz":"UTC+3"}`;
+    } else if (url.includes('/api/weather')) {
+      respBody = `{"temp_c":${ambient.toFixed(1)},"hum_pct":48,"pressure_hpa":1013.2,"city":"Lab"}`;
+    } else if (url.includes('/api/echo')) {
+      respBody = `{"echo":${JSON.stringify(body || 'empty')},"len":${body.length}}`;
+    } else if (url.includes('/api/status')) {
+      const ws = this.wifiState.get(srcMcuId);
+      respBody = `{"status":"online","ip":"${ws?.ip ?? '192.168.1.100'}","rssi":${ws?.rssi ?? -46},"uptime_s":${simSec}}`;
+    } else if (url.includes('/404')) {
+      status = 404;
+      respBody = `{"error":"not_found"}`;
+    }
     this.pushPacket({
       id: this.newPacketId(),
       medium: 'http',
-      sourcePartId: 'http-client',
+      sourcePartId: srcMcuId,
+      targetPartId: url,
       timestampNs: now,
-      summary: `HTTP GET ${url}`,
-      payload: '',
+      summary: `HTTP ${m} ${url} -> ${status}`,
+      payload: body ? `REQ:${body} | RES:${respBody}` : respBody,
     });
-    this.env.recorder.recordHttp({ startNs: now, endNs: now + 100, method: 'GET', url, status: 200 });
-    return { status: 200, body: `{"ok":true,"url":"${url}"}` };
+    this.env.recorder.recordHttp({ startNs: now, endNs: now + 100, method: m, url, status });
+    return { status, body: respBody };
+  }
+
+  httpGet(url: string): { status: number; body: string } {
+    return this.httpRequest('http-client', 'GET', url);
+  }
+
+  /* ---- Bluetooth Classic (SPP) & BLE GATT ---- */
+
+  btBegin(srcMcuId: string, deviceName: string): void {
+    this.btNames.set(srcMcuId, deviceName);
+    if (!this.btQueues.has(srcMcuId)) this.btQueues.set(srcMcuId, []);
+    this.pushPacket({
+      id: this.newPacketId(),
+      medium: 'bluetooth',
+      sourcePartId: srcMcuId,
+      targetPartId: 'SPP-ADV',
+      timestampNs: this.env.nowNs(),
+      summary: `BT SPP READY "${deviceName}"`,
+      payload: `MAC=${this.macOf(srcMcuId)}`,
+    });
+  }
+
+  btSend(srcMcuId: string, text: string): void {
+    const now = this.env.nowNs();
+    const bytes = Array.from(text).map((ch) => ch.charCodeAt(0) & 0xff);
+    // Deliver wirelessly to all other MCUs in the scene (peer SPP bridge)
+    let delivered = false;
+    for (const otherId of this.mcuPartIds) {
+      if (otherId === srcMcuId) continue;
+      let q = this.btQueues.get(otherId);
+      if (!q) {
+        q = [];
+        this.btQueues.set(otherId, q);
+      }
+      for (const b of bytes) q.push(b);
+      delivered = true;
+    }
+    this.pushPacket({
+      id: this.newPacketId(),
+      medium: 'bluetooth',
+      sourcePartId: srcMcuId,
+      targetPartId: delivered ? 'BT-PEER' : 'BT-HOST',
+      timestampNs: now,
+      summary: `BT TX (${text.trim().length}B)`,
+      payload: text.trim(),
+    });
+  }
+
+  btInjectRx(mcuId: string, text: string): void {
+    let q = this.btQueues.get(mcuId);
+    if (!q) {
+      q = [];
+      this.btQueues.set(mcuId, q);
+    }
+    for (let i = 0; i < text.length; i++) q.push(text.charCodeAt(i) & 0xff);
+  }
+
+  btAvailable(mcuId: string): number {
+    return this.btQueues.get(mcuId)?.length ?? 0;
+  }
+
+  btRead(mcuId: string): number {
+    const q = this.btQueues.get(mcuId);
+    if (!q || q.length === 0) return -1;
+    return q.shift() as number;
+  }
+
+  bleNotify(srcMcuId: string, name: string, charUuid: string, value: string): void {
+    this.bleServices.set(srcMcuId, { name, lastValue: value });
+    this.pushPacket({
+      id: this.newPacketId(),
+      medium: 'ble',
+      sourcePartId: srcMcuId,
+      targetPartId: charUuid,
+      timestampNs: this.env.nowNs(),
+      summary: `BLE NOTIFY ${name} [${charUuid.slice(0, 8)}]`,
+      payload: value,
+      rssiDbm: -54,
+    });
   }
 
   /* ---- accessors ---- */

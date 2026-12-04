@@ -341,21 +341,32 @@ export const App: React.FC = () => {
     workerRef.current = client;
     piezoRef.current = piezo;
 
+    let prevRelayStates = new Map<string, boolean>();
     const unsubSnap = client.onSnapshot((snap) => {
       setSnapshot(snap);
       if (snap.compileDiagnostics.length > 0) {
         setCompileDiags(snap.compileDiagnostics);
       }
-      // Update piezo synthesizer from active buzzer visual state
-      let activeFreq = 0;
-      let anyBuzzerOn = false;
-      snap.visuals.forEach((v) => {
-        if (v.buzzerActive && (v.buzzerFreqHz ?? 0) > 0) {
-          anyBuzzerOn = true;
-          activeFreq = v.buzzerFreqHz ?? 2000;
-        }
-      });
-      piezo.updateTone(activeFreq, anyBuzzerOn && snap.running && !snap.paused);
+      // Update multi-channel Web Audio synthesizer (piezo + speaker + relay clicks)
+      const channels: Array<{ id: string; freqHz: number; timbre: 'piezo' | 'speaker' }> = [];
+      const nextRelayStates = new Map<string, boolean>();
+      if (snap.running && !snap.paused) {
+        snap.visuals.forEach((v, partId) => {
+          if (v.buzzerActive && (v.buzzerFreqHz ?? 0) > 0) {
+            const timbre = partId.toLowerCase().includes('spk') || partId.toLowerCase().includes('speaker') ? 'speaker' : 'piezo';
+            channels.push({ id: partId, freqHz: v.buzzerFreqHz ?? 2000, timbre });
+          }
+          if (typeof v.relayClosed === 'boolean') {
+            nextRelayStates.set(partId, v.relayClosed);
+            const prev = prevRelayStates.get(partId);
+            if (prev !== undefined && prev !== v.relayClosed) {
+              piezo.playRelayClick();
+            }
+          }
+        });
+      }
+      prevRelayStates = nextRelayStates;
+      piezo.syncChannels(channels);
     });
 
     const unsubCompile = client.onCompiled((diags) => {

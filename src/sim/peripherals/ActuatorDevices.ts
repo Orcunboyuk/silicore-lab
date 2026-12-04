@@ -214,6 +214,7 @@ export interface BuzzerState {
   partId: string;
   freqHz: number;
   active: boolean;
+  timbre: 'piezo' | 'speaker';
 }
 
 export class BuzzerBank {
@@ -229,8 +230,13 @@ export class BuzzerBank {
     this.buzzers.clear();
     for (const part of this.env.components) {
       const t = part.type.toLowerCase();
-      if (!(t.includes('buzzer') || t.includes('piezo'))) continue;
-      this.buzzers.set(part.id, { partId: part.id, freqHz: 0, active: false });
+      if (!(t.includes('buzzer') || t.includes('piezo') || t.includes('speaker'))) continue;
+      this.buzzers.set(part.id, {
+        partId: part.id,
+        freqHz: 0,
+        active: false,
+        timbre: t.includes('speaker') ? 'speaker' : 'piezo',
+      });
     }
   }
 
@@ -244,7 +250,12 @@ export class BuzzerBank {
   visuals(): Map<string, ComponentRuntimeVisual> {
     const out = new Map<string, ComponentRuntimeVisual>();
     for (const b of this.buzzers.values()) {
-      out.set(b.partId, { partId: b.partId, buzzerFreqHz: b.freqHz, buzzerActive: b.active });
+      out.set(b.partId, {
+        partId: b.partId,
+        buzzerFreqHz: b.freqHz,
+        buzzerActive: b.active,
+        textOverlay: b.active ? `${Math.round(b.freqHz)} Hz` : undefined,
+      });
     }
     return out;
   }

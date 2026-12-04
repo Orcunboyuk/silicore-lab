@@ -822,6 +822,9 @@ class Parser {
       if (this.check('->')) {
         this.next(); const name = this.expectId(); expr = { type: 'Member', base: expr, name, arrow: true }; continue;
       }
+      if (this.check('::')) {
+        this.next(); const name = this.expectId(); expr = { type: 'Member', base: expr, name, arrow: false }; continue;
+      }
       if (this.check('++')) { this.next(); expr = { type: 'PostInc', op: '++', operand: expr }; continue; }
       if (this.check('--')) { this.next(); expr = { type: 'PostDec', op: '--', operand: expr }; continue; }
       break;
@@ -897,6 +900,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
   private serialTxBuffer = '';
   private uartBaud = 9600;
   private staticLocals = new Map<string, any>();
+  private toneOffAtNs = new Map<string, number>();
+  private espNowRecvCb: any = null;
   private interrupts: { pin: string; isr: any; mode: string; lastLevel: boolean }[] = [];
   private pendingIsr: any[] = [];
   private externalVoltages = new Map<string, number>();
@@ -954,7 +959,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.simTimeNs = 0;
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
     this.interrupts = []; this.pendingIsr = [];
-    this.uartBaud = 9600; this.staticLocals.clear();
+    this.uartBaud = 9600; this.staticLocals.clear(); this.toneOffAtNs.clear(); this.espNowRecvCb = null;
     return this.diagnostics;
   }
 
@@ -968,7 +973,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
     this.interrupts = []; this.pendingIsr = [];
     this.serialRx = []; this.serialTxBuffer = '';
-    this.uartBaud = 9600; this.staticLocals.clear();
+    this.uartBaud = 9600; this.staticLocals.clear(); this.toneOffAtNs.clear(); this.espNowRecvCb = null;
     this.eeprom.fill(0);
     this.tasks = []; this.queues = [];
     this.wireState = { addr: 0, buf: [], rx: [] };
@@ -1048,10 +1053,17 @@ export class ArduinoCppEngine implements IMcuRuntime {
       self.pinModes.set(p, 'PWM');
       self.pwmFreq.set(p, hz);
       self.pwmDuty.set(p, 0.5);
+      const durMs = Number(dur);
+      if (Number.isFinite(durMs) && durMs > 0) {
+        self.toneOffAtNs.set(p, self.simTimeNs + durMs * 1e6);
+      } else {
+        self.toneOffAtNs.delete(p);
+      }
       self.hooks?.toneChange(p, hz, true);
     };
     g['noTone'] = (pin: any) => {
       const p = resolvePin(pin);
+      self.toneOffAtNs.delete(p);
       self.pwmDuty.set(p, 0);
       self.pinValues.set(p, 0);
       self.hooks?.toneChange(p, 0, false);
@@ -1543,13 +1555,184 @@ export class ArduinoCppEngine implements IMcuRuntime {
         for (let i = 0; i < len; i++) arr[i] = (data[i] ?? 0) & 0xff;
         return self.hooks?.espNowSend?.(String(mac), arr) ? 0 : 1;
       },
-      register_recv_cb: (cb: any) => {},
+      register_recv_cb: (cb: any) => {
+        self.espNowRecvCb = cb;
+      },
     };
     g['esp_now'] = esp_now;
 
-    // WiFi / MQTT (PubSubClient)
-    const WiFi = { begin: (ssid: any, pass: any) => {}, status: () => 3, localIP: () => '192.168.1.100', RSSI: () => -50 };
+    // WiFi (ESP32 / ESP8266 / Pico W)
+    g['WL_CONNECTED'] = 3;
+    g['WL_DISCONNECTED'] = 6;
+    g['WIFI_STA'] = 1;
+    g['WIFI_AP'] = 2;
+    g['WIFI_AP_STA'] = 3;
+    const wifiCtx = {
+      connected: false,
+      ssid: '',
+      ip: '0.0.0.0',
+      rssi: -90,
+      mode: 1,
+      scanned: [] as Array<{ ssid: string; rssi: number; channel: number }>,
+    };
+    const WiFi = {
+      mode: (m: any) => { wifiCtx.mode = Number(m ?? 1); return true; },
+      begin: (ssid: any, _pass?: any) => {
+        const name = cstr(ssid) || 'SILICORE-LAB-2.4G';
+        const res = self.hooks?.wifiConnect?.(name) ?? { connected: true, ip: '192.168.1.100', rssi: -46 };
+        wifiCtx.connected = res.connected;
+        wifiCtx.ssid = name;
+        wifiCtx.ip = res.ip;
+        wifiCtx.rssi = res.rssi;
+        return 3;
+      },
+      softAP: (ssid: any, _pass?: any) => {
+        wifiCtx.connected = true;
+        wifiCtx.ssid = cstr(ssid) || 'SILICORE-AP';
+        wifiCtx.ip = '192.168.4.1';
+        wifiCtx.rssi = -30;
+        self.hooks?.wifiConnect?.(wifiCtx.ssid);
+        return true;
+      },
+      disconnect: () => { wifiCtx.connected = false; wifiCtx.ip = '0.0.0.0'; return true; },
+      status: () => (wifiCtx.connected ? 3 : 6),
+      localIP: () => wifiCtx.ip,
+      macAddress: () => `AA:BB:CC:DD:EE:${self.partId.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`,
+      scanNetworks: () => {
+        wifiCtx.scanned = self.hooks?.wifiScan?.() ?? [
+          { ssid: 'SILICORE-LAB-2.4G', rssi: -42, channel: 6 },
+          { ssid: 'IOT-MESH-GATEWAY', rssi: -61, channel: 1 },
+        ];
+        return wifiCtx.scanned.length;
+      },
+      SSID: (idx?: any) => (idx === undefined ? wifiCtx.ssid : (wifiCtx.scanned[Number(idx)]?.ssid ?? '')),
+      RSSI: (idx?: any) => (idx === undefined ? wifiCtx.rssi : (wifiCtx.scanned[Number(idx)]?.rssi ?? -90)),
+      channel: (idx?: any) => (idx === undefined ? 6 : (wifiCtx.scanned[Number(idx)]?.channel ?? 6)),
+    };
     g['WiFi'] = WiFi;
+
+    // HTTPClient
+    function HTTPClient(this: any) {
+      this.url = '';
+      this.lastBody = '';
+      this.headers = {} as Record<string, string>;
+    }
+    HTTPClient.prototype.begin = function(url: any) { this.url = cstr(url); return true; };
+    HTTPClient.prototype.addHeader = function(k: any, v: any) { this.headers[cstr(k)] = cstr(v); };
+    HTTPClient.prototype.GET = function() {
+      const res = self.hooks?.httpRequest?.('GET', this.url) ?? { status: 200, body: '{"ok":true}' };
+      this.lastBody = res.body;
+      return res.status;
+    };
+    HTTPClient.prototype.POST = function(payload: any) {
+      const res = self.hooks?.httpRequest?.('POST', this.url, cstr(payload)) ?? { status: 200, body: '{"ok":true}' };
+      this.lastBody = res.body;
+      return res.status;
+    };
+    HTTPClient.prototype.getString = function() { return this.lastBody; };
+    HTTPClient.prototype.end = function() {};
+    g['HTTPClient'] = HTTPClient;
+
+    // WebServer
+    function WebServer(this: any, port?: any) {
+      this.port = Number(port ?? 80);
+      this.routes = new Map<string, any>();
+      this.lastResponse = { code: 200, mime: 'text/plain', body: '' };
+      this._uri = '/';
+    }
+    WebServer.prototype.on = function(path: any, handler: any) { this.routes.set(cstr(path), handler); };
+    WebServer.prototype.begin = function() {};
+    WebServer.prototype.handleClient = function() {};
+    WebServer.prototype.send = function(code: any, mime: any, body: any) {
+      this.lastResponse = { code: Number(code ?? 200), mime: cstr(mime), body: cstr(body) };
+    };
+    WebServer.prototype.uri = function() { return this._uri; };
+    WebServer.prototype.arg = function() { return ''; };
+    g['WebServer'] = WebServer;
+
+    // BluetoothSerial (ESP32 Classic SPP)
+    function BluetoothSerial(this: any) {
+      this.name = 'SILICORE-BT';
+      this.started = false;
+    }
+    BluetoothSerial.prototype.begin = function(name?: any) {
+      this.name = cstr(name) || 'SILICORE-BT';
+      this.started = true;
+      self.hooks?.btBegin?.(this.name);
+      return true;
+    };
+    BluetoothSerial.prototype.end = function() { this.started = false; };
+    BluetoothSerial.prototype.hasClient = function() { return this.started; };
+    BluetoothSerial.prototype.available = function() { return self.hooks?.btAvailable?.() ?? 0; };
+    BluetoothSerial.prototype.read = function() { return self.hooks?.btRead?.() ?? -1; };
+    BluetoothSerial.prototype.readString = function() {
+      let s = '';
+      while ((self.hooks?.btAvailable?.() ?? 0) > 0) {
+        const b = self.hooks?.btRead?.() ?? -1;
+        if (b < 0) break;
+        s += String.fromCharCode(b & 0xff);
+      }
+      return s;
+    };
+    BluetoothSerial.prototype.readStringUntil = function(term: any) {
+      const stopCode = typeof term === 'string' && term.length > 0 ? term.charCodeAt(0) : Number(term);
+      let s = '';
+      while ((self.hooks?.btAvailable?.() ?? 0) > 0) {
+        const b = self.hooks?.btRead?.() ?? -1;
+        if (b < 0 || b === stopCode) break;
+        s += String.fromCharCode(b & 0xff);
+      }
+      return s;
+    };
+    BluetoothSerial.prototype.print = function(v: any, fmt?: any) {
+      self.hooks?.btSend?.(formatSerialVal(v, fmt));
+    };
+    BluetoothSerial.prototype.println = function(v?: any, fmt?: any) {
+      const text = v === undefined ? '\n' : formatSerialVal(v, fmt) + '\n';
+      self.hooks?.btSend?.(text);
+    };
+    BluetoothSerial.prototype.write = function(b: any) {
+      self.hooks?.btSend?.(typeof b === 'number' ? String.fromCharCode(b & 0xff) : cstr(b));
+      return 1;
+    };
+    g['BluetoothSerial'] = BluetoothSerial;
+
+    // BLEDevice / BLEServer / BLEService / BLECharacteristic
+    let bleDeviceName = 'SILICORE-BLE';
+    const makeBleChar = (uuid: string) => {
+      const ch: any = {
+        uuid,
+        value: '',
+        setValue: (v: any) => { ch.value = cstr(v); },
+        getValue: () => ch.value,
+        notify: () => { self.hooks?.bleNotify?.(bleDeviceName, ch.uuid, ch.value); },
+      };
+      return ch;
+    };
+    const BLECharacteristic = {
+      PROPERTY_READ: 0x02,
+      PROPERTY_WRITE: 0x08,
+      PROPERTY_NOTIFY: 0x10,
+      PROPERTY_INDICATE: 0x20,
+    };
+    g['BLECharacteristic'] = BLECharacteristic;
+    const BLEDevice = {
+      init: (name: any) => { bleDeviceName = cstr(name) || 'SILICORE-BLE'; },
+      createServer: () => ({
+        createService: (svcUuid: any) => ({
+          uuid: cstr(svcUuid),
+          createCharacteristic: (charUuid: any, _props?: any) => makeBleChar(cstr(charUuid)),
+          start: () => {},
+        }),
+        getAdvertising: () => ({ start: () => {} }),
+      }),
+      startAdvertising: () => {
+        self.hooks?.bleNotify?.(bleDeviceName, 'ADV', `Advertising:${bleDeviceName}`);
+      },
+    };
+    g['BLEDevice'] = BLEDevice;
+
+    // MQTT (PubSubClient)
     function PubSubClient(this: any, client: any) { this.client = client; this.cb = null; }
     PubSubClient.prototype.setServer = function(h: any, p: any) {};
     PubSubClient.prototype.setCallback = function(cb: any) { this.cb = cb; };
@@ -2112,6 +2295,19 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     const dt = Math.max(0, Math.min(dtNs, 500_000_000));
     this.simTimeNs += dt;
+
+    // Auto-stop timed tone(pin, freq, durationMs) calls
+    if (this.toneOffAtNs.size > 0) {
+      for (const [pin, offAt] of Array.from(this.toneOffAtNs.entries())) {
+        if (this.simTimeNs >= offAt) {
+          this.toneOffAtNs.delete(pin);
+          this.pwmDuty.set(pin, 0);
+          this.pinValues.set(pin, 0);
+          this.hooks?.toneChange(pin, 0, false);
+        }
+      }
+    }
+
     this.stepDeadline = nowMs() + 8;
 
     if (this.suspended) {
@@ -2182,6 +2378,14 @@ export class ArduinoCppEngine implements IMcuRuntime {
           if (it.isr && it.isr.type === 'FuncDecl' ? false : false) {}
         } catch {}
         yield* this.invokeCallable(it.isr, [], null);
+      }
+      // process pending ESP-NOW RX callbacks
+      if (this.espNowRecvCb) {
+        let pkt = this.hooks?.espNowRecv?.();
+        while (pkt) {
+          yield* this.invokeCallable(this.espNowRecvCb, [pkt.srcMac, Array.from(pkt.data), pkt.data.length], null);
+          pkt = this.hooks?.espNowRecv?.();
+        }
       }
       if (loop) yield* this.callFunction(loop, [], null);
       // run xTaskCreate tasks once per iteration (cooperative)

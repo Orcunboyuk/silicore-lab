@@ -118,12 +118,48 @@ const LED_STRESS_MA = 30;
 const LED_BURN_MA = 50;
 const LED_THERMAL_K_PER_MW = 0.14;
 
+interface BatteryProfile {
+  vFull: number;
+  vNom: number;
+  vCutoff: number;
+  rIntOhm: number;
+  defaultMah: number;
+}
+
+const BATTERY_PROFILES: Record<string, BatteryProfile> = {
+  'battery-18650': { vFull: 4.2, vNom: 3.7, vCutoff: 2.9, rIntOhm: 0.06, defaultMah: 2600 },
+  'battery-9v': { vFull: 9.2, vNom: 8.4, vCutoff: 6.2, rIntOhm: 1.5, defaultMah: 550 },
+  'battery-aa-pack': { vFull: 6.32, vNom: 5.6, vCutoff: 4.2, rIntOhm: 0.6, defaultMah: 2400 },
+  'battery-lipo-3s': { vFull: 12.6, vNom: 11.1, vCutoff: 9.3, rIntOhm: 0.08, defaultMah: 2200 },
+  'battery-cr2032': { vFull: 3.1, vNom: 2.9, vCutoff: 2.1, rIntOhm: 15.0, defaultMah: 225 },
+  'battery-aa': { vFull: 1.58, vNom: 1.4, vCutoff: 1.05, rIntOhm: 0.25, defaultMah: 2400 },
+};
+
+export function batteryOcv(profile: BatteryProfile, socPct: number): number {
+  const s = clamp(socPct, 0, 100) / 100;
+  if (s <= 0.001) return profile.vCutoff * 0.6;
+  if (s >= 0.9) {
+    const t = (s - 0.9) / 0.1;
+    return profile.vNom + (profile.vFull - profile.vNom) * (0.55 + 0.45 * t);
+  }
+  if (s >= 0.15) {
+    const t = (s - 0.15) / 0.75;
+    return profile.vCutoff + (profile.vNom - profile.vCutoff) * (0.35 + 0.65 * t) + (profile.vFull - profile.vNom) * 0.55 * t;
+  }
+  const t = s / 0.15;
+  return profile.vCutoff + (profile.vNom - profile.vCutoff) * 0.35 * t;
+}
+
 const POWER_DEFAULT_VOLTAGE: Record<string, number> = {
+  'usb-5v-rail': 5,
   'vcc-5v': 5,
   'vcc-3v3': 3.3,
   'battery-9v': 9,
   'battery-18650': 3.7,
   'battery-aa': 1.5,
+  'battery-aa-pack': 6,
+  'battery-lipo-3s': 11.1,
+  'battery-cr2032': 3,
   battery: 9,
   'bench-psu': 5,
   'power-supply': 5,
@@ -600,13 +636,19 @@ export class CircuitSolver {
       }
 
       const solution = sys.solve();
+      const hasNonlinear = built.diodes.length > 0 || built.bjts.length > 0 || built.mosfets.length > 0;
+      if (!hasNonlinear) {
+        nodeVoltages = solution;
+        break;
+      }
       let maxDelta = 0;
       for (const net of netIds) {
         const sol = solution.get(net) ?? 0;
         const prev = prevVoltages.get(net) ?? 0;
         maxDelta = Math.max(maxDelta, Math.abs(sol - prev));
       }
-      const alpha = maxDelta > 0.7 ? 0.7 / maxDelta : 1;
+      const maxStep = Math.max(0.7, ...built.sources.map((s) => Math.abs(s.v) * 0.25));
+      const alpha = maxDelta > maxStep ? maxStep / maxDelta : 1;
       const damped = new Map<string, number>();
       let maxDampedDelta = 0;
       for (const net of netIds) {
@@ -778,6 +820,37 @@ export class CircuitSolver {
       }
 
       state.partTempsC.set(part.id, temp);
+
+      // Coulomb-counting battery State-of-Charge discharge tracking
+      const batProf = BATTERY_PROFILES[part.type.toLowerCase()];
+      if (batProf && dt > 0) {
+        let batMa = currentMa;
+        if (batMa <= 0) {
+          for (const s of built.sources) {
+            if (s.partId !== part.id) continue;
+            const va = nodeVoltages.get(s.a) ?? 0;
+            const vk = nodeVoltages.get(s.k) ?? 0;
+            batMa += Math.abs(elementCurrent(s, va, vk, 0, dt)) * 1000;
+          }
+        }
+        if (batMa > 0) {
+          const capMah = Math.max(10, Number(part.attrs?.capacityMah ?? batProf.defaultMah));
+          const attrSoc = Number(part.attrs?.socPct ?? 100);
+          const lastAttrKey = `${part.id}:batAttrSoc`;
+          const socKey = `${part.id}:batSoc`;
+          const prevAttr = state.logicStates.get(lastAttrKey);
+          let curSoc =
+            prevAttr === attrSoc && typeof state.logicStates.get(socKey) === 'number'
+              ? (state.logicStates.get(socKey) as number)
+              : clamp(attrSoc, 0, 100);
+          const accel = Math.max(1, Number(part.attrs?.dischargeAccel ?? 1));
+          const drainPct = ((batMa * (dt / 3600)) / capMah) * 100 * accel;
+          curSoc = clamp(curSoc - drainPct, 0, 100);
+          state.logicStates.set(lastAttrKey, attrSoc);
+          state.logicStates.set(socKey, curSoc);
+          state.logicStates.set(`${part.id}:batOcv`, batteryOcv(batProf, curSoc));
+        }
+      }
 
       const isResistor = /^resistor/.test(part.type);
       const isFuse = part.type === 'fuse-500ma' || part.type === 'fuse';
@@ -1000,6 +1073,41 @@ export class CircuitSolver {
       const n = (pin: ResolvedPin | undefined) => netOfPin(netlist, part.id, pin);
 
       /* ----------------------------- power ------------------------------- */
+      if (type === 'solar-panel-6v') {
+        const irr = clamp(attrNumber(attrs, 'irradianceWm2', 800), 0, 1200);
+        const plus = findPowerPin(pins, true);
+        const minus = findPowerPin(pins, false);
+        if (irr < 5) {
+          pushResistor(part.id, n(plus), n(minus), 1e6);
+        } else {
+          const norm = irr / 1000;
+          const voc = 6.6 * Math.pow(norm, 0.14);
+          const rPv = Math.max(6, 36 / Math.max(0.05, norm));
+          pushSource(part.id, n(plus), n(minus), voc, rPv, `${part.id}.+`);
+        }
+        continue;
+      }
+
+      const batProf = BATTERY_PROFILES[type];
+      if (batProf) {
+        const attrSoc = attrNumber(attrs, 'socPct', 100);
+        const prevAttr = state.logicStates.get(`${part.id}:batAttrSoc`);
+        const soc =
+          prevAttr === attrSoc && typeof state.logicStates.get(`${part.id}:batSoc`) === 'number'
+            ? (state.logicStates.get(`${part.id}:batSoc`) as number)
+            : clamp(attrSoc, 0, 100);
+        const vOcv = attrs.voltage !== undefined ? attrNumber(attrs, 'voltage', batProf.vFull) : batteryOcv(batProf, soc);
+        const lowSocFactor = soc < 15 ? 1 + (15 - soc) * 0.25 : 1;
+        const rInt = attrNumber(attrs, 'internalResistance', batProf.rIntOhm * lowSocFactor);
+        const plus = findPowerPin(pins, true);
+        const minus = findPowerPin(pins, false);
+        state.logicStates.set(`${part.id}:batOcv`, vOcv);
+        state.logicStates.set(`${part.id}:batSoc`, soc);
+        state.logicStates.set(`${part.id}:batAttrSoc`, attrSoc);
+        pushSource(part.id, n(plus), n(minus), vOcv, rInt, `${part.id}.${plus?.id ?? '+'}`);
+        continue;
+      }
+
       const powerVoltage = POWER_DEFAULT_VOLTAGE[type];
       if (powerVoltage !== undefined) {
         const v = attrNumber(attrs, 'voltage', powerVoltage);
@@ -1351,6 +1459,37 @@ export class CircuitSolver {
         case 'piezo-buzzer':
         case 'buzzer': {
           pushResistor(part.id, n(pins[0]), n(pins[1]), BUZZER_OHM);
+          continue;
+        }
+
+        case 'speaker-8ohm': {
+          pushResistor(part.id, n(pins[0]), n(pins[1]), 8);
+          continue;
+        }
+
+        case 'tp4056-charger': {
+          const inP = n(findPin(pins, 'in+') ?? pins[0]);
+          const inM = n(findPin(pins, 'in-') ?? pins[1]);
+          const bP = n(findPin(pins, 'b+') ?? pins[2]);
+          const bM = n(findPin(pins, 'b-') ?? pins[3]);
+          const outP = n(findPin(pins, 'out+') ?? pins[4]);
+          const outM = n(findPin(pins, 'out-') ?? pins[5]);
+          if (inM && bM) pushResistor(part.id, inM, bM, 0.02);
+          if (bM && outM) pushResistor(part.id, bM, outM, 0.02);
+          if (inP && inM) pushResistor(part.id, inP, inM, 1000);
+          let vIn = inP ? lastVoltages.get(inP) : undefined;
+          const vInM = inM ? lastVoltages.get(inM) ?? 0 : 0;
+          if (vIn === undefined && inP) {
+            const src = sources.find((s) => s.a === inP);
+            if (src) vIn = src.v;
+          }
+          const dv = (vIn ?? 0) - vInM;
+          if (dv > 4.25) {
+            if (bP && bM) pushSource(part.id, bP, bM, 4.2, 0.25, `${part.id}.B+`);
+            if (outP && outM) pushSource(part.id, outP, outM, 4.2, 0.15, `${part.id}.OUT+`);
+          } else {
+            if (bP && outP) pushResistor(part.id, bP, outP, 0.12);
+          }
           continue;
         }
 

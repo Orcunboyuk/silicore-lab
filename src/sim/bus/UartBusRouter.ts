@@ -124,21 +124,75 @@ class GpsNeo6mModel extends BaseUartModule {
 }
 
 class Hc05Model extends BaseUartModule {
+  private deviceName = 'SILICORE-HC05';
+  private role = 0; // 0 = Slave, 1 = Master
+  private baud = 9600;
   get kind(): string {
     return 'hc05-bluetooth';
   }
   receive(text: string, _ctx: UartDeviceContext): string {
-    const t = text.trim().toUpperCase();
-    if (t === 'AT' || t.startsWith('AT\r') || t.startsWith('AT\n')) return 'OK\r\n';
+    const raw = text.trim();
+    if (!raw) return '';
+    const t = raw.toUpperCase();
+    const attrs = this.attrs();
+    const paired = boolAttr(attrs, 'paired', true);
+    if (t === 'AT') return 'OK\r\n';
+    if (t === 'AT+NAME?') return `+NAME:${this.deviceName}\r\nOK\r\n`;
+    if (t.startsWith('AT+NAME=')) {
+      this.deviceName = raw.slice(8).trim() || this.deviceName;
+      return 'OK\r\n';
+    }
     if (t.startsWith('AT+NAME')) return 'OK\r\n';
+    if (t === 'AT+ROLE?') return `+ROLE:${this.role}\r\nOK\r\n`;
+    if (t.startsWith('AT+ROLE=')) {
+      this.role = Number(raw.slice(8)) === 1 ? 1 : 0;
+      return 'OK\r\n';
+    }
+    if (t === 'AT+ADDR?') return '+ADDR:98D3:31:FB2A10\r\nOK\r\n';
+    if (t === 'AT+STATE?') return `+STATE:${paired ? 'CONNECTED' : 'INITIALIZED'}\r\nOK\r\n`;
     if (t.startsWith('AT+PSWD')) return 'OK\r\n';
-    if (t.startsWith('AT+UART')) return 'OK\r\n';
-    if (t.startsWith('AT+VERSION')) return '+VERSION:HC05-v1\r\nOK\r\n';
-    if (t.length === 0) return '';
-    return 'ERROR\r\n';
+    if (t === 'AT+UART?') return `+UART:${this.baud},0,0\r\nOK\r\n`;
+    if (t.startsWith('AT+UART=')) {
+      const b = parseInt(raw.slice(8), 10);
+      if (Number.isFinite(b) && b > 0) this.baud = b;
+      return 'OK\r\n';
+    }
+    if (t.startsWith('AT+VERSION')) return '+VERSION:2.0-20100601\r\nOK\r\n';
+    if (t.startsWith('AT+')) return 'ERROR:(0)\r\n';
+    // Paired SPP transparent data bridge: acknowledge framed BT message cleanly
+    return paired ? `[BT-ACK] ${raw}\r\n` : '';
   }
   visual(): ComponentRuntimeVisual {
-    return { partId: this.part.id, textOverlay: 'HC-05' };
+    const paired = boolAttr(this.attrs(), 'paired', true);
+    return { partId: this.part.id, textOverlay: paired ? `HC-05 LINK` : 'HC-05 IDLE' };
+  }
+}
+
+class Hm10BleModel extends BaseUartModule {
+  private deviceName = 'SILICORE-BLE';
+  get kind(): string {
+    return 'ble-hm10';
+  }
+  receive(text: string, _ctx: UartDeviceContext): string {
+    const raw = text.trim();
+    if (!raw) return '';
+    const t = raw.toUpperCase();
+    if (t === 'AT') return 'OK';
+    if (t === 'AT+VERS?') return 'HMSoft V540';
+    if (t === 'AT+NAME?') return `OK+NAME:${this.deviceName}`;
+    if (t.startsWith('AT+NAME')) {
+      this.deviceName = raw.slice(7).trim() || this.deviceName;
+      return `OK+Set:${this.deviceName}`;
+    }
+    if (t === 'AT+ADDR?') return 'OK+ADDR:D43639A1B2C3';
+    if (t === 'AT+UUID?') return 'OK+Get:0xFFE0';
+    if (t === 'AT+CHAR?') return 'OK+Get:0xFFE1';
+    if (t === 'AT+ROLE?') return 'OK+Get:0';
+    if (t.startsWith('AT+')) return 'OK';
+    return `[BLE-ACK] ${raw}\r\n`;
+  }
+  visual(): ComponentRuntimeVisual {
+    return { partId: this.part.id, textOverlay: 'HM-10 BLE' };
   }
 }
 
@@ -186,6 +240,7 @@ class GenericUartModule extends BaseUartModule {
 export function classifyUartModule(type: string): string | null {
   const t = type.toLowerCase();
   if (t.includes('gps') || t.includes('neo6') || t.includes('neo-6')) return 'gps-neo6m';
+  if (t.includes('hm10') || t.includes('hm-10') || t.includes('ble-')) return 'ble-hm10';
   if (t.includes('hc05') || t.includes('hc-05') || t.includes('bluetooth')) return 'hc05-bluetooth';
   if (t.includes('sim800') || t.includes('gsm')) return 'sim800l';
   if (t.includes('uart') || t.includes('serial')) return 'generic-uart';
@@ -198,6 +253,8 @@ function createModel(kind: string, part: PlacedComponent, env: BusEnvironment): 
       return new GpsNeo6mModel(part, env);
     case 'hc05-bluetooth':
       return new Hc05Model(part, env);
+    case 'ble-hm10':
+      return new Hm10BleModel(part, env);
     case 'sim800l':
       return new Sim800lModel(part, env);
     default:
@@ -321,7 +378,7 @@ export class UartBusRouter {
         }
       }
       if (!connected) continue;
-      if (!mod.reachable) continue;
+      if (!isPowered(this.env, mod.partId)) continue;
       const ctx = this.context();
       const response = mod.receive(text, ctx);
       if (response.length > 0) {
@@ -335,7 +392,7 @@ export class UartBusRouter {
           endNs: now + response.length * 1000,
           text: response,
           dir: 'rx',
-          baud: 9600,
+          baud,
         });
       }
     }
@@ -345,7 +402,7 @@ export class UartBusRouter {
   tick(nowNs: number, _dtNs: number): void {
     for (const mod of this.modules) {
       if (!(mod instanceof GpsNeo6mModel)) continue;
-      if (!mod.reachable) continue;
+      if (!isPowered(this.env, mod.partId)) continue;
       const last = this.lastGpsEmitNs.get(mod.partId) ?? 0;
       // emit every ~1s
       if (nowNs - last < 1e9) continue;

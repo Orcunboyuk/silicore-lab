@@ -104,7 +104,7 @@ export interface DecodedProtocolFrame {
 
 export interface VirtualPacketEvent {
   id: string;
-  medium: 'lora' | 'can' | 'rs485' | 'espnow' | 'mqtt' | 'http' | 'uart';
+  medium: 'lora' | 'can' | 'rs485' | 'espnow' | 'mqtt' | 'http' | 'wifi' | 'bluetooth' | 'ble' | 'uart';
   sourcePartId: string;
   targetPartId?: string;
   timestampNs: number;

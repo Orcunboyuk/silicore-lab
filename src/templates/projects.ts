@@ -1573,6 +1573,398 @@ void loop() {
       expectedEn: '[esp1] [ESP1] ESP-NOW TX + MQTT PUB lab/telemetry -> seq=1,temp=24.8,ok',
     },
   },
+
+  {
+    id: 'esp32-wifi-http-iot',
+    titleTr: 'ESP32 Wi-Fi + HTTP REST IoT',
+    titleEn: 'ESP32 Wi-Fi + HTTP REST IoT',
+    categoryTr: 'IoT',
+    categoryEn: 'IoT',
+    difficulty: 'intermediate',
+    descriptionTr: 'ESP32 Wi-Fi tarama, DHCP bağlantı, HTTPClient GET/POST, WebServer ve OLED durum ekranı.',
+    descriptionEn: 'ESP32 Wi-Fi scan, DHCP join, HTTPClient GET/POST, WebServer, and OLED status display.',
+    mcuType: 'esp32-devkit',
+    language: 'cpp',
+    parts: [
+      { id: 'esp', type: 'esp32-devkit', x: 0, y: 0, rotation: 0, attrs: {} },
+      { id: 'dht', type: 'dht22', x: 460, y: 30, rotation: 0, attrs: { temperature: 24.5, humidity: 48 } },
+      { id: 'oled', type: 'oled-ssd1306', x: 460, y: 220, rotation: 0, attrs: {} },
+      { id: 'r1', type: 'resistor', x: 460, y: 400, rotation: 0, attrs: { resistance: 220 } },
+      { id: 'led', type: 'led', x: 610, y: 390, rotation: 0, attrs: { color: 'green' } },
+    ],
+    wires: [
+      W('w1', 'esp', '3V3', 'dht', 'VCC', '#e74c3c'),
+      W('w2', 'dht', 'GND', 'esp', 'GND1', '#64748b'),
+      W('w3', 'esp', 'GPIO4', 'dht', 'DATA', '#3498db'),
+      W('w4', 'esp', '3V3', 'oled', 'VCC', '#e74c3c'),
+      W('w5', 'oled', 'GND', 'esp', 'GND1', '#64748b'),
+      W('w6', 'esp', 'GPIO21', 'oled', 'SDA', '#9b59b6'),
+      W('w7', 'esp', 'GPIO22', 'oled', 'SCL', '#9b59b6'),
+      W('w8', 'esp', 'GPIO2', 'r1', 'P1', '#2ecc71'),
+      W('w9', 'r1', 'P2', 'led', 'A', '#2ecc71'),
+      W('w10', 'led', 'K', 'esp', 'GND2', '#64748b'),
+    ],
+    files: [
+      {
+        name: 'main.cpp',
+        language: 'cpp',
+        content: `#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include <DHT.h>
+#include <Adafruit_SSD1306.h>
+
+DHT dht(4, DHT22);
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+WebServer server(80);
+HTTPClient http;
+
+void runScan() {
+  int n = WiFi.scanNetworks();
+  Serial.print("[WIFI] Scan found "); Serial.print(n); Serial.println(" APs:");
+  for (int i = 0; i < n; i++) {
+    Serial.print("  #"); Serial.print(i + 1);
+    Serial.print(" "); Serial.print(WiFi.SSID(i));
+    Serial.print(" RSSI="); Serial.print(WiFi.RSSI(i)); Serial.println("dBm");
+  }
+}
+
+void runHttpGet() {
+  http.begin("http://lab.local/api/weather");
+  int code = http.GET();
+  Serial.print("[HTTP] GET /api/weather code="); Serial.print(code);
+  Serial.print(" body="); Serial.println(http.getString());
+  http.end();
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(2, OUTPUT);
+  Wire.begin(21, 22);
+  dht.begin();
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  WiFi.mode(WIFI_STA);
+  runScan();
+  WiFi.begin("SILICORE-LAB-2.4G", "lab12345");
+  if (WiFi.status() == WL_CONNECTED) {
+    digitalWrite(2, HIGH);
+    Serial.print("[WIFI] Connected IP="); Serial.print(WiFi.localIP());
+    Serial.print(" RSSI="); Serial.print(WiFi.RSSI()); Serial.println("dBm");
+  }
+  server.begin();
+  runHttpGet();
+}
+
+void loop() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();
+    cmd.toUpperCase();
+    if (cmd == "SCAN") runScan();
+    else if (cmd == "GET") runHttpGet();
+    else if (cmd == "POST") {
+      http.begin("http://lab.local/api/echo");
+      int code = http.POST("temp=24.5,node=esp32");
+      Serial.print("[HTTP] POST /api/echo code="); Serial.print(code);
+      Serial.print(" body="); Serial.println(http.getString());
+      http.end();
+    } else if (cmd == "STATUS") {
+      Serial.print("[WIFI] IP="); Serial.print(WiFi.localIP());
+      Serial.print(" MAC="); Serial.print(WiFi.macAddress());
+      Serial.print(" RSSI="); Serial.println(WiFi.RSSI());
+    }
+  }
+  static unsigned long lastPost = 0;
+  if (millis() - lastPost >= 500) {
+    lastPost = millis();
+    float t = dht.readTemperature();
+    float h = dht.readHumidity();
+    char payload[48];
+    sprintf(payload, "temp=%.1f,hum=%.1f", t, h);
+    http.begin("http://lab.local/api/echo");
+    int code = http.POST(payload);
+    http.end();
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.print("IP:"); display.println(WiFi.localIP());
+    display.print("T:"); display.print(t, 1); display.print("C H:"); display.print(h, 0); display.println("%");
+    display.print("HTTP:"); display.println(code);
+    display.display();
+    Serial.print("[IOT] POST "); Serial.print(payload);
+    Serial.print(" -> HTTP "); Serial.println(code);
+  }
+  delay(40);
+}
+`,
+      },
+    ],
+    highlights: ['Wi-Fi', 'HTTP REST', 'WebServer', 'OLED'],
+    guide: {
+      summaryTr: 'ESP32 DevKit, çevredeki Wi-Fi ağlarını tarar, sanal SILICORE-LAB-2.4G ağına bağlanır, OLED ekranda IP/sıcaklık gösterir ve HTTPClient ile REST GET/POST telemetrisi gönderir.',
+      summaryEn: 'ESP32 DevKit scans virtual Wi-Fi access points, joins SILICORE-LAB-2.4G via DHCP, renders IP & sensor telemetry on OLED, and exchanges REST GET/POST packets over HTTPClient.',
+      howToTestTr: [
+        'Başlat’a basın: Seri Monitör’de Wi-Fi tarama sonuçlarını, alınan IP adresini ve HTTP 200 yanıtlarını görün.',
+        'I2C/Bus sekmesinden WIFI ve HTTP filtreleriyle canlı ağ paketlerini inceleyin.',
+        'Aşağıdaki SCAN, GET, POST veya STATUS komutlarına tıklayarak ESP32 ile etkileşime geçin.',
+      ],
+      howToTestEn: [
+        'Press Run to inspect Wi-Fi AP scan results, DHCP IP assignment, and HTTP 200 REST responses in Serial Monitor.',
+        'Open the I2C/Bus tab and filter by WIFI / HTTP to trace wireless network traffic.',
+        'Click SCAN, GET, POST, or STATUS below to trigger live Wi-Fi/HTTP operations.',
+      ],
+      expectedTr: '[WIFI] Connected IP=192.168.1.100 RSSI=-46dBm | [HTTP] GET /api/weather code=200',
+      expectedEn: '[WIFI] Connected IP=192.168.1.100 RSSI=-46dBm | [HTTP] GET /api/weather code=200',
+      serialCommands: [
+        { cmd: 'SCAN', labelTr: 'Wi-Fi Tara (SCAN)', labelEn: 'Scan APs (SCAN)' },
+        { cmd: 'GET', labelTr: 'HTTP GET /weather', labelEn: 'HTTP GET /weather' },
+        { cmd: 'POST', labelTr: 'HTTP POST /echo', labelEn: 'HTTP POST /echo' },
+        { cmd: 'STATUS', labelTr: 'Ağ Durumu (STATUS)', labelEn: 'Net Status (STATUS)' },
+      ],
+    },
+  },
+
+  {
+    id: 'esp32-bluetooth-audio-synth',
+    titleTr: 'ESP32 Bluetooth + BLE + Ses Sentezleyici',
+    titleEn: 'ESP32 Bluetooth + BLE + Audio Synth',
+    categoryTr: 'Haberleşme',
+    categoryEn: 'Communication',
+    difficulty: 'intermediate',
+    descriptionTr: 'ESP32 BluetoothSerial + BLE GATT Notify + 8Ω Hoparlör + Piezo Buzzer gerçek ses sentezi.',
+    descriptionEn: 'ESP32 BluetoothSerial + BLE GATT Notify + 8Ω Speaker + Piezo Buzzer real Web Audio synth.',
+    mcuType: 'esp32-devkit',
+    language: 'cpp',
+    parts: [
+      { id: 'esp', type: 'esp32-devkit', x: 0, y: 0, rotation: 0, attrs: {} },
+      { id: 'spk', type: 'speaker-8ohm', x: 460, y: 40, rotation: 0, attrs: {} },
+      { id: 'buzz', type: 'buzzer-piezo', x: 460, y: 200, rotation: 0, attrs: {} },
+      { id: 'oled', type: 'oled-ssd1306', x: 460, y: 340, rotation: 0, attrs: {} },
+    ],
+    wires: [
+      W('w1', 'esp', 'GPIO25', 'spk', '+', '#38bdf8'),
+      W('w2', 'spk', '-', 'esp', 'GND1', '#64748b'),
+      W('w3', 'esp', '3V3', 'buzz', 'VCC', '#e74c3c'),
+      W('w4', 'buzz', 'GND', 'esp', 'GND2', '#64748b'),
+      W('w5', 'esp', 'GPIO26', 'buzz', 'SIG', '#f39c12'),
+      W('w6', 'esp', '3V3', 'oled', 'VCC', '#e74c3c'),
+      W('w7', 'oled', 'GND', 'esp', 'GND1', '#64748b'),
+      W('w8', 'esp', 'GPIO21', 'oled', 'SDA', '#9b59b6'),
+      W('w9', 'esp', 'GPIO22', 'oled', 'SCL', '#9b59b6'),
+    ],
+    files: [
+      {
+        name: 'main.cpp',
+        language: 'cpp',
+        content: `#include <BluetoothSerial.h>
+#include <BLEDevice.h>
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+
+#define SPK_PIN 25
+#define BUZZ_PIN 26
+
+BluetoothSerial SerialBT;
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+int notes[] = { 262, 330, 392, 523 };
+int noteIdx = 0;
+
+void playChime() {
+  int f = notes[noteIdx % 4];
+  noteIdx++;
+  tone(SPK_PIN, f, 160);
+  Serial.print("[AUDIO] Speaker tone="); Serial.print(f); Serial.println("Hz (160ms)");
+  SerialBT.print("NOTE="); SerialBT.println(f);
+}
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(21, 22);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  SerialBT.begin("SILICORE-AUDIO");
+  BLEDevice::init("SILICORE-BLE");
+  auto srv = BLEDevice::createServer();
+  auto svc = srv.createService("180A");
+  auto ch = svc.createCharacteristic("2A37", BLECharacteristic::PROPERTY_NOTIFY);
+  ch.setValue("AUDIO_READY");
+  ch.notify();
+  BLEDevice::startAdvertising();
+  Serial.println("[BT+BLE] SILICORE-AUDIO & BLE GATT Ready (cmds: PLAY, BEEP, BLE, STATUS)");
+  playChime();
+}
+
+void loop() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();
+    cmd.toUpperCase();
+    if (cmd == "PLAY") {
+      playChime();
+    } else if (cmd == "BEEP") {
+      tone(BUZZ_PIN, 2200, 120);
+      Serial.println("[AUDIO] Piezo beep=2200Hz (120ms)");
+    } else if (cmd == "BLE") {
+      auto srv = BLEDevice::createServer();
+      auto svc = srv.createService("180A");
+      auto ch = svc.createCharacteristic("2A37", BLECharacteristic::PROPERTY_NOTIFY);
+      ch.setValue("PING_BLE_OK");
+      ch.notify();
+      Serial.println("[BLE] GATT Notify sent: PING_BLE_OK");
+    } else if (cmd == "STATUS") {
+      Serial.print("[BT+BLE] client="); Serial.print(SerialBT.hasClient() ? "CONNECTED" : "IDLE");
+      Serial.print(" notes_played="); Serial.println(noteIdx);
+    }
+  }
+  static unsigned long lastBeat = 0;
+  if (millis() - lastBeat >= 600) {
+    lastBeat = millis();
+    int f = notes[noteIdx % 4];
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("BT:SILICORE-AUDIO");
+    display.print("NOTE:"); display.print(f); display.println("Hz");
+    display.display();
+    SerialBT.print("HB:"); SerialBT.println(noteIdx);
+  }
+  delay(35);
+}
+`,
+      },
+    ],
+    highlights: ['Bluetooth SPP', 'BLE GATT', 'Web Audio', 'Speaker'],
+    guide: {
+      summaryTr: 'ESP32 üzerinde klasik Bluetooth SPP (BluetoothSerial), BLE GATT bildirimleri (BLEDevice) ve 8Ω dinamik hoparlör + piezo buzzer ile süreli tone(pin, freq, ms) gerçek Web Audio ses sentezi çalıştırır.',
+      summaryEn: 'Combines ESP32 Bluetooth Classic (BluetoothSerial), BLE GATT notifications (BLEDevice), and timed tone(pin, freq, ms) Web Audio synthesis across an 8Ω dynamic speaker and piezo buzzer.',
+      howToTestTr: [
+        'Üst çubuktan ses ikonunu açın (unmute) ve Başlat’a basın: hoparlörden nota sesi ve dalga halkaları üretilir.',
+        'I2C/Bus sekmesinden BLUETOOTH ve BLE filtreleriyle kablosuz paketleri izleyin.',
+        'Aşağıdaki PLAY, BEEP, BLE veya STATUS komutlarını göndererek canlı tepki alın.',
+      ],
+      howToTestEn: [
+        'Unmute audio in the TopBar Settings and press Run to hear real Web Audio tones with speaker wave animation.',
+        'Filter the I2C/Bus panel by BLUETOOTH and BLE to inspect live SPP and GATT notify packets.',
+        'Send PLAY, BEEP, BLE, or STATUS below to trigger notes, piezo alerts, and BLE notifications.',
+      ],
+      expectedTr: '[BT+BLE] SILICORE-AUDIO & BLE GATT Ready | [AUDIO] Speaker tone=262Hz (160ms)',
+      expectedEn: '[BT+BLE] SILICORE-AUDIO & BLE GATT Ready | [AUDIO] Speaker tone=262Hz (160ms)',
+      serialCommands: [
+        { cmd: 'PLAY', labelTr: 'Sonraki Nota (PLAY)', labelEn: 'Play Note (PLAY)' },
+        { cmd: 'BEEP', labelTr: 'Piezo Bip (BEEP)', labelEn: 'Piezo Beep (BEEP)' },
+        { cmd: 'BLE', labelTr: 'BLE Bildirim (BLE)', labelEn: 'BLE Notify (BLE)' },
+        { cmd: 'STATUS', labelTr: 'Durum (STATUS)', labelEn: 'Status (STATUS)' },
+      ],
+    },
+  },
+
+  {
+    id: 'uno-hc05-solar-battery-lab',
+    titleTr: 'Solar + 18650 Pil + HC-05 Bluetooth Lab',
+    titleEn: 'Solar + 18650 Battery + HC-05 BT Lab',
+    categoryTr: 'Güç & RF',
+    categoryEn: 'Power & RF',
+    difficulty: 'intermediate',
+    descriptionTr: '6V Solar Panel + TP4056 Şarj + 18650 Li-ion Pil SoC + INA219 + HC-05 Bluetooth.',
+    descriptionEn: '6V Solar PV + TP4056 Charger + 18650 Li-ion Battery SoC + INA219 + HC-05 Bluetooth.',
+    mcuType: 'arduino-uno',
+    language: 'cpp',
+    parts: [
+      { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
+      { id: 'pv', type: 'solar-panel-6v', x: 720, y: 0, rotation: 0, attrs: { irradianceWm2: 850 } },
+      { id: 'chg', type: 'tp4056-charger', x: 920, y: 10, rotation: 0, attrs: {} },
+      { id: 'rchg', type: 'resistor', x: 1100, y: 20, rotation: 0, attrs: { resistance: 10 } },
+      { id: 'bat', type: 'battery-18650', x: 1240, y: 0, rotation: 0, attrs: { socPct: 85, capacityMah: 2600 } },
+      { id: 'ina', type: 'ina219', x: 720, y: 180, rotation: 0, attrs: { busVoltage: 4.1, currentA: 0.18 } },
+      { id: 'hc05', type: 'hc05-bluetooth', x: 720, y: 350, rotation: 0, attrs: { paired: true } },
+    ],
+    wires: [
+      W('w1', 'pv', '+', 'chg', 'IN+', '#f59e0b'),
+      W('w2', 'pv', '-', 'chg', 'IN-', '#64748b'),
+      W('w3', 'chg', 'B+', 'rchg', 'P1', '#e74c3c'),
+      W('w4', 'rchg', 'P2', 'bat', '+', '#e74c3c'),
+      W('w5', 'chg', 'B-', 'bat', '-', '#64748b'),
+      W('w6', 'bat', '-', 'uno', 'GND1', '#64748b'),
+      W('w7', 'bat', '+', 'uno', 'A0', '#f39c12'),
+      W('w8', 'uno', '5V', 'ina', 'VCC', '#e74c3c'),
+      W('w9', 'ina', 'GND', 'uno', 'GND2', '#64748b'),
+      W('w10', 'uno', 'A4', 'ina', 'SDA', '#9b59b6'),
+      W('w11', 'uno', 'A5', 'ina', 'SCL', '#9b59b6'),
+      W('w12', 'uno', '5V', 'hc05', 'VCC', '#e74c3c'),
+      W('w13', 'hc05', 'GND', 'uno', 'GND2', '#64748b'),
+      W('w14', 'uno', 'D1', 'hc05', 'RXD', '#3498db'),
+      W('w15', 'hc05', 'TXD', 'uno', 'D0', '#3498db'),
+      W('w16', 'chg', 'IN-', 'uno', 'GND1', '#64748b'),
+    ],
+    files: [
+      {
+        name: 'sketch.ino',
+        language: 'cpp',
+        content: `#include <Wire.h>
+#include <Adafruit_INA219.h>
+
+Adafruit_INA219 ina;
+
+void setup() {
+  Serial.begin(9600);
+  Wire.begin();
+  ina.begin();
+  Serial.println("[SOLAR-LAB] PV 6V + TP4056 + 18650 Li-ion + HC-05 Ready (cmds: BAT, AT, STATUS)");
+}
+
+void loop() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();
+    cmd.toUpperCase();
+    if (cmd == "BAT" || cmd == "STATUS") {
+      float vCell = analogRead(A0) * (5.0 / 1023.0);
+      int socEst = constrain(map((int)(vCell * 100), 300, 420, 0, 100), 0, 100);
+      Serial.print("[BAT] cell_V="); Serial.print(vCell, 2);
+      Serial.print("V est_SoC="); Serial.print(socEst);
+      Serial.print("% ina_V="); Serial.print(ina.getBusVoltage_V(), 2);
+      Serial.print("V ina_mA="); Serial.println(ina.getCurrent_mA(), 1);
+    } else if (cmd == "AT") {
+      Serial.println("AT");
+    }
+  }
+  static unsigned long lastReport = 0;
+  if (millis() - lastReport >= 400) {
+    lastReport = millis();
+    float vCell = analogRead(A0) * (5.0 / 1023.0);
+    float busV = ina.getBusVoltage_V();
+    float currMa = ina.getCurrent_mA();
+    Serial.print("[SOLAR] cell_V="); Serial.print(vCell, 2);
+    Serial.print("V bus_V="); Serial.print(busV, 2);
+    Serial.print("V curr_mA="); Serial.println(currMa, 1);
+  }
+  delay(40);
+}
+`,
+      },
+    ],
+    highlights: ['Solar PV', '18650 Li-ion', 'TP4056', 'HC-05 BT'],
+    guide: {
+      summaryTr: '6V monokristal güneş paneli, TP4056 1A Li-ion şarj modülü, gerçek deşarj eğrili 18650 pil, TI INA219 güç sensörü ve HC-05 Bluetooth modülünü tek bir enerji laboratuvarında birleştirir.',
+      summaryEn: 'Combines a 6V solar panel, TP4056 1A Li-ion charger, realistic OCV-curve 18650 battery, TI INA219 power monitor, and HC-05 Bluetooth module in a live renewable-energy test bench.',
+      howToTestTr: [
+        'Başlat’a basın: Seri Monitör’de 18650 hücre gerilimini (A0 ADC) ve INA219 güç verilerini izleyin.',
+        '18650 pile tıklayıp Şarj Durumu (SoC %) sürgüsünü %100 -> %10 aralığında kaydırarak gerçek Li-ion OCV düşüşünü gözlemleyin.',
+        'Güneş paneline tıklayıp Işınım (W/m²) değerini 0 yapın: TP4056 CHRG durumunun BAT OUT moduna geçtiğini görün.',
+        'Aşağıdaki BAT veya STATUS komutlarıyla anlık pil raporu alın.',
+      ],
+      howToTestEn: [
+        'Press Run to monitor live 18650 cell voltage on A0 ADC and INA219 power readings in Serial Monitor.',
+        'Click the 18650 cell and sweep State of Charge (SoC %) from 100% down to 10% to observe the real Li-ion OCV curve.',
+        'Click the Solar Panel and drop Irradiance to 0 W/m² to see TP4056 switch from CHRG 4.2V to BAT OUT.',
+        'Click BAT or STATUS below for an instant telemetry report.',
+      ],
+      expectedTr: '[SOLAR] cell_V=4.05V bus_V=4.10V curr_mA=180.0',
+      expectedEn: '[SOLAR] cell_V=4.05V bus_V=4.10V curr_mA=180.0',
+      serialCommands: [
+        { cmd: 'BAT', labelTr: 'Pil & SoC Raporu (BAT)', labelEn: 'Battery Report (BAT)' },
+        { cmd: 'STATUS', labelTr: 'Sistem Durumu (STATUS)', labelEn: 'System Status (STATUS)' },
+      ],
+    },
+  },
 ];
 
 export default PROJECT_TEMPLATES;
