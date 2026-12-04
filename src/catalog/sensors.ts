@@ -144,6 +144,19 @@ export const SENSORS: ComponentDefinition[] = [
     { key: 'position', labelTr: 'Pozisyon', labelEn: 'Position', kind: 'slider', min: 0, max: 100, step: 1, defaultValue: 0 },
     { key: 'pressed', labelTr: 'Basılı', labelEn: 'Pressed', kind: 'toggle', defaultValue: false },
   ], ['input', 'encoder'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 10 }),
+
+  mk('sht31-temp-hum', 'Sensirion SHT31-D Temp/Humidity (I2C)', 'SHT31-D', 'sensor', 120, 80, [
+    pin('VCC','VCC',20,0,'power'), pin('GND','GND',45,0,'gnd'), pin('SCL','SCL',75,0,'i2c_scl'), pin('SDA','SDA',100,0,'i2c_sda'), pin('ADR','ADR',20,80,'gpio'), pin('ALR','ALR',100,80,'gpio'),
+  ], [
+    { key: 'temperature', labelTr: 'Sıcaklık', labelEn: 'Temperature', kind: 'slider', min: -40, max: 125, step: 0.1, unit: '°C', defaultValue: 24.5 },
+    { key: 'humidity', labelTr: 'Nem', labelEn: 'Humidity', kind: 'slider', min: 0, max: 100, step: 0.5, unit: '%', defaultValue: 48 },
+  ], ['sensor', 'i2c', 'temperature', 'humidity', 'sht31'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.6, i2cDefaultAddr: 0x44 }),
+
+  mk('water-level-sensor', 'HW-038 Water Level Sensor', 'Water Level', 'sensor', 120, 90, [
+    pin('VCC','VCC',20,0,'power'), pin('GND','GND',60,0,'gnd'), pin('SIG','SIG',100,0,'analog'),
+  ], [
+    { key: 'levelPct', labelTr: 'Su Seviyesi', labelEn: 'Water Level', kind: 'slider', min: 0, max: 100, step: 1, unit: '%', defaultValue: 35 },
+  ], ['sensor', 'analog', 'water', 'level'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 20 }),
 ];
 
 const SENSOR_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {
@@ -151,6 +164,7 @@ const SENSOR_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {
   bme280: { vendor: 'Bosch', partNumber: 'BME280', datasheetUrl: 'https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf', noteTr: 'Sıcaklık, nem ve basınç sensörü.', noteEn: 'Temperature, humidity and pressure sensor.' },
   mpu6050: { vendor: 'TDK InvenSense', partNumber: 'MPU-6050', datasheetUrl: 'https://invensense.tdk.com/products/motion-tracking/6-axis/mpu-6050/', noteTr: '6 eksenli IMU.', noteEn: '6-axis IMU.' },
   hcsr04: { vendor: 'Elecfreaks', partNumber: 'HC-SR04', datasheetUrl: 'https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf', noteTr: 'Ultrasonik mesafe sensörü.', noteEn: 'Ultrasonic distance sensor.' },
+  'sht31-temp-hum': { vendor: 'Sensirion', partNumber: 'SHT31-DIS-B', datasheetUrl: 'https://sensirion.com/products/catalog/SHT31-DIS-B/', noteTr: '±0.2°C hassasiyetli I2C sıcaklık/nem sensörü.', noteEn: '±0.2°C precision I2C temp/humidity sensor.' },
 };
 for (const c of SENSORS) {
   const s = SENSOR_SPONSORS[c.type];

@@ -278,6 +278,103 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
     pin('D','D', 30, 50, 'passive'),
     pin('S','S', 50, 10, 'passive'),
   ], [], ['passive', 'mosfet', 'pmos'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0 }),
+
+  // Power Regulation & Protection
+  mk('reg-lm7805', 'TI LM7805T 5V Linear Regulator', 'LM7805', 'power', 80, 80, [
+    pin('IN','IN', 20, 80, 'power'),
+    pin('GND','GND', 40, 80, 'gnd'),
+    pin('OUT','OUT', 60, 80, 'power'),
+  ], [], ['power', 'regulator', '7805', '5v'], { nominalVoltage: 5, maxVoltage: 35, typicalCurrentMa: 5 }),
+
+  mk('reg-ams1117-33', 'AMS1117-3.3 LDO Regulator', 'AMS1117-3.3', 'power', 80, 70, [
+    pin('GND','GND', 20, 70, 'gnd'),
+    pin('OUT','OUT', 40, 70, 'power'),
+    pin('IN','IN', 60, 70, 'power'),
+  ], [], ['power', 'regulator', 'ldo', '3v3'], { nominalVoltage: 3.3, maxVoltage: 15, typicalCurrentMa: 5 }),
+
+  mk('buck-lm2596', 'TI LM2596S DC-DC Buck Converter', 'LM2596 Buck', 'power', 140, 80, [
+    pin('IN+','IN+', 0, 20, 'power'),
+    pin('IN-','IN-', 0, 60, 'gnd'),
+    pin('OUT+','OUT+', 140, 20, 'power'),
+    pin('OUT-','OUT-', 140, 60, 'gnd'),
+  ], [
+    { key: 'vout', labelTr: 'Çıkış Gerilimi', labelEn: 'Output Voltage', kind: 'slider', min: 1.5, max: 24, step: 0.1, unit: 'V', defaultValue: 5.0 },
+  ], ['power', 'buck', 'dcdc', 'lm2596'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 10 }),
+
+  mk('diode-1n5819', '1N5819 Schottky Diode (40V 1A)', '1N5819', 'passive', 80, 40, [
+    pin('A','A', 0, 20, 'passive'),
+    pin('K','K', 80, 20, 'passive'),
+  ], [], ['passive', 'diode', 'schottky'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 0 }),
+
+  mk('diode-zener-5v1', '1N4733A 5.1V Zener Diode', '5.1V Zener', 'passive', 80, 40, [
+    pin('A','A', 0, 20, 'passive'),
+    pin('K','K', 80, 20, 'passive'),
+  ], [
+    { key: 'vz', labelTr: 'Zener Gerilimi (Vz)', labelEn: 'Zener Voltage (Vz)', kind: 'slider', min: 2.4, max: 15, step: 0.1, unit: 'V', defaultValue: 5.1 },
+  ], ['passive', 'diode', 'zener', 'clamp'], { nominalVoltage: 5.1, maxVoltage: 15, typicalCurrentMa: 0 }),
+
+  mk('fuse-500ma', '500mA Glass Cartridge Fuse', 'Fuse 500mA', 'power', 80, 40, [
+    pin('P1','P1', 0, 20, 'passive'),
+    pin('P2','P2', 80, 20, 'passive'),
+  ], [
+    { key: 'ratingMa', labelTr: 'Akım Limiti', labelEn: 'Fuse Rating', kind: 'slider', min: 50, max: 5000, step: 50, unit: 'mA', defaultValue: 500 },
+  ], ['power', 'protection', 'fuse'], { nominalVoltage: 5, maxVoltage: 250, typicalCurrentMa: 0 }),
+
+  mk('inductor-100uh', '100uH Power Inductor', '100uH L', 'passive', 80, 40, [
+    pin('P1','P1', 0, 20, 'passive'),
+    pin('P2','P2', 80, 20, 'passive'),
+  ], [
+    { key: 'inductanceUh', labelTr: 'Endüktans', labelEn: 'Inductance', kind: 'slider', min: 1, max: 10000, step: 1, unit: 'uH', defaultValue: 100 },
+  ], ['passive', 'inductor', 'coil'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
+
+  // Logic & Analog ICs
+  mk('ic-74hc00', 'TI SN74HC00N Quad NAND', '74HC00', 'logic', 120, 140, [
+    pin('1A','1A', 0, 20, 'gpio'), pin('1B','1B', 0, 40, 'gpio'), pin('1Y','1Y', 0, 60, 'gpio'),
+    pin('2A','2A', 0, 80, 'gpio'), pin('2B','2B', 0, 100, 'gpio'), pin('2Y','2Y', 0, 120, 'gpio'), pin('GND','GND', 0, 140, 'gnd'),
+    pin('3Y','3Y', 120, 20, 'gpio'), pin('3A','3A', 120, 40, 'gpio'), pin('3B','3B', 120, 60, 'gpio'),
+    pin('4Y','4Y', 120, 80, 'gpio'), pin('4A','4A', 120, 100, 'gpio'), pin('4B','4B', 120, 120, 'gpio'), pin('VCC','VCC', 120, 140, 'power'),
+  ], [], ['logic', 'gate', 'nand', '74hc'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 4 }),
+
+  mk('ic-74hc32', 'TI SN74HC32N Quad OR', '74HC32', 'logic', 120, 140, [
+    pin('1A','1A', 0, 20, 'gpio'), pin('1B','1B', 0, 40, 'gpio'), pin('1Y','1Y', 0, 60, 'gpio'),
+    pin('2A','2A', 0, 80, 'gpio'), pin('2B','2B', 0, 100, 'gpio'), pin('2Y','2Y', 0, 120, 'gpio'), pin('GND','GND', 0, 140, 'gnd'),
+    pin('3Y','3Y', 120, 20, 'gpio'), pin('3A','3A', 120, 40, 'gpio'), pin('3B','3B', 120, 60, 'gpio'),
+    pin('4Y','4Y', 120, 80, 'gpio'), pin('4A','4A', 120, 100, 'gpio'), pin('4B','4B', 120, 120, 'gpio'), pin('VCC','VCC', 120, 140, 'power'),
+  ], [], ['logic', 'gate', 'or', '74hc'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 4 }),
+
+  mk('ic-74hc86', 'TI SN74HC86N Quad XOR', '74HC86', 'logic', 120, 140, [
+    pin('1A','1A', 0, 20, 'gpio'), pin('1B','1B', 0, 40, 'gpio'), pin('1Y','1Y', 0, 60, 'gpio'),
+    pin('2A','2A', 0, 80, 'gpio'), pin('2B','2B', 0, 100, 'gpio'), pin('2Y','2Y', 0, 120, 'gpio'), pin('GND','GND', 0, 140, 'gnd'),
+    pin('3Y','3Y', 120, 20, 'gpio'), pin('3A','3A', 120, 40, 'gpio'), pin('3B','3B', 120, 60, 'gpio'),
+    pin('4Y','4Y', 120, 80, 'gpio'), pin('4A','4A', 120, 100, 'gpio'), pin('4B','4B', 120, 120, 'gpio'), pin('VCC','VCC', 120, 140, 'power'),
+  ], [], ['logic', 'gate', 'xor', '74hc'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 4 }),
+
+  mk('ic-74hc165', 'TI SN74HC165N 8-bit PISO Shift Reg', '74HC165', 'logic', 120, 160, [
+    pin('VCC','VCC', 0, 20, 'power'), pin('GND','GND', 0, 40, 'gnd'), pin('SH_LD','SH_LD', 0, 60, 'gpio'),
+    pin('CLK','CLK', 0, 80, 'gpio'), pin('CLK_INH','CLK_INH', 0, 100, 'gpio'), pin('SER','SER', 0, 120, 'gpio'), pin('QH','QH', 0, 140, 'gpio'),
+    ...Array.from({ length: 8 }, (_, i) => pin(`D${i}`, `D${i}`, 120, 20 + i * 18, 'gpio')),
+  ], [], ['logic', 'shift', 'piso', '74hc'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 8 }),
+
+  mk('opamp-lm358', 'TI LM358N Dual Op-Amp', 'LM358N', 'logic', 100, 100, [
+    pin('OUT1','OUT1', 0, 20, 'analog'), pin('IN1-','IN1-', 0, 40, 'analog'), pin('IN1+','IN1+', 0, 60, 'analog'), pin('GND','GND', 0, 80, 'gnd'),
+    pin('VCC','VCC', 100, 20, 'power'), pin('OUT2','OUT2', 100, 40, 'analog'), pin('IN2-','IN2-', 100, 60, 'analog'), pin('IN2+','IN2+', 100, 80, 'analog'),
+  ], [], ['logic', 'analog', 'opamp', 'comparator', 'lm358'], { nominalVoltage: 5, maxVoltage: 32, typicalCurrentMa: 1.5 }),
+
+  mk('optocoupler-pc817', 'SHARP PC817X Optocoupler', 'PC817', 'logic', 80, 70, [
+    pin('A','A', 0, 20, 'passive'), pin('K','K', 0, 50, 'passive'),
+    pin('C','C', 80, 20, 'passive'), pin('E','E', 80, 50, 'passive'),
+  ], [], ['logic', 'isolation', 'optocoupler', 'pc817'], { nominalVoltage: 5, maxVoltage: 35, typicalCurrentMa: 10 }),
+
+  // Additional Actuator & Switch
+  mk('laser-ky008', 'KY-008 650nm Laser Diode Module', 'KY-008 Laser', 'actuator', 100, 60, [
+    pin('S','S', 20, 60, 'gpio'), pin('VCC','VCC', 50, 60, 'power'), pin('GND','GND', 80, 60, 'gnd'),
+  ], [], ['actuator', 'laser', 'optics', 'ky008'], { nominalVoltage: 5, maxVoltage: 5.5, typicalCurrentMa: 25 }),
+
+  mk('limit-switch', 'KW11-3Z Micro Limit Switch', 'Limit Switch', 'input', 90, 70, [
+    pin('COM','COM', 20, 70, 'passive'), pin('NO','NO', 50, 70, 'passive'), pin('NC','NC', 80, 70, 'passive'),
+  ], [
+    { key: 'pressed', labelTr: 'Tetikli (Basılı)', labelEn: 'Actuated (Pressed)', kind: 'toggle', defaultValue: false },
+  ], ['input', 'switch', 'limit', 'cnc'], { nominalVoltage: 5, maxVoltage: 125, typicalCurrentMa: 0 }),
 ];
 
 const DISPLAY_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {
@@ -288,6 +385,11 @@ const DISPLAY_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {
   'lora-sx1276': { vendor: 'Semtech', partNumber: 'SX1276', datasheetUrl: 'https://www.semtech.com/products/wireless-rf/lora-connect/sx1276', noteTr: 'LoRa transceiver 137-1020 MHz.', noteEn: 'LoRa transceiver 137-1020 MHz.' },
   'can-mcp2515': { vendor: 'Microchip', partNumber: 'MCP2515', datasheetUrl: 'https://www.microchip.com/en-us/product/mcp2515', noteTr: 'Stand-alone CAN 2.0B controller.', noteEn: 'Stand-alone CAN 2.0B controller.' },
   'rs485-max485': { vendor: 'Maxim Integrated', partNumber: 'MAX485', datasheetUrl: 'https://www.analog.com/en/products/max485.html', noteTr: 'Low-power RS-485 transceiver.', noteEn: 'Low-power RS-485 transceiver.' },
+  'reg-lm7805': { vendor: 'Texas Instruments', partNumber: 'LM7805CT/NOPB', datasheetUrl: 'https://www.ti.com/lit/ds/symlink/lm340.pdf', noteTr: '5V 1.5A lineer voltaj regülatörü.', noteEn: '5V 1.5A linear voltage regulator.' },
+  'reg-ams1117-33': { vendor: 'AMS', partNumber: 'AMS1117-3.3', datasheetUrl: 'http://www.advanced-monolithic.com/pdf/ds1117.pdf', noteTr: '3.3V 1A LDO regülatör.', noteEn: '3.3V 1A low-dropout regulator.' },
+  'buck-lm2596': { vendor: 'Texas Instruments', partNumber: 'LM2596S-ADJ', datasheetUrl: 'https://www.ti.com/lit/ds/symlink/lm2596.pdf', noteTr: '150kHz 3A ayarlanabilir step-down regülatör.', noteEn: '150kHz 3A adjustable step-down regulator.' },
+  'opamp-lm358': { vendor: 'Texas Instruments', partNumber: 'LM358N', datasheetUrl: 'https://www.ti.com/lit/ds/symlink/lm358.pdf', noteTr: 'Çift tek beslemeli işlemsel yükselteç.', noteEn: 'Dual single-supply operational amplifier.' },
+  'optocoupler-pc817': { vendor: 'Sharp', partNumber: 'PC817X', datasheetUrl: 'https://global.sharp/products/device/lineup/data/pdf/datasheet/pc817x_e.pdf', noteTr: '5kVrms galvanik izolasyonlu optokuplör.', noteEn: '5kVrms galvanic isolation optocoupler.' },
 };
 for (const c of DISPLAYS_AND_ACTUATORS) {
   const s = DISPLAY_SPONSORS[c.type];

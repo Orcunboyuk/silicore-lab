@@ -728,6 +728,23 @@ export class SimulationEngine {
           tempC: branch?.tempC ?? this.ambientTempC,
           smoke: burned || (branch?.stressed ?? false),
         });
+      } else if (part.type === 'laser-ky008') {
+        const vs = this.lastPinVoltages.get(pinKey(part.id, 'S')) ?? 0;
+        const vg = this.lastPinVoltages.get(pinKey(part.id, 'GND')) ?? 0;
+        const brightness = Math.min(1, Math.max(0, (vs - vg - 1.8) / 1.5));
+        visuals.set(part.id, {
+          partId: part.id,
+          leds: [{ color: '#ef4444', brightness }],
+          tempC: branch?.tempC ?? this.ambientTempC,
+        });
+      } else if (part.type === 'fuse-500ma') {
+        const blown = branch?.burnedOut ?? false;
+        visuals.set(part.id, {
+          partId: part.id,
+          textOverlay: blown ? 'BLOWN' : `${Number(part.attrs.ratingMa ?? 500)}mA`,
+          smoke: blown,
+          tempC: branch?.tempC ?? this.ambientTempC,
+        });
       } else if (part.type === 'relay-1ch' || part.type === 'relay-4ch') {
         const relayClosed = Boolean(
           this.solverState.logicStates.get(`${part.id}:relayClosed`) ??

@@ -780,7 +780,13 @@ export class CircuitSolver {
       state.partTempsC.set(part.id, temp);
 
       const isResistor = /^resistor/.test(part.type);
+      const isFuse = part.type === 'fuse-500ma' || part.type === 'fuse';
       const maxResistorMw = isResistor ? Math.max(50, Number(part.attrs?.powerRatingW ?? 0.25) * 1000) : undefined;
+      const fuseRatingMa = isFuse ? Math.max(10, Number(part.attrs?.ratingMa ?? 500)) : undefined;
+
+      if (isFuse && !state.burnedParts.has(part.id) && currentMa > fuseRatingMa!) {
+        state.burnedParts.add(part.id);
+      }
 
       if (strict && !state.burnedParts.has(part.id)) {
         if (ledMa > LED_BURN_MA) {
@@ -798,8 +804,9 @@ export class CircuitSolver {
 
       let reason: string | undefined;
       if (burned) {
-        reason =
-          ledMa > 0
+        reason = isFuse
+          ? `fuse blown: > ${fuseRatingMa!.toFixed(0)} mA`
+          : ledMa > 0
             ? `burned out: ${ledMa.toFixed(1)} mA > ${LED_BURN_MA} mA`
             : `burned out: ${powerMw.toFixed(0)} mW`;
       } else if (ledMa > LED_STRESS_MA) reason = `overcurrent: ${ledMa.toFixed(1)} mA`;
@@ -1160,6 +1167,12 @@ export class CircuitSolver {
           continue;
         }
 
+        case 'diode-1n5819': {
+          const { anode, cathode } = diodeAnodeCathode(pins);
+          pushDiode(part.id, n(anode), n(cathode), attrNumber(attrs, 'vf', 0.32), 0.8, 'diode');
+          continue;
+        }
+
         case 'diode-1n4148':
         case 'diode': {
           const { anode, cathode } = diodeAnodeCathode(pins);
@@ -1167,10 +1180,114 @@ export class CircuitSolver {
           continue;
         }
 
+        case 'diode-zener-5v1':
         case 'zener-diode': {
           const { anode, cathode } = diodeAnodeCathode(pins);
           pushDiode(part.id, n(anode), n(cathode), 0.75, 1.5, 'zener-forward');
-          pushDiode(part.id, n(cathode), n(anode), attrNumber(attrs, 'vz', 5.1), 10, 'zener-reverse');
+          pushDiode(part.id, n(cathode), n(anode), attrNumber(attrs, 'vz', 5.1), 8, 'zener-reverse');
+          continue;
+        }
+
+        case 'fuse-500ma':
+        case 'fuse': {
+          const p1 = n(findPin(pins, 'p1', '1') ?? pins[0]);
+          const p2 = n(findPin(pins, 'p2', '2') ?? pins[1]);
+          const blown = state.burnedParts.has(part.id);
+          pushResistor(part.id, p1, p2, blown ? 1e8 : 0.2);
+          continue;
+        }
+
+        case 'inductor-100uh': {
+          const p1 = n(findPin(pins, 'p1', '1') ?? pins[0]);
+          const p2 = n(findPin(pins, 'p2', '2') ?? pins[1]);
+          const lH = Math.max(1e-7, attrNumber(attrs, 'inductanceUh', 100) * 1e-6);
+          // Backward-Euler companion impedance (DC resistance 0.35 Ohm + L/dt)
+          const rEq = 0.35 + Math.min(200, lH / Math.max(1e-4, 1e-3));
+          pushResistor(part.id, p1, p2, rEq);
+          continue;
+        }
+
+        case 'reg-lm7805':
+        case 'reg-ams1117-33': {
+          const is33 = type === 'reg-ams1117-33';
+          const vTarget = is33 ? 3.3 : 5.0;
+          const dropout = is33 ? 1.1 : 1.8;
+          const inNet = n(findPin(pins, 'in', 'vin') ?? pins[0]);
+          const gndNet = n(findPin(pins, 'gnd', 'adj') ?? pins[1]);
+          const outNet = n(findPin(pins, 'out', 'vout') ?? pins[2]);
+          if (inNet && gndNet) pushResistor(part.id, inNet, gndNet, 1000);
+          let vIn = inNet ? lastVoltages.get(inNet) : undefined;
+          let vGnd = gndNet ? lastVoltages.get(gndNet) : undefined;
+          if (vIn === undefined && inNet) {
+            const src = sources.find((s) => s.a === inNet);
+            if (src) vIn = src.v;
+          }
+          const dv = (vIn ?? 0) - (vGnd ?? 0);
+          if (outNet && gndNet && dv > dropout) {
+            const vReg = Math.min(vTarget, dv - dropout);
+            pushSource(part.id, outNet, gndNet, vReg, 0.08, `${part.id}.OUT`);
+          } else if (outNet && gndNet) {
+            pushResistor(part.id, outNet, gndNet, 1e5);
+          }
+          continue;
+        }
+
+        case 'buck-lm2596': {
+          const inP = n(findPin(pins, 'in+', 'vin') ?? pins[0]);
+          const inM = n(findPin(pins, 'in-', 'gnd') ?? pins[1]);
+          const outP = n(findPin(pins, 'out+', 'vout') ?? pins[2]);
+          const outM = n(findPin(pins, 'out-', 'gnd2') ?? pins[3]);
+          if (inM && outM) pushResistor(part.id, inM, outM, 0.02);
+          if (inP && inM) pushResistor(part.id, inP, inM, 1000);
+          let vIn = inP ? lastVoltages.get(inP) : undefined;
+          const vInM = inM ? lastVoltages.get(inM) ?? 0 : 0;
+          if (vIn === undefined && inP) {
+            const src = sources.find((s) => s.a === inP);
+            if (src) vIn = src.v;
+          }
+          const dv = (vIn ?? 0) - vInM;
+          const vSet = clamp(attrNumber(attrs, 'vout', 5.0), 1.25, 24);
+          if (outP && outM && dv > 2.5) {
+            pushSource(part.id, outP, outM, Math.min(vSet, dv - 0.5), 0.05, `${part.id}.OUT+`);
+          } else if (outP && outM) {
+            pushResistor(part.id, outP, outM, 1e5);
+          }
+          continue;
+        }
+
+        case 'optocoupler-pc817': {
+          const a = n(findPin(pins, 'a', 'anode', '1') ?? pins[0]);
+          const k = n(findPin(pins, 'k', 'cathode', '2') ?? pins[1]);
+          const c = n(findPin(pins, 'c', 'collector', '4') ?? pins[2]);
+          const e = n(findPin(pins, 'e', 'emitter', '3') ?? pins[3]);
+          pushDiode(part.id, a, k, 1.2, 15, 'diode');
+          let vA = a ? lastVoltages.get(a) : undefined;
+          const vK = k ? lastVoltages.get(k) ?? 0 : 0;
+          if (vA === undefined && a) {
+            const src = sources.find((s) => s.a === a);
+            if (src) vA = src.v;
+          }
+          const ledOn = (vA ?? 0) - vK > 1.15;
+          pushResistor(part.id, c, e, ledOn ? 25 : 1e9);
+          continue;
+        }
+
+        case 'laser-ky008': {
+          const s = n(findPin(pins, 's', 'sig') ?? pins[0]);
+          const vcc = n(findPin(pins, 'vcc') ?? pins[1]);
+          const gnd = n(findPin(pins, 'gnd') ?? pins[2]);
+          pushDiode(part.id, s, gnd, 2.1, 120, 'led', 'red');
+          if (vcc && gnd) pushResistor(part.id, vcc, gnd, 1000);
+          continue;
+        }
+
+        case 'limit-switch': {
+          const pressed = attrBool(attrs, 'pressed', false) || attrBool(attrs, 'closed', false);
+          const com = n(findPin(pins, 'com', 'c') ?? pins[0]);
+          const noPin = n(findPin(pins, 'no') ?? pins[1]);
+          const ncPin = n(findPin(pins, 'nc') ?? pins[2]);
+          pushResistor(part.id, com, noPin, pressed ? 0.05 : 1e9);
+          pushResistor(part.id, com, ncPin, pressed ? 1e9 : 0.05);
           continue;
         }
 

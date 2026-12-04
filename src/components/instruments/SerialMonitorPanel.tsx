@@ -22,6 +22,7 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
     [snapshot],
   );
   const [targetMcu, setTargetMcu] = useState<string>('');
+  const [monitorBaud, setMonitorBaud] = useState<'auto' | number>('auto');
   const [txInput, setTxInput] = useState('');
   const [lineEnding, setLineEnding] = useState<'nl' | 'crlf' | 'none'>('nl');
   const [clearedSeq, setClearedSeq] = useState<number>(0);
@@ -32,15 +33,66 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
   const plotCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (mcuIds.length > 0 && (!targetMcu || !mcuIds.includes(targetMcu))) {
+    if (mcuIds.length === 0) {
+      setTargetMcu('');
+    } else if (mcuIds.length > 1) {
+      if (!targetMcu || (targetMcu !== '__ALL__' && !mcuIds.includes(targetMcu))) {
+        setTargetMcu('__ALL__');
+      }
+    } else if (!targetMcu || targetMcu === '__ALL__' || !mcuIds.includes(targetMcu)) {
       setTargetMcu(mcuIds[0]);
     }
   }, [mcuIds, targetMcu]);
 
+  // Auto-reset clearedSeq when simulation resets or loads a fresh project
+  useEffect(() => {
+    const raw = snapshot?.serialLines ?? [];
+    if (raw.length === 0) {
+      if (clearedSeq !== 0) setClearedSeq(0);
+    } else {
+      const lastId = raw[raw.length - 1]?.id ?? 0;
+      if (lastId < clearedSeq) setClearedSeq(0);
+    }
+  }, [snapshot?.serialLines, clearedSeq]);
+
   const entries = useMemo(() => {
     const raw = snapshot?.serialLines ?? [];
-    return raw.filter((e) => e.id > clearedSeq && (!targetMcu || e.partId === targetMcu));
+    return raw.filter(
+      (e) =>
+        e.id > clearedSeq &&
+        (!targetMcu || targetMcu === '__ALL__' || e.partId === targetMcu),
+    );
   }, [snapshot?.serialLines, clearedSeq, targetMcu]);
+
+  const groupedLines = useMemo(() => {
+    const out: Array<{ key: string; partId: string; dir: 'tx' | 'rx'; timeMs: number; text: string }> = [];
+    for (const e of entries) {
+      const parts = e.text.split('\n');
+      for (let i = 0; i < parts.length; i++) {
+        const chunk = parts[i].replace(/\r/g, '');
+        const hasNewline = i < parts.length - 1;
+        const last = out[out.length - 1];
+        if (
+          i === 0 &&
+          last &&
+          !last.text.endsWith('\n') &&
+          last.partId === e.partId &&
+          last.dir === e.dir
+        ) {
+          last.text += chunk + (hasNewline ? '\n' : '');
+        } else if (chunk.length > 0 || hasNewline) {
+          out.push({
+            key: `${e.id}_${i}`,
+            partId: e.partId,
+            dir: e.dir,
+            timeMs: e.timeMs,
+            text: chunk + (hasNewline ? '\n' : ''),
+          });
+        }
+      }
+    }
+    return out;
+  }, [entries]);
 
   useEffect(() => {
     if (mode === 'monitor' && autoScroll && logBoxRef.current) {
@@ -203,11 +255,16 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
     e.preventDefault();
     if (!txInput) return;
     const suffix = lineEnding === 'nl' ? '\n' : lineEnding === 'crlf' ? '\r\n' : '';
-    onSendSerialRx(targetMcu, txInput + suffix);
+    const txTarget = targetMcu && targetMcu !== '__ALL__' ? targetMcu : (mcuIds[0] ?? '');
+    onSendSerialRx(txTarget, txInput + suffix);
     setTxInput('');
   };
 
-  const baud = snapshot?.mcuTelemetry.get(targetMcu)?.uartBaud ?? 115200;
+  const primaryMcu = targetMcu && targetMcu !== '__ALL__' ? targetMcu : (mcuIds[0] ?? '');
+  const mcuBaud = snapshot?.mcuTelemetry.get(primaryMcu)?.uartBaud ?? 9600;
+  const baudMismatch = monitorBaud !== 'auto' && monitorBaud !== mcuBaud;
+  const showMultiPrefix = targetMcu === '__ALL__' && mcuIds.length > 1;
+  const isRunning = Boolean(snapshot?.running);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -215,6 +272,7 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <select
             className="wb-select"
+            data-testid="serial-mcu-select"
             style={{ height: 22, fontSize: 11 }}
             value={targetMcu}
             onChange={(e) => setTargetMcu(e.target.value)}
@@ -222,16 +280,48 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
             {mcuIds.length === 0 ? (
               <option value="">No MCU</option>
             ) : (
-              mcuIds.map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))
+              <>
+                {mcuIds.length > 1 && (
+                  <option value="__ALL__">{lang === 'tr' ? 'Tümü (All)' : 'All MCUs'}</option>
+                )}
+                {mcuIds.map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+              </>
             )}
           </select>
-          <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
-            {baud} baud
-          </span>
+          <select
+            className="wb-select mono"
+            data-testid="serial-baud-select"
+            style={{ height: 22, fontSize: 10.5 }}
+            value={String(monitorBaud)}
+            onChange={(e) =>
+              setMonitorBaud(e.target.value === 'auto' ? 'auto' : Number(e.target.value))
+            }
+          >
+            <option value="auto">Auto ({mcuBaud})</option>
+            <option value="9600">9600 baud</option>
+            <option value="19200">19200 baud</option>
+            <option value="38400">38400 baud</option>
+            <option value="57600">57600 baud</option>
+            <option value="115200">115200 baud</option>
+          </select>
+          {baudMismatch && (
+            <span
+              data-testid="serial-baud-mismatch"
+              className="mono"
+              style={{ color: 'var(--accent-warn)', fontSize: 10, fontWeight: 700 }}
+              title={
+                lang === 'tr'
+                  ? `MCU ${mcuBaud} baud ayarlı, monitör ${monitorBaud} baud`
+                  : `MCU configured at ${mcuBaud} baud, monitor at ${monitorBaud} baud`
+              }
+            >
+              {lang === 'tr' ? `Uyuşmazlık (${mcuBaud})` : `Mismatch (${mcuBaud})`}
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -288,20 +378,57 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
               color: 'var(--accent-signal)',
             }}
           >
-            {entries.length === 0 ? (
+            {groupedLines.length === 0 ? (
               <span style={{ color: 'var(--ink-muted)' }}>
-                {lang === 'tr' ? 'UART seri çıkış bekleniyor...' : 'Waiting for UART output...'}
+                {!isRunning
+                  ? lang === 'tr'
+                    ? 'Simülasyon beklemede — canlı seri veri için "Başlat" veya "Derle & Çalıştır" butonuna basın.'
+                    : 'Simulation idle — press "Run" or "Build & Run" to start UART telemetry.'
+                  : lang === 'tr'
+                    ? `Kart çalışıyor (${((snapshot?.simTimeNs ?? 0) / 1e6).toFixed(0)} ms) — Serial.begin(...) ve Serial.println(...) ile çıktı yazdırabilirsiniz.`
+                    : `Board running (${((snapshot?.simTimeNs ?? 0) / 1e6).toFixed(0)} ms) — call Serial.begin(...) and Serial.println(...) to print.`}
               </span>
             ) : (
-              entries.map((e) => (
-                <span key={e.id}>
+              groupedLines.map((line) => (
+                <div key={line.key} style={{ lineHeight: 1.45 }}>
                   {showTimestamps && (
-                    <span style={{ color: 'var(--ink-muted)' }}>[{e.timeMs.toFixed(1)}ms] </span>
+                    <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>
+                      [{line.timeMs.toFixed(1)}ms]
+                    </span>
                   )}
-                  <span style={{ color: e.dir === 'rx' ? 'var(--accent-copper)' : 'var(--accent-signal)' }}>
-                    {e.text}
+                  {showMultiPrefix && (
+                    <span
+                      style={{
+                        color:
+                          PLOT_COLORS[
+                            Math.max(0, mcuIds.indexOf(line.partId)) % PLOT_COLORS.length
+                          ],
+                        fontWeight: 700,
+                        marginRight: 6,
+                      }}
+                    >
+                      [{line.partId}]
+                    </span>
+                  )}
+                  {line.dir === 'rx' && (
+                    <span style={{ color: 'var(--accent-copper)', fontWeight: 700, marginRight: 4 }}>
+                      TX→
+                    </span>
+                  )}
+                  <span
+                    style={{
+                      color: baudMismatch
+                        ? 'var(--accent-warn)'
+                        : line.dir === 'rx'
+                          ? 'var(--accent-copper)'
+                          : 'var(--accent-signal)',
+                    }}
+                  >
+                    {baudMismatch
+                      ? line.text.replace(/[^\r\n]/g, '?')
+                      : line.text.replace(/\n$/, '')}
                   </span>
-                </span>
+                </div>
               ))
             )}
           </div>

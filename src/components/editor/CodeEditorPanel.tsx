@@ -22,6 +22,8 @@ export interface CodeEditorPanelProps {
   diagnostics: CompileDiagnostic[];
   theme: 'dark' | 'light';
   lang: Lang;
+  codeDirty?: boolean;
+  buildStatus?: 'idle' | 'ok' | 'error';
   onSelectFile: (name: string) => void;
   onChangeFileContent: (name: string, content: string) => void;
   onAddFile: (file: ProjectFile) => void;
@@ -44,6 +46,8 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
   diagnostics,
   theme,
   lang,
+  codeDirty = false,
+  buildStatus = 'idle',
   onSelectFile,
   onChangeFileContent,
   onAddFile,
@@ -284,6 +288,31 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {codeDirty ? (
+            <span
+              data-testid="code-dirty-badge"
+              className="mono"
+              style={{ fontSize: 10, color: 'var(--accent-copper)', padding: '0 4px' }}
+            >
+              {lang === 'tr' ? 'Değiştirildi' : 'Modified'}
+            </span>
+          ) : buildStatus === 'ok' ? (
+            <span
+              data-testid="code-build-ok"
+              className="mono"
+              style={{ fontSize: 10, color: 'var(--accent-signal)', padding: '0 4px' }}
+            >
+              {lang === 'tr' ? 'Yüklendi' : 'Flashed'}
+            </span>
+          ) : buildStatus === 'error' ? (
+            <span
+              data-testid="code-build-err"
+              className="mono"
+              style={{ fontSize: 10, color: 'var(--accent-danger)', fontWeight: 700, padding: '0 4px' }}
+            >
+              {lang === 'tr' ? 'Derleme Hatası' : 'Build Failed'}
+            </span>
+          ) : null}
           <button
             type="button"
             className="wb-mini-btn"
@@ -303,6 +332,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
           <button
             type="button"
             className="wb-mini-btn"
+            data-testid="btn-compile-load"
             style={{
               borderColor: 'var(--accent-copper)',
               color: 'var(--accent-copper)',
@@ -310,7 +340,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
             }}
             onClick={onCompileAndLoad}
           >
-            {lang === 'tr' ? 'Derle & Yükle (Ctrl+S)' : 'Build & Load (Ctrl+S)'}
+            {lang === 'tr' ? 'Derle & Çalıştır (Ctrl+S)' : 'Build & Run (Ctrl+S)'}
           </button>
         </div>
       </div>

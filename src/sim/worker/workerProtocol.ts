@@ -52,6 +52,7 @@ export type WorkerCommand =
       wires: WireConnection[];
       files: ProjectFile[];
       filesByMcu?: Record<string, ProjectFile[]>;
+      autoStart?: boolean;
     }
   | { type: 'start' }
   | { type: 'pause' }

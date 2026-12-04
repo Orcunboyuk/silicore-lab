@@ -27,6 +27,36 @@ function isTypeStart(tok: Token | undefined): boolean {
   return false;
 }
 
+function cstr(v: any): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v) && (v as any).__isCharBuf) {
+    let s = '';
+    for (let i = 0; i < v.length; i++) {
+      const ch = Number(v[i]);
+      if (!ch) break;
+      s += String.fromCharCode(ch & 0xff);
+    }
+    return s;
+  }
+  return String(v);
+}
+
+function formatSerialVal(v: any, fmtOrDigits?: any): string {
+  if (v === undefined) return '';
+  if (Array.isArray(v) && (v as any).__isCharBuf) return cstr(v);
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    if (Number.isInteger(v)) {
+      if (fmtOrDigits === 16) return (v >>> 0).toString(16).toUpperCase();
+      if (fmtOrDigits === 2) return (v >>> 0).toString(2);
+      if (fmtOrDigits === 8) return (v >>> 0).toString(8);
+      return String(v);
+    }
+    return v.toFixed(typeof fmtOrDigits === 'number' ? fmtOrDigits : 2);
+  }
+  return String(v ?? '');
+}
+
 function formatPrintf(fmt: string, args: any[]): string {
   let out = '';
   let ai = 0;
@@ -77,7 +107,7 @@ function formatPrintf(fmt: string, args: any[]): string {
         break;
       }
       case 's':
-        val = String(arg ?? '');
+        val = cstr(arg);
         break;
       case 'c':
         val = typeof arg === 'number' ? String.fromCharCode(arg) : String(arg ?? '');
@@ -308,7 +338,12 @@ class Parser {
         continue;
       }
       if (this.check('class')) { const c = this.parseClass(); prog.classes.push(c); this.classes.add(c.name); continue; }
-      if (this.check('enum')) { this.parseEnum(); continue; }
+      if (this.check('enum')) {
+        const en = this.parseEnum();
+        if (en.name) this.structs.add(en.name);
+        prog.stmts.push(en);
+        continue;
+      }
       if (this.check('typedef')) { this.parseTypedef(); continue; }
       if (this.isTypeStart()) {
         const saved = this.pos;
@@ -437,11 +472,30 @@ class Parser {
     return { type: 'ClassDecl', name, members };
   }
 
-  parseEnum(): void {
+  parseEnum(): Node {
     this.next(); // enum
-    if (this.peek().type === 'id') this.next();
-    if (this.check('{')) { while (!this.check('}')) this.next(); this.expect('}'); }
+    if (this.check('class')) this.next();
+    const name = this.peek().type === 'id' ? this.next().value : '';
+    const entries: { name: string; valueExpr?: Node }[] = [];
+    if (this.check('{')) {
+      this.next();
+      while (!this.check('}') && !this.isEof()) {
+        if (this.peek().type === 'id') {
+          const ename = this.next().value;
+          let valueExpr: Node | undefined;
+          if (this.match('=')) {
+            valueExpr = this.parseExpr();
+          }
+          entries.push({ name: ename, valueExpr });
+        } else {
+          this.next();
+        }
+        this.match(',');
+      }
+      this.expect('}');
+    }
     this.match(';');
+    return { type: 'EnumDecl', name, entries };
   }
   parseTypedef(): void {
     while (!this.check(';') && !this.isEof()) this.next();
@@ -491,6 +545,7 @@ class Parser {
   }
 
   parseVarDecl(): Node {
+    const startLine = this.peek().line;
     const type = this.parseType();
     const declarators: any[] = [];
     do {
@@ -517,7 +572,7 @@ class Parser {
       declarators.push({ name, ptr, arraySize, arrayDims, init });
     } while (this.match(','));
     this.expect(';');
-    return { type: 'VarDecl', varType: type, declarators };
+    return { type: 'VarDecl', varType: type, declarators, line: startLine };
   }
 
   expectId(): string {
@@ -723,10 +778,10 @@ class Parser {
       const savedErrors = this.errors.length;
       this.next();
       if (this.isTypeStart()) {
-        this.parseType();
+        const castType = this.parseType();
         if (this.check(')')) {
           this.next();
-          return this.parseUnary();
+          return { type: 'Cast', castType, expr: this.parseUnary() };
         }
       }
       this.pos = saved;
@@ -840,6 +895,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
   private serialRx: number[] = [];
   private serialTxBuffer = '';
+  private uartBaud = 9600;
+  private staticLocals = new Map<string, any>();
   private interrupts: { pin: string; isr: any; mode: string; lastLevel: boolean }[] = [];
   private pendingIsr: any[] = [];
   private externalVoltages = new Map<string, number>();
@@ -897,6 +954,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.simTimeNs = 0;
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
     this.interrupts = []; this.pendingIsr = [];
+    this.uartBaud = 9600; this.staticLocals.clear();
     return this.diagnostics;
   }
 
@@ -910,6 +968,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
     this.interrupts = []; this.pendingIsr = [];
     this.serialRx = []; this.serialTxBuffer = '';
+    this.uartBaud = 9600; this.staticLocals.clear();
     this.eeprom.fill(0);
     this.tasks = []; this.queues = [];
     this.wireState = { addr: 0, buf: [], rx: [] };
@@ -962,7 +1021,9 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['micros'] = () => Math.floor(self.simTimeNs / 1e3);
     // delay handled in evalExpr
     g['map'] = (x: any, inMin: any, inMax: any, outMin: any, outMax: any) => {
-      return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+      const denom = Number(inMax) - Number(inMin);
+      if (denom === 0) return Math.trunc(Number(outMin));
+      return Math.trunc(((Number(x) - Number(inMin)) * (Number(outMax) - Number(outMin))) / denom + Number(outMin));
     };
     g['constrain'] = (x: any, a: any, b: any) => Math.min(Math.max(x, a), b);
     g['min'] = (a: any, b: any) => Math.min(a, b);
@@ -1116,45 +1177,101 @@ export class ArduinoCppEngine implements IMcuRuntime {
     };
     g['SPI'] = SPI;
 
-    // Serial objects
-    const makeSerial = () => {
-      const rx: number[] = [];
-      // share engine serialRx via closure over self.serialRx
+    // Serial objects & C/Arduino string formatting helpers
+    g['F'] = (s: any) => s;
+    g['DEC'] = 10; g['HEX'] = 16; g['OCT'] = 8; g['BIN'] = 2;
+    g['String'] = (v: any = '', base?: any) => formatSerialVal(v, base);
+    g['sprintf'] = (buf: any, fmt: any, ...args: any[]) => {
+      const s = formatPrintf(cstr(fmt), args);
+      if (Array.isArray(buf)) {
+        (buf as any).__isCharBuf = true;
+        for (let i = 0; i < s.length; i++) buf[i] = s.charCodeAt(i);
+        buf[s.length] = 0;
+      }
+      return s.length;
+    };
+    g['snprintf'] = (buf: any, maxLen: any, fmt: any, ...args: any[]) => {
+      const lim = Math.max(0, Number(maxLen) - 1);
+      const s = formatPrintf(cstr(fmt), args).slice(0, lim);
+      if (Array.isArray(buf)) {
+        (buf as any).__isCharBuf = true;
+        for (let i = 0; i < s.length; i++) buf[i] = s.charCodeAt(i);
+        buf[s.length] = 0;
+      }
+      return s.length;
+    };
+    g['strlen'] = (s: any) => cstr(s).length;
+    g['strcmp'] = (a: any, b: any) => { const sa = cstr(a), sb = cstr(b); return sa < sb ? -1 : sa > sb ? 1 : 0; };
+    g['strcpy'] = (dst: any, src: any) => {
+      const s = cstr(src);
+      if (Array.isArray(dst)) {
+        (dst as any).__isCharBuf = true;
+        for (let i = 0; i < s.length; i++) dst[i] = s.charCodeAt(i);
+        dst[s.length] = 0;
+      }
+      return dst;
+    };
+
+    const makeSerial = (isPrimary = true) => {
       return {
-        begin: (baud: any) => {},
+        begin: (baud: any) => {
+          if (isPrimary) {
+            const b = Number(baud);
+            if (Number.isFinite(b) && b > 0) self.uartBaud = b;
+          }
+        },
         print: (v: any, fmtOrDigits?: any) => {
-          const text =
-            typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
-              ? v.toFixed(typeof fmtOrDigits === 'number' ? fmtOrDigits : 2)
-              : String(v ?? '');
+          const text = formatSerialVal(v, fmtOrDigits);
           self.serialTxBuffer += text;
           self.flushSerial();
         },
         println: (v?: any, fmtOrDigits?: any) => {
-          const text =
-            v === undefined
-              ? ''
-              : typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
-                ? v.toFixed(typeof fmtOrDigits === 'number' ? fmtOrDigits : 2)
-                : String(v);
+          const text = formatSerialVal(v, fmtOrDigits);
           self.serialTxBuffer += text + '\n';
           self.flushSerial();
         },
-        write: (v: any) => { self.serialTxBuffer += typeof v === 'number' ? String.fromCharCode(v) : String(v); self.flushSerial(); },
-        printf: (fmt: any, ...args: any[]) => { self.serialTxBuffer += formatPrintf(String(fmt ?? ''), args); self.flushSerial(); },
+        write: (v: any) => { self.serialTxBuffer += typeof v === 'number' ? String.fromCharCode(v) : cstr(v); self.flushSerial(); },
+        printf: (fmt: any, ...args: any[]) => { self.serialTxBuffer += formatPrintf(cstr(fmt), args); self.flushSerial(); },
         available: () => self.serialRx.length,
+        peek: () => self.serialRx.length ? self.serialRx[0] : -1,
         read: () => self.serialRx.length ? self.serialRx.shift()! : -1,
         readString: () => {
           let s = '';
           while (self.serialRx.length) s += String.fromCharCode(self.serialRx.shift()!);
           return s;
         },
+        readStringUntil: (term: any) => {
+          const code = typeof term === 'string' ? term.charCodeAt(0) : Number(term);
+          let s = '';
+          while (self.serialRx.length) {
+            const c = self.serialRx.shift()!;
+            if (c === code) break;
+            s += String.fromCharCode(c);
+          }
+          return s;
+        },
+        parseInt: () => {
+          let s = '';
+          while (self.serialRx.length && !/[-0-9]/.test(String.fromCharCode(self.serialRx[0]))) self.serialRx.shift();
+          while (self.serialRx.length && (s === '' ? /[-0-9]/ : /[0-9]/).test(String.fromCharCode(self.serialRx[0]))) {
+            s += String.fromCharCode(self.serialRx.shift()!);
+          }
+          return parseInt(s, 10) || 0;
+        },
+        parseFloat: () => {
+          let s = '';
+          while (self.serialRx.length && !/[-0-9.]/.test(String.fromCharCode(self.serialRx[0]))) self.serialRx.shift();
+          while (self.serialRx.length && /[-0-9.]/.test(String.fromCharCode(self.serialRx[0]))) {
+            s += String.fromCharCode(self.serialRx.shift()!);
+          }
+          return parseFloat(s) || 0;
+        },
         flush: () => {},
       };
     };
-    g['Serial'] = makeSerial();
-    g['Serial1'] = makeSerial();
-    g['Serial2'] = makeSerial();
+    g['Serial'] = makeSerial(true);
+    g['Serial1'] = makeSerial(false);
+    g['Serial2'] = makeSerial(false);
 
     // Servo
     function Servo(this: any) { this._pin = null; this._angle = 0; }
@@ -1304,28 +1421,44 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['DHT'] = DHT;
     g['DHT11'] = 11; g['DHT22'] = 22;
 
-    // LoRa
-    const LoRaState = { freq: 915e6, sf: 7, bw: 125e3, txBuf: [] as number[] };
+    // LoRa (matches real sandeepmistry/arduino-LoRa packet queue semantics)
+    const LoRaState = {
+      freq: 915e6,
+      sf: 7,
+      bw: 125e3,
+      txBuf: [] as number[],
+      rxBuf: new Uint8Array(0),
+      rxIdx: 0,
+      lastRssi: -68,
+      lastSnr: 9.5,
+    };
     const LoRa = {
       begin: (freq: any) => { LoRaState.freq = freq || 915e6; return 1; },
+      setPins: (_ss?: any, _rst?: any, _dio0?: any) => {},
       setSpreadingFactor: (sf: any) => { LoRaState.sf = sf; },
       setSignalBandwidth: (bw: any) => { LoRaState.bw = bw; },
       beginPacket: () => { LoRaState.txBuf = []; },
-      print: (v: any) => { const s = String(v); for (let i = 0; i < s.length; i++) LoRaState.txBuf.push(s.charCodeAt(i)); },
+      print: (v: any) => { const s = cstr(v); for (let i = 0; i < s.length; i++) LoRaState.txBuf.push(s.charCodeAt(i)); },
       write: (b: any) => { LoRaState.txBuf.push(b & 0xff); },
       endPacket: () => { self.hooks?.loraSend?.(LoRaState.freq, LoRaState.sf, LoRaState.bw, new Uint8Array(LoRaState.txBuf)); LoRaState.txBuf = []; return 1; },
-      parsePacket: () => (self.hooks?.loraAvailable?.() ?? 0) > 0 ? (self.hooks?.loraAvailable?.() ?? 0) : 0,
-      available: () => self.hooks?.loraAvailable?.() ?? 0,
-      read: () => {
+      parsePacket: () => {
         const p = self.hooks?.loraRead?.();
-        if (!p) return -1;
-        // cache
-        (LoRa as any)._last = p;
-        (LoRa as any)._idx = 0;
-        return (LoRa as any)._last.payload[((LoRa as any)._idx++)] ?? -1;
+        if (!p || !p.payload) return 0;
+        LoRaState.rxBuf = new Uint8Array(p.payload);
+        LoRaState.rxIdx = 0;
+        LoRaState.lastRssi = p.rssi ?? -68;
+        LoRaState.lastSnr = p.snr ?? 9.5;
+        return LoRaState.rxBuf.length;
       },
-      packetRssi: () => (LoRa as any)._last?.rssi ?? 0,
-      packetSnr: () => (LoRa as any)._last?.snr ?? 0,
+      available: () => Math.max(0, LoRaState.rxBuf.length - LoRaState.rxIdx),
+      read: () => {
+        if (LoRaState.rxIdx < LoRaState.rxBuf.length) {
+          return LoRaState.rxBuf[LoRaState.rxIdx++];
+        }
+        return -1;
+      },
+      packetRssi: () => LoRaState.lastRssi,
+      packetSnr: () => LoRaState.lastSnr,
     };
     g['LoRa'] = LoRa;
 
@@ -1826,8 +1959,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['SSD1306_WHITE'] = 1; g['SSD1306_BLACK'] = 0;
     g['WHITE'] = 1; g['BLACK'] = 0;
 
-    // HardwareSerial
-    g['HardwareSerial'] = makeSerial;
+    // HardwareSerial (only UART0 updates primary USB Serial baud telemetry)
+    g['HardwareSerial'] = (port?: any) => makeSerial(Number(port) === 0);
     // makeKeymap
     g['makeKeymap'] = (keys: any) => keys;
     // Keypad
@@ -1864,7 +1997,32 @@ export class ArduinoCppEngine implements IMcuRuntime {
     ModbusMaster.prototype.readHoldingRegisters = function(reg: any, count: any) {
       const r = Number(reg ?? 0);
       const c = Number(count ?? 1);
+      // Parse any pending RS-485 RTU response bytes from slave into response buffer
+      const rxBytes: number[] = [];
+      while ((self.hooks?.rs485Available?.() ?? 0) > 0) {
+        const b = self.hooks?.rs485Read?.() ?? -1;
+        if (b < 0) break;
+        rxBytes.push(b & 0xff);
+      }
+      if (rxBytes.length >= 5 && rxBytes[1] === 0x03) {
+        const byteCount = rxBytes[2];
+        const regs = Math.floor(byteCount / 2);
+        for (let i = 0; i < regs && 3 + i * 2 + 1 < rxBytes.length; i++) {
+          this.buf[i] = ((rxBytes[3 + i * 2] << 8) | rxBytes[4 + i * 2]) & 0xffff;
+        }
+      }
       const pdu = [this.id & 0xff, 0x03, (r >> 8) & 0xff, r & 0xff, (c >> 8) & 0xff, c & 0xff];
+      const crc = modbusCrc16(pdu);
+      const frame = new Uint8Array([...pdu, crc & 0xff, (crc >> 8) & 0xff]);
+      self.hooks?.rs485Send?.('D2', frame);
+      return 0;
+    };
+    ModbusMaster.prototype.sendHoldingResponse = function(...regVals: any[]) {
+      const vals = regVals.map((v) => Number(v ?? 0) & 0xffff);
+      const pdu: number[] = [this.id & 0xff, 0x03, vals.length * 2];
+      for (const v of vals) {
+        pdu.push((v >> 8) & 0xff, v & 0xff);
+      }
       const crc = modbusCrc16(pdu);
       const frame = new Uint8Array([...pdu, crc & 0xff, (crc >> 8) & 0xff]);
       self.hooks?.rs485Send?.('D2', frame);
@@ -2203,12 +2361,35 @@ export class ArduinoCppEngine implements IMcuRuntime {
         for (const s of node.stmts || []) yield* this.execStmt(s, scope);
         return;
       }
+      case 'EnumDecl': {
+        let nextVal = 0;
+        for (const e of node.entries || []) {
+          const v = e.valueExpr ? Number(yield* this.evalExpr(e.valueExpr, env)) : nextVal;
+          this.globalEnv[e.name] = v;
+          nextVal = v + 1;
+        }
+        return;
+      }
       case 'VarDecl': {
-        const builtinCtor = this.globalEnv[node.varType];
+        const isStaticLocal = env !== this.globalEnv && /\bstatic\b/.test(node.varType);
+        const cleanType = node.varType.replace(/\b(static|const|volatile)\b/g, '').trim();
+        const builtinCtor = this.globalEnv[cleanType];
         const isBuiltinClass = typeof builtinCtor === 'function';
-        const isStruct = this.structs.has(node.varType) || this.classes.has(node.varType);
+        const isStruct = this.structs.has(cleanType) || this.classes.has(cleanType);
         for (const d of node.declarators) {
-          let value: any = this.defaultForType(node.varType);
+          if (isStaticLocal) {
+            const sKey = `${node.line ?? 0}:${d.name}`;
+            if (this.staticLocals.has(sKey)) {
+              Object.defineProperty(env, d.name, {
+                get: () => this.staticLocals.get(sKey),
+                set: (nv) => this.staticLocals.set(sKey, nv),
+                enumerable: true,
+                configurable: true,
+              });
+              continue;
+            }
+          }
+          let value: any = this.defaultForType(cleanType);
           const dims = d.arrayDims && d.arrayDims.length ? d.arrayDims : (d.arraySize ? [d.arraySize] : []);
           if (dims.length > 0) {
             const sizes = [];
@@ -2219,9 +2400,21 @@ export class ArduinoCppEngine implements IMcuRuntime {
             if (d.init && d.init.type === 'ArrayInit') {
               value = yield* this.evalArrayInit(d.init, env);
             } else if (d.init) {
-              value = yield* this.evalExpr(d.init, env);
+              const initVal = yield* this.evalExpr(d.init, env);
+              if (typeof initVal === 'string' && /\bchar\b/.test(cleanType)) {
+                const len = Math.max(sizes[0] || 0, initVal.length + 1);
+                const buf = new Array(len).fill(0);
+                for (let ci = 0; ci < initVal.length; ci++) buf[ci] = initVal.charCodeAt(ci);
+                (buf as any).__isCharBuf = true;
+                value = buf;
+              } else {
+                value = initVal;
+              }
             } else {
-              value = this.allocateMultiArray(sizes, 0, node.varType);
+              value = this.allocateMultiArray(sizes, 0, cleanType);
+              if (dims.length === 1 && /\bchar\b/.test(cleanType) && Array.isArray(value)) {
+                (value as any).__isCharBuf = true;
+              }
             }
           } else if (isStruct) {
             let args: any[] = [];
@@ -2232,8 +2425,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
               const vals: any[] = [];
               for (const v of d.init.values || []) vals.push(yield* this.evalExpr(v, env));
               args = [vals];
+            } else if (d.init) {
+              value = yield* this.evalExpr(d.init, env);
             }
-            value = this.createInstance(node.varType, args);
+            if (this.classes.has(cleanType) || (this.structs.has(cleanType) && !d.init) || (d.init && (d.init.type === 'Call' || d.init.type === 'ArrayInit'))) {
+              value = this.createInstance(cleanType, args);
+            }
           } else if (isBuiltinClass && (!d.init || (d.init.type === 'Call' && d.init.callee?.type === 'Identifier' && d.init.callee.name === d.name))) {
             const cargs: any[] = [];
             if (d.init && d.init.type === 'Call') {
@@ -2249,7 +2446,18 @@ export class ArduinoCppEngine implements IMcuRuntime {
               value = yield* this.evalExpr(d.init, env);
             }
           }
-          env[d.name] = value;
+          if (isStaticLocal) {
+            const sKey = `${node.line ?? 0}:${d.name}`;
+            this.staticLocals.set(sKey, value);
+            Object.defineProperty(env, d.name, {
+              get: () => this.staticLocals.get(sKey),
+              set: (nv) => this.staticLocals.set(sKey, nv),
+              enumerable: true,
+              configurable: true,
+            });
+          } else {
+            env[d.name] = value;
+          }
         }
         return;
       }
@@ -2358,6 +2566,23 @@ export class ArduinoCppEngine implements IMcuRuntime {
         // builtin global
         if (node.name in this.globalEnv) return this.globalEnv[node.name];
         return 0;
+      }
+      case 'Cast': {
+        const v = yield* this.evalExpr(node.expr, env);
+        const ct = String(node.castType || '').replace(/\b(const|unsigned|signed)\b/g, '').trim();
+        if (ct === 'char') {
+          if (typeof v === 'number') return String.fromCharCode(v & 0xff);
+          return String(v).charAt(0);
+        }
+        if (ct === 'byte' || ct === 'uint8_t') return Number(v) & 0xff;
+        if (ct === 'uint16_t') return Number(v) & 0xffff;
+        if (ct === 'int' || ct === 'long' || ct === 'int16_t' || ct === 'int32_t') {
+          if (typeof v === 'string' && v.length === 1) return v.charCodeAt(0);
+          return Math.trunc(Number(v));
+        }
+        if (ct === 'float' || ct === 'double') return Number(v);
+        if (ct === 'bool' || ct === 'boolean') return v ? 1 : 0;
+        return v;
       }
       case 'UnaryOp': {
         const v = yield* this.evalExpr(node.operand, env);
@@ -2540,6 +2765,37 @@ export class ArduinoCppEngine implements IMcuRuntime {
         if (callee.type === 'Member') {
           const base = yield* this.evalExpr(callee.base, env);
           const name = callee.name;
+          if (typeof base === 'string') {
+            if (name === 'length') return base.length;
+            if (name === 'toInt') return parseInt(base, 10) || 0;
+            if (name === 'toFloat') return parseFloat(base) || 0;
+            if (name === 'equalsIgnoreCase') return base.toLowerCase() === String(args[0] ?? '').toLowerCase();
+            if (name === 'c_str') return base;
+            if (name === 'trim') {
+              const trimmed = base.trim();
+              if (callee.base.type === 'Identifier') {
+                const info = this.lookup(env, callee.base.name);
+                if (info.found && info.env) info.env[callee.base.name] = trimmed;
+              }
+              return trimmed;
+            }
+            if (name === 'toUpperCase') {
+              const up = base.toUpperCase();
+              if (callee.base.type === 'Identifier') {
+                const info = this.lookup(env, callee.base.name);
+                if (info.found && info.env) info.env[callee.base.name] = up;
+              }
+              return up;
+            }
+            if (name === 'toLowerCase') {
+              const lo = base.toLowerCase();
+              if (callee.base.type === 'Identifier') {
+                const info = this.lookup(env, callee.base.name);
+                if (info.found && info.env) info.env[callee.base.name] = lo;
+              }
+              return lo;
+            }
+          }
           // method object?
           if (base && base[name] && base[name].__method) {
             const m = base[name];
@@ -2730,7 +2986,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
       sramUsedBytes: sramUsed,
       sramTotalBytes: this.specs?.sramBytes ?? 0,
       activeInterrupts: this.interrupts.map((it) => it.pin),
-      uartBaud: 9600,
+      uartBaud: this.uartBaud,
       i2cScanAddrs: this.hooks?.i2cScan?.() ?? [],
       running: this.running,
       haltedReason: this.haltedReason,

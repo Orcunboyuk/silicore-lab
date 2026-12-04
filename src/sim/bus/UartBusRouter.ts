@@ -222,7 +222,7 @@ export class UartBusRouter {
   private readonly modules: UartModuleModel[] = [];
   private readonly mcuPartIds: string[];
   private readonly rxBuffers = new Map<string, string>();
-  private readonly runtimes = new Map<string, { pushSerialRx(text: string): void }>();
+  private readonly runtimes = new Map<string, { pushSerialRx(text: string): void; getTelemetry?: () => { uartBaud?: number } }>();
   private lastGpsEmitNs = new Map<string, number>();
 
   constructor(
@@ -248,7 +248,7 @@ export class UartBusRouter {
     }
   }
 
-  registerRuntime(mcuPartId: string, runtime: { pushSerialRx(text: string): void }): void {
+  registerRuntime(mcuPartId: string, runtime: { pushSerialRx(text: string): void; getTelemetry?: () => { uartBaud?: number } }): void {
     this.runtimes.set(mcuPartId, runtime);
     if (!this.rxBuffers.has(mcuPartId)) this.rxBuffers.set(mcuPartId, '');
   }
@@ -280,13 +280,14 @@ export class UartBusRouter {
     const txPin = this.txPinOf(mcuPartId);
     const txNet = txPin !== undefined ? this.mcuTxNet(mcuPartId, txPin) : undefined;
 
-    // Log UART frame
+    // Log UART frame with actual MCU configured baud rate
+    const baud = this.runtimes.get(mcuPartId)?.getTelemetry?.().uartBaud || 9600;
     this.env.recorder.recordUart({
       startNs: now,
       endNs: now + text.length * 1000,
       text,
       dir: 'tx',
-      baud: 9600,
+      baud,
     });
 
     // Route to other MCUs whose RX net matches txNet

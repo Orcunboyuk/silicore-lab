@@ -389,6 +389,7 @@ export type AnalogSensorKind =
   | 'mq135'
   | 'soil-moisture'
   | 'rain-sensor'
+  | 'water-level-sensor'
   | 'sound-ky037'
   | 'joystick'
   | 'pir-hcsr501'
@@ -466,6 +467,12 @@ export function analogReading(
     const moisture = clamp(numericAttr(attrs, 'moisture', 40), 0, 100);
     // capacitive probe: dry ~3.0 V, wet ~1.2 V
     return { voltage: clamp(3.0 - 1.8 * (moisture / 100), 0, vcc), extra: { moisture } };
+  }
+  if (t.includes('water-level')) {
+    const levelPct = clamp(numericAttr(attrs, 'levelPct', 35), 0, 100);
+    // Real HW-038 immersion trace sensor: ~0.1V dry -> ~3.6V submerged at 5V Vcc
+    const voltage = clamp(0.1 + (levelPct / 100) * (vcc * 0.72), 0, vcc);
+    return { voltage, digital: levelPct >= 50 ? 1 : 0, extra: { levelPct } };
   }
   if (t.includes('rain')) {
     const wetness = clamp(numericAttr(attrs, 'wetness', 30), 0, 100);
@@ -571,7 +578,7 @@ export function classifySensor(type: string): SensorKind | null {
   if (t.includes('ir-remote') || t.includes('remote')) return 'ir-remote';
   if (
     analogReading(type, {}, 25) !== null ||
-    /mq2|mq135|soil|rain|ky037|joystick|pir|flame|hall|a3144|sw420|vibration|ttp223|touch|ldr|ntc|thermistor|potentiometer/.test(
+    /mq2|mq135|soil|rain|water-level|ky037|joystick|pir|flame|hall|a3144|sw420|vibration|ttp223|touch|ldr|ntc|thermistor|potentiometer/.test(
       t,
     )
   ) {

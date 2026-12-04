@@ -52,31 +52,84 @@ const int LED_YELLOW = 12;
 const int LED_GREEN = 11;
 const int BUTTON = 2;
 
+int forceMode = 0; // 0=AUTO, 1=RED, 2=GREEN
+
+void setLights(int r, int y, int g, const char* phase) {
+  digitalWrite(LED_RED, r);
+  digitalWrite(LED_YELLOW, y);
+  digitalWrite(LED_GREEN, g);
+  Serial.print("[TRAFFIC] phase=");
+  Serial.print(phase);
+  Serial.print(" R="); Serial.print(r);
+  Serial.print(" Y="); Serial.print(y);
+  Serial.print(" G="); Serial.print(g);
+  Serial.print(" btn="); Serial.println(digitalRead(BUTTON) == LOW ? "PRESSED" : "IDLE");
+}
+
+void checkCommands() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();
+    cmd.toUpperCase();
+    if (cmd == "RED") { forceMode = 1; Serial.println("[TRAFFIC] Override -> RED"); }
+    else if (cmd == "GREEN") { forceMode = 2; Serial.println("[TRAFFIC] Override -> GREEN"); }
+    else if (cmd == "AUTO") { forceMode = 0; Serial.println("[TRAFFIC] Mode -> AUTO"); }
+    else if (cmd == "STATUS") { Serial.print("[TRAFFIC] uptime_ms="); Serial.println(millis()); }
+  }
+}
+
 void setup() {
+  Serial.begin(115200);
   pinMode(LED_RED, OUTPUT);
   pinMode(LED_YELLOW, OUTPUT);
   pinMode(LED_GREEN, OUTPUT);
   pinMode(BUTTON, INPUT_PULLUP);
+  Serial.println("[TRAFFIC] Arduino Uno Traffic Controller Ready (cmds: RED, GREEN, AUTO, STATUS)");
 }
 
 void loop() {
-  // Red
-  digitalWrite(LED_RED, HIGH);
-  delay(3000);
-  digitalWrite(LED_RED, LOW);
-  // Green
-  digitalWrite(LED_GREEN, HIGH);
-  delay(3000);
-  digitalWrite(LED_GREEN, LOW);
-  // Yellow
-  digitalWrite(LED_YELLOW, HIGH);
-  delay(1000);
-  digitalWrite(LED_YELLOW, LOW);
+  checkCommands();
+  if (forceMode == 1) { setLights(1, 0, 0, "HOLD_RED"); delay(250); return; }
+  if (forceMode == 2) { setLights(0, 0, 1, "HOLD_GREEN"); delay(250); return; }
+  setLights(1, 0, 0, "RED");
+  delay(800);
+  checkCommands();
+  if (forceMode != 0) return;
+  setLights(0, 0, 1, "GREEN");
+  delay(800);
+  checkCommands();
+  if (forceMode != 0) return;
+  setLights(0, 1, 0, "YELLOW");
+  delay(400);
 }
 `,
       },
     ],
-    highlights: ['GPIO', 'LED current', 'Button input'],
+    highlights: ['GPIO', 'LED current', 'Button input', 'UART CLI'],
+    guide: {
+      summaryTr: 'Arduino Uno R3, 220 Ω akım sınırlama dirençleri üzerinden Kırmızı (D13), Sarı (D12) ve Yeşil (D11) LED trafik döngüsünü sürer. D2 pini dahili pull-up direnciyle (INPUT_PULLUP) yaya butonunu okur ve Seri Monitör üzerinden anlık durum/komut kabul eder.',
+      summaryEn: 'Arduino Uno R3 drives Red (D13), Yellow (D12), and Green (D11) LEDs through 220 Ω current-limiting resistors, reads the pedestrian button on D2 with internal pull-up, and prints live phase telemetry over UART.',
+      howToTestTr: [
+        'Üstten "Başlat" düğmesine basın ve LED’lerin sırayla Kırmızı → Yeşil → Sarı yandığını gözlemleyin.',
+        'Alt paneldeki "Seri" sekmesinde 115200 baud faz geçişlerini izleyin.',
+        'Seri Monitör’den RED, GREEN veya AUTO komutu göndererek ışıkları manuel kilitleyip tekrar otomatiğe alın.',
+        'Bir LED’e tıklayıp akım/güç (mA / mW) değerini ve direnci değiştirmenin etkisini inceleyin.',
+      ],
+      howToTestEn: [
+        'Press "Run" and watch the LEDs cycle Red → Green → Yellow through real 220 Ω resistor current limiting.',
+        'Open the Serial tab to monitor live 115200 baud state transitions.',
+        'Send RED, GREEN, or AUTO commands via Serial TX to override or resume the traffic cycle.',
+        'Click any LED or resistor to inspect live MNA current (mA) and power dissipation (mW).',
+      ],
+      expectedTr: '[TRAFFIC] phase=RED R=1 Y=0 G=0 btn=IDLE (her faz geçişinde güncellenir)',
+      expectedEn: '[TRAFFIC] phase=RED R=1 Y=0 G=0 btn=IDLE (updates on every phase change)',
+      serialCommands: [
+        { cmd: 'RED', labelTr: 'Kırmızı kilitle', labelEn: 'Hold Red' },
+        { cmd: 'GREEN', labelTr: 'Yeşil kilitle', labelEn: 'Hold Green' },
+        { cmd: 'AUTO', labelTr: 'Otomatik döngü', labelEn: 'Auto cycle' },
+        { cmd: 'STATUS', labelTr: 'Çalışma süresi', labelEn: 'Uptime status' },
+      ],
+    },
   },
 
   {
@@ -121,25 +174,38 @@ void loop() {
 #define BUZZ 8
 
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
+int alarmThresholdCm = 20;
 
 void setup() {
+  Serial.begin(115200);
   pinMode(TRIG, OUTPUT);
   pinMode(ECHO, INPUT);
   pinMode(BUZZ, OUTPUT);
   display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
   display.clearDisplay();
+  Serial.println("[SONAR] HC-SR04 + SSD1306 OLED Ready (send threshold e.g. 30)");
 }
 
-long readDistanceCm() {
+float readDistanceCm() {
   digitalWrite(TRIG, LOW); delayMicroseconds(2);
   digitalWrite(TRIG, HIGH); delayMicroseconds(10);
   digitalWrite(TRIG, LOW);
   long dur = pulseIn(ECHO, HIGH);
-  return dur * 0.034 / 2;
+  return dur * 0.034 / 2.0;
 }
 
 void loop() {
-  long d = readDistanceCm();
+  if (Serial.available()) {
+    int nextTh = Serial.parseInt();
+    if (nextTh >= 5 && nextTh <= 300) {
+      alarmThresholdCm = nextTh;
+      Serial.print("[SONAR] Threshold updated -> ");
+      Serial.print(alarmThresholdCm);
+      Serial.println(" cm");
+    }
+  }
+  float d = readDistanceCm();
+  bool alarm = d < alarmThresholdCm;
   display.clearDisplay();
   display.setTextSize(2);
   display.setTextColor(SSD1306_WHITE);
@@ -147,14 +213,39 @@ void loop() {
   display.print(d);
   display.print(" cm");
   display.display();
-  if (d < 20) { tone(BUZZ, 2000); }
+  if (alarm) { tone(BUZZ, 2000); }
   else { noTone(BUZZ); }
-  delay(100);
+  Serial.print("dist_cm="); Serial.print(d, 1);
+  Serial.print(" threshold_cm="); Serial.print(alarmThresholdCm);
+  Serial.print(" alarm="); Serial.println(alarm ? "ON" : "OFF");
+  delay(150);
 }
 `,
       },
     ],
-    highlights: ['Ultrasonic', 'I2C OLED', 'Tone'],
+    highlights: ['Ultrasonic', 'I2C OLED', 'Tone', 'Serial Plotter'],
+    guide: {
+      summaryTr: 'HC-SR04 ultrasonik sensör D9 (TRIG) ile 10 µs darbe gönderir, D10 (ECHO) pininden yankı süresini ölçerek santimetreye çevirir. Mesafe I2C 0x3C SSD1306 OLED ekrana ve Seri Monitör/Plotter’a yazılır; eşik altındaysa D8 piezo buzzer 2 kHz alarm verir.',
+      summaryEn: 'HC-SR04 triggers a 10 µs ultrasonic pulse on D9 and measures echo return time on D10. Distance is rendered on the I2C 0x3C SSD1306 OLED and streamed to Serial/Plotter; below threshold, the piezo buzzer sounds a 2 kHz alarm on D8.',
+      howToTestTr: [
+        'Devredeki mavi HC-SR04 sensörüne tıklayın, sol Müfettiş panelindeki "Mesafe" sürgüsünü 20 cm altına ve üstüne kaydırın.',
+        'OLED ekranındaki mesafe ölçümünün ve alt paneldeki Seri Monitör / Plotter grafiğinin anlık değiştiğini görün.',
+        'I2C/Bus veya Lojik sekmesinde 0x3C SSD1306 ekran paketlerini inceleyin.',
+        'Seri Monitör’den yeni eşik değeri (ör. 35) göndererek alarm sınırını canlı değiştirin.',
+      ],
+      howToTestEn: [
+        'Click the HC-SR04 sensor on canvas and drag the Distance slider below/above 20 cm in the Inspector.',
+        'Observe live OLED updates, Serial telemetry, and Serial Plotter waveform tracking.',
+        'Inspect 0x3C OLED frames in the I2C/Bus or Logic Analyzer tab.',
+        'Send a new threshold number (e.g. 35) via Serial TX to update the buzzer alarm distance live.',
+      ],
+      expectedTr: 'dist_cm=19.6 threshold_cm=20 alarm=ON  (OLED: 19.63 CM, I2C: 0x3C)',
+      expectedEn: 'dist_cm=19.6 threshold_cm=20 alarm=ON  (OLED: 19.63 CM, I2C: 0x3C)',
+      serialCommands: [
+        { cmd: '35', labelTr: 'Eşiği 35 cm yap', labelEn: 'Set threshold 35 cm' },
+        { cmd: '15', labelTr: 'Eşiği 15 cm yap', labelEn: 'Set threshold 15 cm' },
+      ],
+    },
   },
 
   {
@@ -218,12 +309,28 @@ void loop() {
   lcd.setCursor(0, 1);
   lcd.print("P:"); lcd.print(p);
   Serial.printf("temp=%.2f,hum=%.2f,pres=%.2f\\n", t, h, p);
-  delay(2000);
+  delay(500);
 }
 `,
       },
     ],
-    highlights: ['I2C bus', 'DHT', 'LCD'],
+    highlights: ['I2C bus', 'DHT22', 'BME280', 'LCD 16x2'],
+    guide: {
+      summaryTr: 'ESP32 DevKitC V4, aynı I2C hattından (GPIO21 SDA / GPIO22 SCL) BOSCH BME280 (0x76) basınç sensörü ile LCD 16x2 (0x27) ekranı yönetir; GPIO4 üzerinden DHT22 sıcaklık ve nem değerlerini okuyup 115200 baud Seri Monitör/Plotter’a aktarır.',
+      summaryEn: 'ESP32 DevKitC V4 shares I2C (GPIO21/22) between a BOSCH BME280 (0x76) barometer and a 16x2 LCD (0x27), reads DHT22 temperature/humidity on GPIO4, and streams CSV telemetry at 115200 baud.',
+      howToTestTr: [
+        'Simülasyonu başlatıp 16x2 LCD ekrandaki T / H / P değerlerini ve Seri Monitör çıktısını izleyin.',
+        'Canvas’ta DHT22 veya BME280 modülüne tıklayıp Sıcaklık/Nem/Basınç sürgülerini değiştirin.',
+        'Plotter sekmesine geçerek 3 kanallı (sıcaklık, nem, basınç) canlı grafiği takip edin.',
+      ],
+      howToTestEn: [
+        'Start simulation and verify live T / H / P readouts on the 16x2 LCD and Serial Monitor.',
+        'Select DHT22 or BME280 on canvas and move Temperature, Humidity, or Pressure sliders.',
+        'Switch to the Plotter tab to visualize the 3-channel sensor stream in real time.',
+      ],
+      expectedTr: 'temp=25.00,hum=45.00,pres=1013.25 (115200 baud, LCD 16x2 anlık güncellenir)',
+      expectedEn: 'temp=25.00,hum=45.00,pres=1013.25 (115200 baud, live 16x2 LCD readout)',
+    },
   },
 
   {
@@ -263,21 +370,50 @@ void loop() {
 Adafruit_NeoPixel strip(N, PIN, NEO_GRB + NEO_KHZ800);
 
 void setup() {
+  Serial.begin(115200);
   strip.begin();
   pinMode(2, INPUT_PULLUP);
+  Serial.println("[NEOPIXEL] 16-LED Ring HSV Controller Ready");
 }
 
 void loop() {
   int v = analogRead(A0);
   uint8_t hue = map(v, 0, 1023, 0, 255);
-  for (int i = 0; i < N; i++) strip.setPixelColor(i, strip.ColorHSV(hue * 256));
+  bool pressed = digitalRead(2) == LOW;
+  for (int i = 0; i < N; i++) {
+    uint16_t h16 = ((hue + (pressed ? i * 16 : 0)) & 0xFF) * 256;
+    strip.setPixelColor(i, strip.ColorHSV(h16));
+  }
   strip.show();
-  delay(20);
+  static unsigned long lastLog = 0;
+  if (millis() - lastLog >= 250) {
+    lastLog = millis();
+    Serial.print("adc="); Serial.print(v);
+    Serial.print(" hue="); Serial.print(hue);
+    Serial.print(" mode="); Serial.println(pressed ? "RAINBOW" : "SOLID");
+  }
+  delay(40);
 }
 `,
       },
     ],
     highlights: ['NeoPixel', 'ADC', 'HSV'],
+    guide: {
+      summaryTr: 'Arduino Uno, A0 pinindeki potansiyometrenin analog gerilimini 10-bit ADC (0–1023) ile okuyarak 16 LED’li WS2812B NeoPixel halkanın HSV renk tonunu belirler. D2 butonuna basılıyken tüm halka gökkuşağı moduna geçer.',
+      summaryEn: 'Arduino Uno samples the potentiometer on A0 (10-bit ADC) to shift the HSV hue across a 16-LED WS2812B NeoPixel ring; holding button D2 switches to rainbow spread mode.',
+      howToTestTr: [
+        'Başlat’a basın ve potansiyometreye tıklayıp pozisyon sürgüsünü (%0–%100) oynatın.',
+        'Halka renginin ve Seri Monitör’deki adc / hue değerlerinin eşzamanlı değiştiğini gözlemleyin.',
+        'Güç/ERC sekmesinde 16 LED’in toplam USB 5V akım tüketimini ve ERC009 uyarısını inceleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and adjust the potentiometer slider (0–100%) in the Inspector.',
+        'Watch the 16-LED ring hue and Serial adc/hue telemetry update in real time.',
+        'Check Power/ERC tab to observe realistic WS2812B current draw vs the 500 mA USB rail budget.',
+      ],
+      expectedTr: 'adc=512 hue=127 mode=SOLID (115200 baud, NeoPixel halka canlı renk değiştirir)',
+      expectedEn: 'adc=512 hue=127 mode=SOLID (115200 baud, NeoPixel ring shifts color live)',
+    },
   },
 
   {
@@ -345,6 +481,7 @@ byte colPins[4] = {A0,A1,A2,A3};
 Keypad keypad(makeKeymap(keys), rowPins, colPins, 4, 4);
 
 void setup() {
+  Serial.begin(115200);
   SPI.begin();
   rfid.PCD_Init();
   lockServo.attach(3);
@@ -353,15 +490,31 @@ void setup() {
   lcd.setCursor(0, 0); lcd.print("Smart Lock Ready");
   lcd.setCursor(0, 1); lcd.print("Scan RFID / Key");
   pinMode(8, OUTPUT);
+  Serial.println("[LOCK] Smart Lock Ready — Tap RFID card, press Keypad, or send UNLOCK/LOCK");
+}
+
+void unlockDoor(const char* src) {
+  lcd.clear(); lcd.print("Access Granted");
+  lcd.setCursor(0, 1); lcd.print(src);
+  lockServo.write(90);
+  tone(8, 1800); delay(120); noTone(8);
+  Serial.print("[LOCK] UNLOCKED via "); Serial.println(src);
+  delay(1200);
+  lockServo.write(0);
+  lcd.clear(); lcd.print("Smart Lock Ready");
+  lcd.setCursor(0, 1); lcd.print("Scan RFID / Key");
+  Serial.println("[LOCK] Auto-relocked (servo=0 deg)");
 }
 
 void loop() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim(); cmd.toUpperCase();
+    if (cmd == "UNLOCK") unlockDoor("SERIAL");
+    else if (cmd == "LOCK") { lockServo.write(0); Serial.println("[LOCK] Locked (0 deg)"); }
+  }
   if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
-    lcd.clear(); lcd.print("Access Granted");
-    lockServo.write(90);
-    delay(3000);
-    lockServo.write(0);
-    lcd.clear(); lcd.print("Smart Lock Ready");
+    unlockDoor("RFID");
     rfid.PICC_HaltA();
   }
   char k = keypad.getKey();
@@ -369,12 +522,36 @@ void loop() {
     lcd.setCursor(0, 1);
     lcd.print("Key: ");
     lcd.print(k);
+    Serial.print("[LOCK] Keypad pressed: "); Serial.println(k);
   }
+  delay(30);
 }
 `,
       },
     ],
     highlights: ['RFID', 'Servo', 'Keypad', 'I2C'],
+    guide: {
+      summaryTr: 'MFRC522 SPI RFID okuyucu, 4x4 matris tuş takımı, SG90 kilit servosu, I2C LCD 16x2 ve piezo buzzer ile tam bir akıllı kapı kilidi simüle eder.',
+      summaryEn: 'Simulates an electronic smart lock combining an MFRC522 SPI RFID reader, 4x4 matrix keypad, SG90 lock servo, I2C 16x2 LCD, and piezo buzzer.',
+      howToTestTr: [
+        'Başlat’a basın: LCD ekranda "Smart Lock Ready" ve Seri Monitör’de başlangıç mesajı görünür.',
+        'MFRC522 modülüne tıklayıp sol Müfettiş’ten kart okutun (veya Seri komuttan UNLOCK gönderin).',
+        'SG90 servo kolunun 90° açıldığını, buzzer’ın ses verdiğini ve ardından otomatik kilitlendiğini izleyin.',
+        '4x4 Keypad modülünden tuş seçerek LCD ve Seri Monitör’de anlık tuş okumayı deneyin.',
+      ],
+      howToTestEn: [
+        'Press Run: LCD displays "Smart Lock Ready" and Serial prints the boot prompt.',
+        'Tap the MFRC522 RFID card control (or click UNLOCK below) to trigger access granted.',
+        'Observe the SG90 servo slewing to 90°, piezo confirmation tone, and automatic relock.',
+        'Press a key on the 4x4 Keypad component to see live keystrokes on LCD and Serial.',
+      ],
+      expectedTr: '[LOCK] Smart Lock Ready -> kart okutulduğunda: [LOCK] UNLOCKED via RFID',
+      expectedEn: '[LOCK] Smart Lock Ready -> on card tap: [LOCK] UNLOCKED via RFID',
+      serialCommands: [
+        { cmd: 'UNLOCK', labelTr: 'Kilidi aç (90°)', labelEn: 'Unlock (90°)' },
+        { cmd: 'LOCK', labelTr: 'Kilitle (0°)', labelEn: 'Lock (0°)' },
+      ],
+    },
   },
 
   {
@@ -425,30 +602,55 @@ MPU6050 mpu;
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
 
 void setup() {
+  Serial.begin(115200);
   Wire.begin();
   mpu.initialize();
   sx.attach(PA0);
   sy.attach(PA1);
   display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  Serial.println("[GIMBAL] STM32F103C8T6 + MPU-6050 2-Axis Stabilizer Ready");
 }
 
 void loop() {
   int16_t ax, ay, az, gx, gy, gz;
   mpu.getMotion6(&ax, &ay, &az, &gx, &gy, &gz);
-  int x = map(ax, -17000, 17000, 0, 180);
-  int y = map(ay, -17000, 17000, 0, 180);
+  int x = constrain(map(ax, -17000, 17000, 0, 180), 0, 180);
+  int y = constrain(map(ay, -17000, 17000, 0, 180), 0, 180);
   sx.write(x);
   sy.write(y);
   display.clearDisplay();
   display.setCursor(0, 0);
-  display.print("Gimbal");
+  display.print("X:"); display.print(x);
+  display.print(" Y:"); display.print(y);
   display.display();
-  delay(20);
+  static unsigned long lastLog = 0;
+  if (millis() - lastLog >= 250) {
+    lastLog = millis();
+    Serial.print("ax="); Serial.print(ax);
+    Serial.print(" ay="); Serial.print(ay);
+    Serial.print(" servoX="); Serial.print(x);
+    Serial.print(" servoY="); Serial.println(y);
+  }
+  delay(40);
 }
 `,
       },
     ],
     highlights: ['I2C', 'Servo PWM', 'IMU'],
+    guide: {
+      summaryTr: 'STM32F103C8T6 Blue Pill, I2C (PB7/PB6) üzerinden MPU-6050 ivmeölçer/jiroskop verilerini okur; eğim eksenlerini 0°–180° aralığına haritalayıp PA0/PA1 servo motorlarını ve SSD1306 OLED ekranı eşzamanlı sürer.',
+      summaryEn: 'STM32F103C8T6 Blue Pill reads MPU-6050 accelerometer axes over I2C (PB7/PB6), maps tilt to 0°–180° for dual SG90 servos on PA0/PA1, and prints live gimbal angles to OLED and Serial.',
+      howToTestTr: [
+        'Başlat’a basın ve MPU-6050 kartına tıklayıp X/Y ivme (eğim) sürgülerini değiştirin.',
+        'İki SG90 servonun açı değişimini, OLED ekranı ve Plotter’daki servoX/servoY eğrilerini gözlemleyin.',
+      ],
+      howToTestEn: [
+        'Press Run, click the MPU-6050 IMU module, and drag its X/Y tilt sliders.',
+        'Watch both SG90 servos slew to stabilize, with live angles on OLED, Serial, and Plotter.',
+      ],
+      expectedTr: 'ax=0 ay=0 servoX=90 servoY=90 (MPU-6050 eğildikçe servo açıları anlık değişir)',
+      expectedEn: 'ax=0 ay=0 servoX=90 servoY=90 (updates live as MPU-6050 tilts)',
+    },
   },
 
   {
@@ -497,6 +699,7 @@ int steps = 0;
 int lastClk = HIGH;
 
 void setup() {
+  Serial.begin(115200);
   pinMode(2, OUTPUT);
   pinMode(3, OUTPUT);
   pinMode(4, OUTPUT);
@@ -505,17 +708,38 @@ void setup() {
   pinMode(7, INPUT_PULLUP);
   digitalWrite(4, LOW);
   display.setBrightness(7);
+  display.showNumberDec(0);
+  Serial.println("[STEPPER] Mega2560 + A4988 NEMA17 + Encoder Ready (turn encoder or send +10 / -10)");
+}
+
+void pulseSteps(int count) {
+  int dir = count >= 0 ? HIGH : LOW;
+  int n = abs(count);
+  digitalWrite(3, dir);
+  for (int i = 0; i < n; i++) {
+    steps += (dir == HIGH ? 1 : -1);
+    digitalWrite(2, HIGH); delayMicroseconds(500);
+    digitalWrite(2, LOW); delayMicroseconds(500);
+  }
+  display.showNumberDec(steps);
+  Serial.print("steps="); Serial.print(steps);
+  Serial.print(" angle_deg="); Serial.println(steps * 1.8, 1);
 }
 
 void loop() {
+  if (Serial.available()) {
+    int delta = Serial.parseInt();
+    if (delta != 0) pulseSteps(delta);
+  }
   int clk = digitalRead(5);
   if (clk != lastClk && clk == LOW) {
     if (digitalRead(6) != clk) steps++; else steps--;
     display.showNumberDec(steps);
-    // step motor
     digitalWrite(3, steps >= 0 ? HIGH : LOW);
     digitalWrite(2, HIGH); delayMicroseconds(500);
     digitalWrite(2, LOW); delayMicroseconds(500);
+    Serial.print("steps="); Serial.print(steps);
+    Serial.print(" angle_deg="); Serial.println(steps * 1.8, 1);
   }
   lastClk = clk;
 }
@@ -523,6 +747,26 @@ void loop() {
       },
     ],
     highlights: ['Stepper', 'Encoder', 'TM1637'],
+    guide: {
+      summaryTr: 'Arduino Mega 2560, döner enkoderin (D5 CLK / D6 DT) kuadratür darbelerini okuyup A4988 sürücü (D2 STEP / D3 DIR) ile NEMA17 step motoru 1.8° adımlarla döndürür ve adım sayısını TM1637 4 haneli ekranda gösterir.',
+      summaryEn: 'Arduino Mega 2560 decodes rotary encoder quadrature pulses (D5/D6) to step a NEMA17 motor via an A4988 driver (1.8°/step) while displaying total steps on a 4-digit TM1637 LED display.',
+      howToTestTr: [
+        'Başlat’a basın ve Rotary Encoder bileşenine tıklayıp pozisyonu ileri/geri çevirin.',
+        'Alternatif olarak Seri Monitör’den +10 veya -10 yazıp göndererek motoru adım adım sürün.',
+        'NEMA17 rotor açısının, TM1637 ekranının ve Seri Monitör’deki angle_deg çıktısının güncellendiğini izleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and turn the Rotary Encoder in the Inspector to step the motor forward/reverse.',
+        'Or send +10 / -10 via Serial TX to command exact step counts.',
+        'Verify the NEMA17 rotor angle, TM1637 4-digit readout, and Serial angle_deg output.',
+      ],
+      expectedTr: 'steps=10 angle_deg=18.0 (TM1637 ekranı adım sayısını canlı gösterir)',
+      expectedEn: 'steps=10 angle_deg=18.0 (TM1637 displays live step count)',
+      serialCommands: [
+        { cmd: '+10', labelTr: '10 adım ileri', labelEn: '+10 steps CW' },
+        { cmd: '-10', labelTr: '10 adım geri', labelEn: '-10 steps CCW' },
+      ],
+    },
   },
 
   {
@@ -578,23 +822,47 @@ void setup() {
   SD.begin(5);
   Wire.begin(21, 22);
   ina.begin();
+  Serial.println("[LOGGER] ESP32 GPS + MicroSD + INA219 Power Telemetry Ready");
 }
 
 void loop() {
   while (GPSSerial.available()) gps.encode(GPSSerial.read());
+  float busV = ina.getBusVoltage_V();
+  float currMa = ina.getCurrent_mA();
+  float powerMw = busV * currMa;
   if (gps.location.isValid()) {
     File f = SD.open("/log.txt", FILE_APPEND);
     if (f) {
-      f.printf("%.6f,%.6f,%.2fV,%.2fmA\\n", gps.location.lat(), gps.location.lng(), ina.getBusVoltage_V(), ina.getCurrent_mA());
+      f.printf("%.6f,%.6f,%.2fV,%.2fmA\\n", gps.location.lat(), gps.location.lng(), busV, currMa);
       f.close();
     }
+    Serial.printf("[LOGGER] lat=%.5f lng=%.5f bus_V=%.2f curr_mA=%.1f pwr_mW=%.1f -> /log.txt\\n",
+      gps.location.lat(), gps.location.lng(), busV, currMa, powerMw);
+  } else {
+    Serial.printf("[LOGGER] GPS=NO_FIX bus_V=%.2f curr_mA=%.1f\\n", busV, currMa);
   }
-  delay(1000);
+  delay(400);
 }
 `,
       },
     ],
     highlights: ['GPS', 'SD', 'Power monitor'],
+    guide: {
+      summaryTr: 'ESP32 DevKitC V4; u-blox NEO-6M GPS koordinatlarını (UART2), TI INA219B (I2C 0x40) bus gerilim ve akımını okuyup hem Seri Monitör’e yazdırır hem de SPI MicroSD karttaki /log.txt dosyasına kaydeder.',
+      summaryEn: 'ESP32 DevKitC V4 reads u-blox NEO-6M GPS coordinates and TI INA219B (I2C 0x40) bus voltage/current, prints live power telemetry to Serial at 115200 baud, and appends CSV rows to /log.txt on MicroSD.',
+      howToTestTr: [
+        'Başlat’a basın ve Seri Monitör’de enlem, boylam, gerilim (V), akım (mA) ve güç (mW) satırlarını görün.',
+        'TI INA219B kartına tıklayıp Bus V / Akım sürgülerini değiştirin; Seri Monitör ve Plotter anında tepki verir.',
+        'I2C/Bus sekmesinden Sanal MicroSD /log.txt dosyasına yazılan kayıtları inceleyin.',
+      ],
+      howToTestEn: [
+        'Press Run to see live GPS lat/lng and INA219 bus voltage/current/power rows in Serial Monitor.',
+        'Click the TI INA219B board and adjust Bus V / Current sliders to watch live telemetry change.',
+        'Inspect the persisted /log.txt lines recorded to Virtual MicroSD in the I2C/Bus tab.',
+      ],
+      expectedTr: '[LOGGER] lat=41.00820 lng=28.97840 bus_V=5.00 curr_mA=100.0 pwr_mW=500.0 -> /log.txt',
+      expectedEn: '[LOGGER] lat=41.00820 lng=28.97840 bus_V=5.00 curr_mA=100.0 pwr_mW=500.0 -> /log.txt',
+    },
   },
 
   {
@@ -642,6 +910,22 @@ void loop() {
       },
     ],
     highlights: ['555', 'RC', 'Oscilloscope'],
+    guide: {
+      summaryTr: 'Mikrodenetleyicisiz saf donanım NE555P astable osilatör devresidir. R1=10 kΩ, R2=100 kΩ ve C1=10 µF üzerinden kondansatör 1/3 Vcc ile 2/3 Vcc arasında dolup boşalır ve OUT (pin 3) çıkışında f ≈ 0.65 Hz kare dalga üreterek LED’i yakıp söndürür.',
+      summaryEn: 'Pure-hardware NE555P astable multivibrator with no MCU. C1 (10 µF) charges and discharges between 1/3 Vcc and 2/3 Vcc via R1 (10 kΩ) and R2 (100 kΩ), driving a ~0.65 Hz square wave on OUT (pin 3) and blinking the red LED.',
+      howToTestTr: [
+        'Başlat’a basın ve kırmızı LED’in saf RC zamanlamasıyla yanıp söndüğünü izleyin.',
+        'Alt panelden "Osiloskop" sekmesini açarak C1 şarj/deşarj testere dalgasını ve pin 3 kare dalgasını inceleyin.',
+        'C1 kapasitörüne veya R2 direncine tıklayıp değerini değiştirerek osilasyon frekansının fiziksel olarak nasıl değiştiğini gözlemleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and watch the red LED oscillate purely from RC charging physics.',
+        'Open the Oscilloscope tab to observe the C1 RC waveform and NE555P pin 3 square wave.',
+        'Change R2 or C1 values in the Inspector to see the real oscillation frequency shift.',
+      ],
+      expectedTr: 'Osiloskopta >1 Vpp periyodik kare dalga ve düzenli yanıp sönen LED (MCU/Seri çıkış yoktur).',
+      expectedEn: 'Periodic >1 Vpp square wave on Oscilloscope and blinking LED (pure analog hardware, no UART).',
+    },
   },
 
   {
@@ -692,6 +976,22 @@ d2:
       },
     ],
     highlights: ['AVR Assembly', 'PORTB', 'avr8js'],
+    guide: {
+      summaryTr: 'ATmega328P işlemcisi üzerinde gerçek avr8js makine kodu emülatörü ile çalışan çıplak metal (bare-metal) AVR Assembly programıdır. DDRB ve PORTB yazmaçlarını doğrudan sürerek PB5 (D13) pinini yakıp söndürür.',
+      summaryEn: 'Bare-metal AVR Assembly running directly on the real avr8js ATmega328P instruction emulator. Manipulates DDRB and PORTB hardware registers directly to toggle PB5 (D13).',
+      howToTestTr: [
+        'Başlat’a basın ve Arduino Uno üzerindeki yerleşik D13 (L) LED’inin yanıp söndüğünü görün.',
+        'Alt panelden "CPU/RAM" (Silicon Inspector) sekmesine geçerek gerçek AVR PC, SP, SREG ve R0–R31 yazmaçlarını canlı izleyin.',
+        '"Lojik" sekmesinde D13 (PB5) pininin donanım darbe dalgasını kontrol edin.',
+      ],
+      howToTestEn: [
+        'Press Run and observe the onboard D13 (PB5) LED toggling via real AVR opcodes.',
+        'Open the CPU/RAM tab to inspect live ATmega328P PC, SP, SREG, and R0–R31 registers.',
+        'Inspect the PB5/D13 digital waveform in the Logic Analyzer tab.',
+      ],
+      expectedTr: 'CPU/RAM sekmesinde ilerleyen cycleCount ve PORTB/D13 çıkışı (saf AVR Assembly, UART kullanmaz).',
+      expectedEn: 'Advancing AVR cycles in CPU/RAM and toggling PB5/D13 pin output (bare-metal ASM, no UART).',
+    },
   },
 
   {
@@ -747,11 +1047,26 @@ while True:
     for i in range(8):
         np[i] = (0, 50, 0)
     np.write()
-    time.sleep(2)
+    print(f"[PICO] temp={t:.1f}C hum={h:.1f}% neopixel=8_GREEN")
+    time.sleep_ms(500)
 `,
       },
     ],
     highlights: ['MicroPython', 'DHT', 'NeoPixel', 'OLED'],
+    guide: {
+      summaryTr: 'Raspberry Pi Pico (RP2040) üzerinde MicroPython ile çalışan çoklu sensör merkezidir. GP2’den DHT22 sıcaklık/nem okur, GP0/GP1 I2C üzerinden SSD1306 OLED’e yazar, GP3’teki 8’li NeoPixel şeridi sürer ve Seri Monitör’e telemetri basar.',
+      summaryEn: 'MicroPython sensor hub on Raspberry Pi Pico (RP2040): reads DHT22 on GP2, renders live temperature/humidity to I2C SSD1306 OLED (GP0/GP1), lights an 8-LED NeoPixel strip on GP3, and prints telemetry over USB Serial.',
+      howToTestTr: [
+        'Başlat’a basın: OLED ekranda T/H değerleri, 8 NeoPixel yeşil ve Seri Monitör’de 115200 baud MicroPython çıktısı görünür.',
+        'DHT22 sensörüne tıklayıp Sıcaklık/Nem sürgülerini değiştirin; OLED ve Seri çıktısı anında güncellenir.',
+      ],
+      howToTestEn: [
+        'Press Run to see live T/H on OLED, green 8-LED NeoPixel strip, and 115200 baud MicroPython Serial telemetry.',
+        'Select DHT22 and move Temperature/Humidity sliders to watch OLED and Serial update immediately.',
+      ],
+      expectedTr: '[PICO] temp=25.0C hum=45.0% neopixel=8_GREEN (OLED: T: 25 C / H: 45 %)',
+      expectedEn: '[PICO] temp=25.0C hum=45.0% neopixel=8_GREEN (OLED: T: 25 C / H: 45 %)',
+    },
   },
 
   {
@@ -773,17 +1088,40 @@ while True:
       {
         name: 'sketch.ino',
         language: 'cpp',
-        content: `void setup() {
-  // put your setup code here
+        content: `// SILICORE LAB — Starter Arduino Uno Sketch
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_BUILTIN, OUTPUT);
+  Serial.println("[UNO] Blank Workbench Ready — add parts from left palette!");
 }
 
 void loop() {
-  // put your main code here
+  static int tick = 0;
+  digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
+  tick++;
+  Serial.print("[UNO] heartbeat="); Serial.print(tick);
+  Serial.print(" led="); Serial.print(digitalRead(LED_BUILTIN));
+  Serial.print(" ms="); Serial.println(millis());
+  delay(500);
 }
 `,
       },
     ],
-    highlights: ['Blank'],
+    highlights: ['Blank', 'Starter'],
+    guide: {
+      summaryTr: 'Kendi devrenizi sıfırdan kurmanız için hazır Arduino Uno R3 çalışma tezgahıdır. Varsayılan kod dahili D13 LED’ini yakıp söndürür ve Seri Monitör’e 115200 baud canlı kalp atışı (heartbeat) basar.',
+      summaryEn: 'Clean Arduino Uno R3 starter workbench for building custom circuits from scratch. The starter firmware blinks LED_BUILTIN (D13) and prints a live 115200 baud heartbeat to Serial Monitor.',
+      howToTestTr: [
+        'Sol Bileşenler paletinden sensör, LED, direnç, regülatör veya ekran sürükleyip tezgaha bırakın.',
+        'Pinlere tıklayarak kablo çekin, kodu düzenleyin ve "Derle & Çalıştır (Ctrl+S)" ile anında test edin.',
+      ],
+      howToTestEn: [
+        'Drag sensors, LEDs, resistors, regulators, or displays from the left Component Palette onto the canvas.',
+        'Click pins to wire them, edit the sketch, and press "Build & Run (Ctrl+S)" to flash and test.',
+      ],
+      expectedTr: '[UNO] heartbeat=1 led=1 ms=0 (her 500 ms güncellenir)',
+      expectedEn: '[UNO] heartbeat=1 led=1 ms=0 (updates every 500 ms)',
+    },
   },
 
   {
@@ -833,19 +1171,26 @@ void loop() {
 #define DIO0 3
 
 void setup() {
-  Serial.begin(9600);
+  Serial.begin(115200);
   SPI.begin();
   LoRa.setPins(SS, RST, DIO0);
   LoRa.begin(868E6);
   LoRa.setSpreadingFactor(9);
   LoRa.setSignalBandwidth(125E3);
+  Serial.println("[LORA-TX] Nano1 SX1276 868MHz SF9 Transmitter Ready");
 }
 
 void loop() {
+  static int seq = 0;
+  seq++;
+  char payload[40];
+  sprintf(payload, "seq=%d,temp=25.0,hum=50.0", seq);
   LoRa.beginPacket();
-  LoRa.print("temp=25.0,hum=50.0");
+  LoRa.print(payload);
   LoRa.endPacket();
-  delay(1000);
+  Serial.print("[LORA-TX] sent #"); Serial.print(seq);
+  Serial.print(" -> "); Serial.println(payload);
+  delay(400);
 }
 `,
       },
@@ -860,25 +1205,48 @@ void loop() {
 #define DIO0 3
 
 void setup() {
-  Serial.begin(9600);
+  Serial.begin(115200);
   SPI.begin();
   LoRa.setPins(SS, RST, DIO0);
   LoRa.begin(868E6);
   LoRa.setSpreadingFactor(9);
   LoRa.setSignalBandwidth(125E3);
+  Serial.println("[LORA-RX] Nano2 SX1276 868MHz SF9 Receiver Ready");
 }
 
 void loop() {
   int packetSize = LoRa.parsePacket();
   if (packetSize > 0) {
-    Serial.println("rx");
+    String msg = "";
+    while (LoRa.available()) {
+      msg = msg + String((char)LoRa.read());
+    }
+    Serial.print("[LORA-RX] len="); Serial.print(packetSize);
+    Serial.print(" rssi="); Serial.print(LoRa.packetRssi());
+    Serial.print("dBm data="); Serial.println(msg);
   }
-  delay(100);
+  delay(50);
 }
 `,
       },
     ],
     highlights: ['LoRa', 'SPI', 'Multi-MCU'],
+    guide: {
+      summaryTr: 'İki Arduino Nano + iki SEMTECH SX1276 modülü 868 MHz SF9 / 125 kHz bandında ortak sanal RF ortamı üzerinden gerçek paket alışverişi yapar. Nano1 sıra numaralı sensör paketi gönderir, Nano2 paketi alıp RSSI ile birlikte Seri Monitör’e basar.',
+      summaryEn: 'Two Arduino Nanos paired with SEMTECH SX1276 transceivers exchange 868 MHz SF9 / 125 kHz LoRa packets over the shared virtual RF timeline. Nano1 transmits sequenced sensor payloads and Nano2 prints received payload + RSSI.',
+      howToTestTr: [
+        'Başlat’a basın: Seri Monitör "Tümü (All)" modunda hem [nano1] TX hem [nano2] RX loglarını birlikte gösterir.',
+        'I2C/Bus sekmesinden LORA filtresini seçerek frekans, SF ve RSSI detaylarını inceleyin.',
+        'Kod Editörü’nde nano1/sketch.ino ve nano2/sketch.ino sekmeleri arasında geçiş yapın.',
+      ],
+      howToTestEn: [
+        'Press Run: Serial Monitor in "All MCUs" mode displays both [nano1] TX and [nano2] RX logs together.',
+        'Open the I2C/Bus tab and filter by LORA to inspect RF frequency, SF, and RSSI frames.',
+        'Switch between nano1/sketch.ino and nano2/sketch.ino tabs in the Code Editor.',
+      ],
+      expectedTr: '[nano1] [LORA-TX] sent #1 -> seq=1,temp=25.0,hum=50.0  |  [nano2] [LORA-RX] len=24 rssi=-68dBm data=seq=1,...',
+      expectedEn: '[nano1] [LORA-TX] sent #1 -> seq=1,temp=25.0,hum=50.0  |  [nano2] [LORA-RX] len=24 rssi=-68dBm data=seq=1,...',
+    },
   },
 
   {
@@ -933,17 +1301,25 @@ void setup() {
   mcp2515.reset();
   mcp2515.setBitrate(CAN_500KBPS, MCP_8MHZ);
   mcp2515.setNormalMode();
+  Serial.println("[ESP-CAN] MCP2515 500kbps Node Ready (TX 0x200)");
 }
 
 void loop() {
+  static uint8_t seq = 0;
+  seq++;
   txFrame.can_id = 0x200;
-  txFrame.can_dlc = 8;
-  for (int i = 0; i < 8; i++) txFrame.data[i] = i;
+  txFrame.can_dlc = 4;
+  txFrame.data[0] = seq;
+  txFrame.data[1] = 0x42;
+  txFrame.data[2] = 0x10;
+  txFrame.data[3] = 0xFF;
   mcp2515.sendMessage(&txFrame);
   if (mcp2515.readMessage(&rxFrame) == ERROR_OK) {
-    Serial.println("ESP_CAN_RX");
+    Serial.print("[ESP-CAN] RX id=0x"); Serial.print(rxFrame.can_id, HEX);
+    Serial.print(" dlc="); Serial.print(rxFrame.can_dlc);
+    Serial.print(" d0=0x"); Serial.println(rxFrame.data[0], HEX);
   }
-  delay(200);
+  delay(250);
 }
 `,
       },
@@ -963,22 +1339,44 @@ void setup() {
   mcp2515.reset();
   mcp2515.setBitrate(CAN_500KBPS, MCP_8MHZ);
   mcp2515.setNormalMode();
+  Serial.println("[UNO-CAN] MCP2515 500kbps Node Ready (TX 0x100)");
 }
 
 void loop() {
+  static uint8_t cnt = 0;
+  cnt++;
   txFrame.can_id = 0x100;
-  txFrame.can_dlc = 8;
-  for (int i = 0; i < 8; i++) txFrame.data[i] = 0xA0 + i;
+  txFrame.can_dlc = 4;
+  txFrame.data[0] = 0xA0 + (cnt & 0x0F);
+  txFrame.data[1] = cnt;
+  txFrame.data[2] = 0x55;
+  txFrame.data[3] = 0xAA;
   mcp2515.sendMessage(&txFrame);
   if (mcp2515.readMessage(&rxFrame) == ERROR_OK) {
-    Serial.println("UNO_CAN_RX");
+    Serial.print("[UNO-CAN] RX id=0x"); Serial.print(rxFrame.can_id, HEX);
+    Serial.print(" dlc="); Serial.print(rxFrame.can_dlc);
+    Serial.print(" d0=0x"); Serial.println(rxFrame.data[0], HEX);
   }
-  delay(200);
+  delay(250);
 }
 `,
       },
     ],
     highlights: ['CAN', 'SPI', 'Multi-MCU'],
+    guide: {
+      summaryTr: 'ESP32 DevKit ve Arduino Uno, iki MCP2515+TJA1050 kontrolcü üzerinden 500 kbps CANH/CANL diferansiyel hattında çift yönlü 11-bit CAN çerçeveleri (0x100 ↔ 0x200) değiştirir.',
+      summaryEn: 'ESP32 DevKit and Arduino Uno exchange bidirectional 11-bit CAN frames (0x100 ↔ 0x200) at 500 kbps over CANH/CANL through dual MCP2515 + TJA1050 controllers.',
+      howToTestTr: [
+        'Başlat’a basın: Seri Monitör’de hem [esp] hem [uno] düğümlerinin gerçek CAN ID (HEX) ve veri baytlarını aldığını görün.',
+        'I2C/Bus sekmesinden CAN filtresini seçerek 500 kbps hat paketlerini inceleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and watch both [esp] and [uno] log decoded hex CAN IDs, DLC, and payload bytes in Serial Monitor.',
+        'Filter the I2C/Bus Sniffer by CAN to inspect live 500 kbps CAN frames.',
+      ],
+      expectedTr: '[esp] [ESP-CAN] RX id=0x100 dlc=4 d0=0xA1  |  [uno] [UNO-CAN] RX id=0x200 dlc=4 d0=0x1',
+      expectedEn: '[esp] [ESP-CAN] RX id=0x100 dlc=4 d0=0xA1  |  [uno] [UNO-CAN] RX id=0x200 dlc=4 d0=0x1',
+    },
   },
 
   {
@@ -1016,27 +1414,70 @@ void loop() {
     ],
     files: [
       {
-        name: 'sketch.ino',
+        name: 'mega/sketch.ino',
         language: 'cpp',
         content: `#include <ModbusMaster.h>
 ModbusMaster node;
 
 void setup() {
+  Serial.begin(115200);
   Serial1.begin(9600);
   node.begin(2, Serial1);
+  Serial.println("[MODBUS-M] Mega2560 RS-485 Master Ready (polling Slave #2)");
 }
 
 void loop() {
   uint8_t result = node.readHoldingRegisters(0, 2);
   if (result == node.ku8MBSuccess) {
-    Serial.print("reg0="); Serial.println(node.getResponseBuffer(0));
+    uint16_t r0 = node.getResponseBuffer(0);
+    uint16_t r1 = node.getResponseBuffer(1);
+    Serial.print("[MODBUS-M] slave=2 reg0="); Serial.print(r0);
+    Serial.print(" ("); Serial.print(r0 / 10.0, 1); Serial.print("C) reg1=");
+    Serial.print(r1); Serial.print(" ("); Serial.print(r1 / 10.0, 1); Serial.println("%)");
   }
-  delay(1000);
+  delay(350);
+}
+`,
+      },
+      {
+        name: 'nano/sketch.ino',
+        language: 'cpp',
+        content: `#include <ModbusMaster.h>
+ModbusMaster slave;
+
+void setup() {
+  Serial.begin(115200);
+  slave.begin(2);
+  Serial.println("[MODBUS-S] Nano RS-485 Slave #2 Ready");
+}
+
+void loop() {
+  static uint16_t tempX10 = 248;
+  static uint16_t humX10 = 480;
+  tempX10 = (tempX10 >= 265) ? 245 : tempX10 + 1;
+  slave.sendHoldingResponse(tempX10, humX10);
+  Serial.print("[MODBUS-S] TX holding regs: reg0="); Serial.print(tempX10);
+  Serial.print(" reg1="); Serial.println(humX10);
+  delay(350);
 }
 `,
       },
     ],
     highlights: ['RS-485', 'Modbus RTU', 'Multi-MCU'],
+    guide: {
+      summaryTr: 'Arduino Mega 2560 (Master) ve Arduino Nano (Slave #2), iki MAX485CSA alıcı-verici üzerinden A/B diferansiyel RS-485 hattında CRC-16 korumalı Modbus RTU 0x03 Holding Register sorgu ve yanıtları yürütür.',
+      summaryEn: 'Arduino Mega 2560 (Master) polls Arduino Nano (Slave #2) over an A/B differential MAX485CSA RS-485 bus using CRC-16 protected Modbus RTU 0x03 Holding Register frames.',
+      howToTestTr: [
+        'Başlat’a basın: Seri Monitör’de [nano] Slave’in gönderdiği sıcaklık/nem kayıtlarının [mega] Master tarafından okunup °C ve % olarak çözümlendiğini görün.',
+        'I2C/Bus sekmesinde RS485 filtresiyle ham Modbus RTU CRC-16 çerçevelerini doğrulayın.',
+      ],
+      howToTestEn: [
+        'Press Run and verify [mega] Master decoding live temperature/humidity holding registers replied by [nano] Slave #2.',
+        'Inspect raw CRC-16 Modbus RTU frames in the I2C/Bus tab under the RS485 filter.',
+      ],
+      expectedTr: '[mega] [MODBUS-M] slave=2 reg0=250 (25.0C) reg1=480 (48.0%)',
+      expectedEn: '[mega] [MODBUS-M] slave=2 reg0=250 (25.0C) reg1=480 (48.0%)',
+    },
   },
 
   {
@@ -1070,14 +1511,21 @@ void setup() {
   esp_now.init();
   mqtt.setServer("192.168.1.10", 1883);
   mqtt.connect("esp1");
+  Serial.println("[ESP1] ESP-NOW + MQTT Sensor Node Ready");
 }
 
 void loop() {
-  byte data[3] = { 1, 2, 3 };
+  static int seq = 0;
+  seq++;
+  byte data[3] = { (byte)seq, 24, 52 };
   esp_now.send("FF:FF:FF:FF:FF:FF", data, 3);
-  mqtt.publish("lab/telemetry", "hello");
+  char msg[32];
+  sprintf(msg, "seq=%d,temp=24.8,ok", seq);
+  mqtt.publish("lab/telemetry", msg);
   mqtt.loop();
-  delay(1000);
+  Serial.print("[ESP1] ESP-NOW TX + MQTT PUB lab/telemetry -> ");
+  Serial.println(msg);
+  delay(450);
 }
 `,
       },
@@ -1095,16 +1543,35 @@ void setup() {
   mqtt.setServer("192.168.1.10", 1883);
   mqtt.connect("esp2");
   mqtt.subscribe("lab/telemetry");
+  Serial.println("[ESP2] MQTT Gateway subscribed to lab/telemetry");
 }
 
 void loop() {
+  static int hb = 0;
+  hb++;
   mqtt.loop();
-  delay(1000);
+  Serial.print("[ESP2] GW online tick="); Serial.print(hb);
+  Serial.println(" topic=lab/telemetry");
+  delay(500);
 }
 `,
       },
     ],
     highlights: ['ESP-NOW', 'MQTT', 'Multi-MCU'],
+    guide: {
+      summaryTr: 'İki ESP32-WROOM-32 düğümü sanal kablosuz katmanda haberleşir: ESP1 eşler arası ESP-NOW paketi gönderip yerel MQTT broker üzerindeki lab/telemetry konusuna veri yayınlar, ESP2 ise ağ geçidi olarak abone olur.',
+      summaryEn: 'Two ESP32-WROOM-32 nodes communicate over the virtual wireless bus: ESP1 broadcasts peer-to-peer ESP-NOW packets and publishes to MQTT topic lab/telemetry while ESP2 subscribes as gateway.',
+      howToTestTr: [
+        'Başlat’a basın ve Seri Monitör’de her iki ESP32 düğümünün yayın/abonelik loglarını izleyin.',
+        'I2C/Bus sekmesinden ESPNOW ve MQTT filtreleriyle kablosuz paket akışını inceleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and observe live ESP1 publish + ESP2 gateway telemetry in Serial Monitor.',
+        'Switch to I2C/Bus tab and filter by ESPNOW and MQTT to inspect wireless packets.',
+      ],
+      expectedTr: '[esp1] [ESP1] ESP-NOW TX + MQTT PUB lab/telemetry -> seq=1,temp=24.8,ok',
+      expectedEn: '[esp1] [ESP1] ESP-NOW TX + MQTT PUB lab/telemetry -> seq=1,temp=24.8,ok',
+    },
   },
 ];
 

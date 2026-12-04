@@ -45,6 +45,7 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
   try {
     switch (cmd.type) {
       case 'load': {
+        stopLoop();
         const diagnostics = engine.load({
           parts: cmd.parts,
           wires: cmd.wires,
@@ -52,14 +53,25 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
           filesByMcu: cmd.filesByMcu,
         });
         emit({ type: 'compiled', diagnostics });
+        const hasCompileErrors = diagnostics.some((d) => d.severity === 'error');
+        if (cmd.autoStart && !hasCompileErrors) {
+          engine.start();
+          startLoop();
+        }
         pushSnapshot();
         break;
       }
-      case 'start':
+      case 'start': {
+        const snap = engine.getSnapshot();
+        if (snap.compileDiagnostics.some((d) => d.severity === 'error')) {
+          pushSnapshot();
+          break;
+        }
         engine.start();
         startLoop();
         pushSnapshot();
         break;
+      }
       case 'pause':
         engine.pause();
         pushSnapshot();

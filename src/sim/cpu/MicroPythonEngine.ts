@@ -31,6 +31,16 @@ function pyTokenize(s: string): { type: string; value: string }[] {
   while (i < s.length) {
     const c = s[i];
     if (/\s/.test(c)) { i++; continue; }
+    if ((c === 'f' || c === 'F') && (s[i + 1] === '"' || s[i + 1] === "'")) {
+      const quote = s[i + 1];
+      let j = i + 2; let str = '';
+      while (j < s.length && s[j] !== quote) {
+        if (s[j] === '\\') { str += s[j + 1]; j += 2; } else { str += s[j]; j++; }
+      }
+      toks.push({ type: 'fstr', value: str });
+      i = j + 1;
+      continue;
+    }
     if (c === '"' || c === "'") {
       const quote = c;
       let j = i + 1; let str = '';
@@ -159,6 +169,7 @@ class PyParser {
     if (!t) return { type: 'None' };
     if (t.type === 'num') { this.next(); return { type: 'Number', value: t.value }; }
     if (t.type === 'str') { this.next(); return { type: 'String', value: t.value }; }
+    if (t.type === 'fstr') { this.next(); return { type: 'FString', value: t.value }; }
     if (t.value === '(') {
       this.next();
       if (this.peek() && this.peek().value === ')') {
@@ -856,6 +867,40 @@ export class MicroPythonEngine implements IMcuRuntime {
     switch (node.type) {
       case 'Number': return parseFloat(node.value);
       case 'String': return node.value;
+      case 'FString': {
+        const tmpl = String(node.value ?? '');
+        let out = '';
+        let idx = 0;
+        while (idx < tmpl.length) {
+          if (tmpl[idx] === '{' && tmpl[idx + 1] === '{') { out += '{'; idx += 2; continue; }
+          if (tmpl[idx] === '}' && tmpl[idx + 1] === '}') { out += '}'; idx += 2; continue; }
+          if (tmpl[idx] === '{') {
+            const end = tmpl.indexOf('}', idx + 1);
+            if (end > idx) {
+              const inner = tmpl.slice(idx + 1, end);
+              const colon = inner.indexOf(':');
+              const exprSrc = (colon >= 0 ? inner.slice(0, colon) : inner).trim();
+              const spec = colon >= 0 ? inner.slice(colon + 1).trim() : '';
+              const exprAst = new PyParser(pyTokenize(exprSrc)).parseExpr();
+              const val = yield* this.evalExpr(exprAst, env);
+              if (spec) {
+                const fMatch = spec.match(/\.(\d+)f$/);
+                if (fMatch) out += Number(val).toFixed(parseInt(fMatch[1], 10));
+                else if (spec.endsWith('d')) out += String(Math.trunc(Number(val)));
+                else if (spec.endsWith('x')) out += (Number(val) >>> 0).toString(16);
+                else if (spec.endsWith('X')) out += (Number(val) >>> 0).toString(16).toUpperCase();
+                else out += String(val ?? '');
+              } else {
+                out += String(val ?? '');
+              }
+              idx = end + 1;
+              continue;
+            }
+          }
+          out += tmpl[idx++];
+        }
+        return out;
+      }
       case 'Bool': return node.value;
       case 'None': return null;
       case 'List': {

@@ -809,5 +809,281 @@ export function renderExtendedHardwareSvg(
     );
   }
 
+  if (t === 'reg-lm7805') {
+    return (
+      <g>
+        {/* TO-220 Aluminum Heatsink Tab */}
+        <rect x={14} y={4} width={w - 28} height={22} rx={2} fill="#94a3b8" stroke="#cbd5e1" strokeWidth={1} />
+        <circle cx={cx} cy={14} r={5.5} fill="#0b1019" stroke="#64748b" strokeWidth={1} />
+        {/* Black Epoxy Body */}
+        <rect x={12} y={24} width={w - 24} height={36} rx={2.5} fill="#111827" stroke="#475569" strokeWidth={1.2} />
+        <text x={cx} y={39} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">LM7805T</text>
+        <text x={cx} y={51} textAnchor="middle" fontSize={6} fontWeight="600" fill="#94a3b8" fontFamily="var(--font-mono)">+5V 1.5A</text>
+        {/* Leads */}
+        <line x1={20} y1={60} x2={20} y2={h} stroke="#cbd5e1" strokeWidth={2.5} />
+        <line x1={40} y1={60} x2={40} y2={h} stroke="#cbd5e1" strokeWidth={2.5} />
+        <line x1={60} y1={60} x2={60} y2={h} stroke="#cbd5e1" strokeWidth={2.5} />
+      </g>
+    );
+  }
+
+  if (t === 'reg-ams1117-33') {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e3a8a" stroke="#60a5fa" strokeWidth={1.2} />
+        {/* SOT-223 Package */}
+        <rect x={cx - 14} y={10} width={28} height={8} rx={1} fill="#cbd5e1" />
+        <rect x={cx - 20} y={18} width={40} height={24} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={1} />
+        <text x={cx} y={30} textAnchor="middle" fontSize={6} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">AMS1117</text>
+        <text x={cx} y={39} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#38bdf8" fontFamily="var(--font-mono)">3.3V LDO</text>
+        {/* SMD Tabs & Filter Caps */}
+        <rect x={16} y={42} width={6} height={10} fill="#cbd5e1" />
+        <rect x={37} y={42} width={6} height={10} fill="#cbd5e1" />
+        <rect x={58} y={42} width={6} height={10} fill="#cbd5e1" />
+        <rect x={6} y={24} width={6} height={12} rx={1} fill="#d97706" />
+        <rect x={w - 12} y={24} width={6} height={12} rx={1} fill="#d97706" />
+      </g>
+    );
+  }
+
+  if (t === 'buck-lm2596') {
+    const vout = Number(part.attrs?.vout ?? 5.0);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1d4ed8" stroke="#60a5fa" strokeWidth={1.4} />
+        {/* Electrolytic Caps */}
+        <circle cx={24} cy={cy} r={14} fill="#0f172a" stroke="#94a3b8" strokeWidth={1.5} />
+        <path d={`M17,${cy} L31,${cy} M24,${cy - 7} L24,${cy + 7}`} stroke="#64748b" strokeWidth={0.8} />
+        <circle cx={w - 24} cy={cy} r={14} fill="#0f172a" stroke="#94a3b8" strokeWidth={1.5} />
+        <path d={`M${w - 31},${cy} L${w - 17},${cy} M${w - 24},${cy - 7} L${w - 24},${cy + 7}`} stroke="#64748b" strokeWidth={0.8} />
+        {/* 33uH Inductor */}
+        <rect x={cx - 15} y={14} width={30} height={24} rx={4} fill="#1e293b" stroke="#64748b" strokeWidth={1.2} />
+        <text x={cx} y={29} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">330</text>
+        {/* Brass Trimpot */}
+        <rect x={cx - 24} y={46} width={22} height={16} rx={1.5} fill="#0284c7" stroke="#7dd3fc" strokeWidth={0.9} />
+        <circle cx={cx - 20} cy={54} r={3.2} fill="#fbbf24" stroke="#92400e" strokeWidth={0.7} />
+        {/* LM2596S IC */}
+        <rect x={cx + 2} y={44} width={24} height={18} rx={2} fill="#0f172a" stroke="#475569" strokeWidth={0.9} />
+        <text x={cx} y={10} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#dbeafe" fontFamily="var(--font-mono)">LM2596S {vout.toFixed(1)}V</text>
+        <text x={cx} y={h - 4} textAnchor="middle" fontSize={5.5} fontWeight="600" fill="#93c5fd" fontFamily="var(--font-mono)">DC-DC BUCK 3A</text>
+      </g>
+    );
+  }
+
+  if (t === 'diode-1n5819' || t === 'diode-zener-5v1') {
+    const isZener = t === 'diode-zener-5v1';
+    const vz = Number(part.attrs?.vz ?? 5.1);
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={18} y2={cy} stroke="#cbd5e1" strokeWidth={2.6} />
+        <line x1={w - 18} y1={cy} x2={w} y2={cy} stroke="#cbd5e1" strokeWidth={2.6} />
+        <rect
+          x={18}
+          y={cy - 10}
+          width={w - 36}
+          height={20}
+          rx={3}
+          fill={isZener ? '#c2410c' : '#111827'}
+          stroke={isZener ? '#fdba74' : '#475569'}
+          strokeWidth={1.2}
+        />
+        {/* Cathode Band */}
+        <rect x={w - 28} y={cy - 10} width={7} height={20} fill={isZener ? '#0f172a' : '#cbd5e1'} />
+        <text x={cx - 4} y={cy + 3} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          {isZener ? `${vz.toFixed(1)}V` : '1N5819'}
+        </text>
+        <text x={cx} y={h - 2} textAnchor="middle" fontSize={5} fontWeight="600" fill="#94a3b8" fontFamily="var(--font-mono)">
+          {isZener ? '1N4733A ZENER' : 'SCHOTTKY'}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'fuse-500ma') {
+    const blown = Boolean(visual?.smoke || visual?.textOverlay === 'BLOWN');
+    const rating = Number(part.attrs?.ratingMa ?? 500);
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={10} y2={cy} stroke="#cbd5e1" strokeWidth={2.5} />
+        <line x1={w - 10} y1={cy} x2={w} y2={cy} stroke="#cbd5e1" strokeWidth={2.5} />
+        {/* Metal End Caps */}
+        <rect x={10} y={cy - 10} width={12} height={20} rx={2} fill="#94a3b8" stroke="#e2e8f0" strokeWidth={1} />
+        <rect x={w - 22} y={cy - 10} width={12} height={20} rx={2} fill="#94a3b8" stroke="#e2e8f0" strokeWidth={1} />
+        {/* Glass Tube */}
+        <rect x={22} y={cy - 9} width={w - 44} height={18} fill={blown ? '#1f1215' : '#0f172a'} fillOpacity={0.78} stroke="#64748b" strokeWidth={1} />
+        {/* Filament */}
+        {blown ? (
+          <g>
+            <line x1={22} y1={cy} x2={cx - 6} y2={cy - 3} stroke="#ef4444" strokeWidth={1.3} />
+            <line x1={cx + 6} y1={cy + 3} x2={w - 22} y2={cy} stroke="#ef4444" strokeWidth={1.3} />
+            <circle cx={cx} cy={cy} r={4} fill="#ef4444" fillOpacity={0.35} />
+          </g>
+        ) : (
+          <line x1={22} y1={cy} x2={w - 22} y2={cy} stroke="#fbbf24" strokeWidth={1.5} />
+        )}
+        <text x={cx} y={h - 2} textAnchor="middle" fontSize={5.5} fontWeight="700" fill={blown ? '#f87171' : '#e2e8f0'} fontFamily="var(--font-mono)">
+          {blown ? 'BLOWN' : `FUSE ${rating}mA`}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'inductor-100uh') {
+    const uH = Number(part.attrs?.inductanceUh ?? 100);
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={14} y2={cy} stroke="#cbd5e1" strokeWidth={2.4} />
+        <line x1={w - 14} y1={cy} x2={w} y2={cy} stroke="#cbd5e1" strokeWidth={2.4} />
+        {/* Ferrite Core */}
+        <rect x={14} y={cy - 11} width={w - 28} height={22} rx={4} fill="#1e293b" stroke="#475569" strokeWidth={1.1} />
+        {/* Copper Windings */}
+        <path
+          d={`M18,${cy} q5,-12 10,0 q5,-12 10,0 q5,-12 10,0 q5,-12 10,0`}
+          fill="none"
+          stroke="#d97706"
+          strokeWidth={2.4}
+          strokeLinecap="round"
+        />
+        <text x={cx} y={h - 2} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#fcd34d" fontFamily="var(--font-mono)">
+          {uH}uH
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'opamp-lm358') {
+    return (
+      <g>
+        <rect x={8} y={6} width={w - 16} height={h - 12} rx={3} fill="#14171d" stroke="#475569" strokeWidth={1.3} />
+        {/* Pin-1 Notch */}
+        <path d={`M${cx - 8},6 a8,8 0 0 0 16,0`} fill="#0b1019" stroke="#64748b" strokeWidth={1} />
+        <circle cx={18} cy={18} r={2.2} fill="#94a3b8" />
+        {/* Dual Op-Amp Triangle Silkscreen */}
+        <polygon points={`${cx - 10},${cy - 12} ${cx - 10},${cy + 12} ${cx + 12},${cy}`} fill="none" stroke="#38bdf8" strokeWidth={1.2} />
+        <text x={cx} y={26} textAnchor="middle" fontSize={7} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">TI LM358N</text>
+        <text x={cx} y={h - 12} textAnchor="middle" fontSize={5.5} fontWeight="600" fill="#94a3b8" fontFamily="var(--font-mono)">DUAL OP-AMP</text>
+      </g>
+    );
+  }
+
+  if (t === 'optocoupler-pc817') {
+    return (
+      <g>
+        <rect x={8} y={6} width={w - 16} height={h - 12} rx={3} fill="#111827" stroke="#64748b" strokeWidth={1.3} />
+        <circle cx={16} cy={16} r={2} fill="#e2e8f0" />
+        {/* Isolation Barrier Dashed Line */}
+        <line x1={cx} y1={14} x2={cx} y2={h - 14} stroke="#38bdf8" strokeWidth={0.9} strokeDasharray="3 2" />
+        {/* IR LED Symbol (Left) */}
+        <polygon points={`18,${cy - 6} 28,${cy - 6} 23,${cy + 4}`} fill="#f97316" />
+        <line x1={18} y1={cy + 4} x2={28} y2={cy + 4} stroke="#f97316" strokeWidth={1.2} />
+        {/* Phototransistor Symbol (Right) */}
+        <line x1={cx + 10} y1={cy - 8} x2={cx + 10} y2={cy + 8} stroke="#22c55e" strokeWidth={1.4} />
+        <line x1={cx + 10} y1={cy - 4} x2={cx + 20} y2={cy - 10} stroke="#22c55e" strokeWidth={1.2} />
+        <line x1={cx + 10} y1={cy + 4} x2={cx + 20} y2={cy + 10} stroke="#22c55e" strokeWidth={1.2} />
+        <text x={cx} y={h - 10} textAnchor="middle" fontSize={6} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">PC817X</text>
+      </g>
+    );
+  }
+
+  if (t === 'sht31-temp-hum') {
+    const temp = Number(part.attrs?.temperature ?? 24.5);
+    const hum = Number(part.attrs?.humidity ?? 48);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#4c1d95" stroke="#a78bfa" strokeWidth={1.3} />
+        <circle cx={8} cy={8} r={2.5} fill="#fbbf24" />
+        <circle cx={w - 8} cy={8} r={2.5} fill="#fbbf24" />
+        {/* White PTFE Sensor Cap */}
+        <rect x={cx - 14} y={cy - 14} width={28} height={24} rx={2.5} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1.2} />
+        <rect x={cx - 8} y={cy - 8} width={16} height={12} rx={1.5} fill="#e2e8f0" />
+        <text x={cx} y={14} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#ede9fe" fontFamily="var(--font-mono)">SENSIRION SHT31-D</text>
+        <text x={cx} y={h - 7} textAnchor="middle" fontSize={6} fontWeight="700" fill="#ddd6fe" fontFamily="var(--font-mono)">
+          {temp.toFixed(1)}C {hum.toFixed(0)}%
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'water-level-sensor') {
+    const lvl = Math.max(0, Math.min(100, Number(part.attrs?.levelPct ?? 35)));
+    const waterH = Math.round(((h - 24) * lvl) / 100);
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#991b1b" stroke="#f87171" strokeWidth={1.3} />
+        {/* 10 Parallel Gold Immersion Traces */}
+        {Array.from({ length: 10 }, (_, i) => (
+          <rect key={i} x={12 + i * 10} y={24} width={4} height={h - 32} rx={1} fill="#fbbf24" />
+        ))}
+        {/* Live Water Immersion Overlay */}
+        {waterH > 0 && (
+          <rect
+            x={4}
+            y={h - 6 - waterH}
+            width={w - 8}
+            height={waterH}
+            rx={2}
+            fill="#0ea5e9"
+            fillOpacity={0.42}
+            stroke="#38bdf8"
+            strokeWidth={0.9}
+          />
+        )}
+        <text x={cx} y={16} textAnchor="middle" fontSize={6} fontWeight="700" fill="#fecaca" fontFamily="var(--font-mono)">
+          HW-038 WATER {lvl.toFixed(0)}%
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'laser-ky008') {
+    const active = (visual?.leds?.[0]?.brightness ?? 0) > 0.15;
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#111827" stroke="#475569" strokeWidth={1.3} />
+        {/* Brass 650nm Laser Barrel */}
+        <rect x={24} y={10} width={52} height={24} rx={3} fill="#b45309" stroke="#fbbf24" strokeWidth={1.2} />
+        <rect x={68} y={13} width={10} height={18} rx={1.5} fill="#92400e" stroke="#fcd34d" strokeWidth={0.9} />
+        {/* Aperture Lens + Active 650nm Red Beam */}
+        <circle cx={78} cy={22} r={4.5} fill={active ? '#ef4444' : '#334155'} stroke="#fca5a5" strokeWidth={0.9} />
+        {active && (
+          <g>
+            <line x1={82} y1={22} x2={w + 26} y2={22} stroke="#ef4444" strokeWidth={2.5} strokeLinecap="round" />
+            <line x1={82} y1={22} x2={w + 26} y2={22} stroke="#fecaca" strokeWidth={1} strokeLinecap="round" />
+          </g>
+        )}
+        <text x={cx} y={48} textAnchor="middle" fontSize={6} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">KY-008 650nm</text>
+      </g>
+    );
+  }
+
+  if (t === 'limit-switch') {
+    const pressed = Boolean(part.attrs?.pressed);
+    return (
+      <g>
+        {/* Switch Body */}
+        <rect x={8} y={24} width={w - 16} height={38} rx={3} fill="#18181b" stroke="#52525b" strokeWidth={1.3} />
+        <circle cx={18} cy={46} r={3} fill="#0b1019" stroke="#71717a" strokeWidth={0.9} />
+        <circle cx={w - 18} cy={46} r={3} fill="#0b1019" stroke="#71717a" strokeWidth={0.9} />
+        {/* Plunger Button */}
+        <rect x={cx - 5} y={pressed ? 20 : 16} width={10} height={8} rx={1.5} fill="#ef4444" />
+        {/* Stainless Roller Lever Arm */}
+        <line
+          x1={14}
+          y1={24}
+          x2={w - 16}
+          y2={pressed ? 19 : 9}
+          stroke="#cbd5e1"
+          strokeWidth={2.6}
+          strokeLinecap="round"
+        />
+        <circle cx={w - 14} cy={pressed ? 18 : 8} r={4.5} fill="#94a3b8" stroke="#e2e8f0" strokeWidth={1} />
+        <text x={cx} y={42} textAnchor="middle" fontSize={6} fontWeight="700" fill="#e4e4e7" fontFamily="var(--font-mono)">KW11-3Z</text>
+        <text x={cx} y={54} textAnchor="middle" fontSize={5.5} fontWeight="600" fill={pressed ? '#22c55e' : '#a1a1aa'} fontFamily="var(--font-mono)">
+          {pressed ? 'NO CLOSED' : 'NC CLOSED'}
+        </text>
+      </g>
+    );
+  }
+
   return null;
 }

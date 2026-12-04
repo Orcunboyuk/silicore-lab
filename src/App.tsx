@@ -21,6 +21,7 @@ import { fromWokwiDiagramJson, toWokwiDiagramJson } from './utils/diagramConvert
 import { WorkbenchCanvas } from './components/canvas/WorkbenchCanvas';
 import { CodeEditorPanel } from './components/editor/CodeEditorPanel';
 import { DiagramJsonPanel } from './components/editor/DiagramJsonPanel';
+import { ProjectGuidePanel } from './components/editor/ProjectGuidePanel';
 import { BusSnifferPanel } from './components/instruments/BusSnifferPanel';
 import { ClassroomGraderModal } from './components/instruments/ClassroomGraderModal';
 import { LogicAnalyzerPanel } from './components/instruments/LogicAnalyzerPanel';
@@ -36,7 +37,7 @@ import { KeyboardShortcutsModal } from './components/layout/KeyboardShortcutsMod
 import { TemplateGalleryModal } from './components/layout/TemplateGalleryModal';
 import { TopBar } from './components/layout/TopBar';
 
-type UpperTab = 'code' | 'diagram';
+type UpperTab = 'code' | 'diagram' | 'guide';
 type LowerTab = 'serial' | 'plotter' | 'logic' | 'scope' | 'silicon' | 'bus' | 'power';
 type MobileView = 'canvas' | 'parts' | 'code' | 'instruments';
 
@@ -214,6 +215,7 @@ export const App: React.FC = () => {
 
   const [snapshot, setSnapshot] = useState<SimStateSnapshot | null>(null);
   const [compileDiags, setCompileDiags] = useState<CompileDiagnostic[]>([]);
+  const [buildStatus, setBuildStatus] = useState<'idle' | 'ok' | 'error'>('idle');
 
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
@@ -358,6 +360,7 @@ export const App: React.FC = () => {
 
     const unsubCompile = client.onCompiled((diags) => {
       setCompileDiags(diags);
+      setBuildStatus(diags.some((d) => d.severity === 'error') ? 'error' : 'ok');
     });
 
     client.send({
@@ -399,6 +402,7 @@ export const App: React.FC = () => {
       setSelectedWireId(null);
       setDmmProbes({ red: null, black: null });
       setCodeDirty(false);
+      setBuildStatus('idle');
       if (tplId) setActiveTemplateId(tplId);
       historyRef.current = { past: [], future: [] };
       syncHistoryFlags();
@@ -437,22 +441,30 @@ export const App: React.FC = () => {
     const client = workerRef.current;
     if (!client) return;
     setCodeDirty(false);
-    client.send({ type: 'load', parts, wires, files });
-  }, [parts, wires, files]);
+    if (!muted) {
+      piezoRef.current?.setMuted(false);
+    }
+    client.send({ type: 'load', parts, wires, files, autoStart: true });
+  }, [parts, wires, files, muted]);
 
   const handleStartOrResume = useCallback(() => {
     const client = workerRef.current;
     if (!client) return;
-    if (codeDirty) {
-      setCodeDirty(false);
-      client.send({ type: 'load', parts, wires, files });
-    }
     if (!muted) {
       // Unlock AudioContext inside user click gesture
       piezoRef.current?.setMuted(false);
     }
+    if (codeDirty) {
+      setCodeDirty(false);
+      client.send({ type: 'load', parts, wires, files, autoStart: true });
+      return;
+    }
+    if (compileDiags.some((d) => d.severity === 'error')) {
+      setUpperTab('code');
+      return;
+    }
     client.send({ type: 'start' });
-  }, [codeDirty, parts, wires, files, muted]);
+  }, [codeDirty, compileDiags, parts, wires, files, muted]);
 
   const pushCircuitUpdate = useCallback((nextParts: PlacedComponent[], nextWires: WireConnection[]) => {
     setParts(nextParts);
@@ -1047,6 +1059,14 @@ export const App: React.FC = () => {
               >
                 <span>{t.tabDiagram}</span>
               </button>
+              <button
+                type="button"
+                data-testid="tab-guide"
+                className={`wb-tab ${upperTab === 'guide' ? 'active' : ''}`}
+                onClick={() => setUpperTab('guide')}
+              >
+                <span>{lang === 'tr' ? 'Rehber' : 'Guide'}</span>
+              </button>
             </div>
 
             <div className="wb-panel-body">
@@ -1057,20 +1077,24 @@ export const App: React.FC = () => {
                   diagnostics={compileDiags}
                   theme={theme}
                   lang={lang}
+                  codeDirty={codeDirty}
+                  buildStatus={buildStatus}
                   onSelectFile={setActiveFileName}
                   onChangeFileContent={(name, content) => {
                     setCodeDirty(true);
+                    setBuildStatus('idle');
                     setFiles((prev) =>
                       prev.map((f) => (f.name === name ? { ...f, content } : f)),
                     );
                   }}
                   onAddFile={(file) => {
                     setCodeDirty(true);
+                    setBuildStatus('idle');
                     setFiles((prev) => [...prev, file]);
                   }}
                   onCompileAndLoad={handleCompileAndLoad}
                 />
-              ) : (
+              ) : upperTab === 'diagram' ? (
                 <DiagramJsonPanel
                   parts={parts}
                   wires={wires}
@@ -1078,6 +1102,25 @@ export const App: React.FC = () => {
                   lang={lang}
                   onApplyDiagram={(nextParts, nextWires) => {
                     loadFullProject(nextParts, nextWires, files, activeTemplateId);
+                  }}
+                />
+              ) : (
+                <ProjectGuidePanel
+                  template={PROJECT_TEMPLATES.find((tpl) => tpl.id === activeTemplateId) ?? null}
+                  parts={parts}
+                  wires={wires}
+                  lang={lang}
+                  running={Boolean(snapshot?.running && !snapshot?.paused)}
+                  onStartSim={handleStartOrResume}
+                  onSendSerialCommand={(cmd) => {
+                    const firstMcu = snapshot
+                      ? Array.from(snapshot.mcuTelemetry.keys())[0] ?? ''
+                      : '';
+                    if (!snapshot?.running) {
+                      handleStartOrResume();
+                    }
+                    workerRef.current?.send({ type: 'serialRx', partId: firstMcu, text: `${cmd}\n` });
+                    setLowerTab('serial');
                   }}
                 />
               )}

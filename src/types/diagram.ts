@@ -27,6 +27,16 @@ export interface WokwiDiagramJson {
   dependencies?: Record<string, string>;
 }
 
+export interface ProjectGuide {
+  summaryTr: string;
+  summaryEn: string;
+  howToTestTr: string[];
+  howToTestEn: string[];
+  expectedTr: string;
+  expectedEn: string;
+  serialCommands?: { cmd: string; labelTr: string; labelEn: string }[];
+}
+
 export interface ProjectTemplate {
   id: string;
   titleTr: string;
@@ -42,4 +52,5 @@ export interface ProjectTemplate {
   wires: WireConnection[];
   files: ProjectFile[];
   highlights: string[];
+  guide?: ProjectGuide;
 }

@@ -669,43 +669,86 @@ class Apds9960Model extends RegDevice {
  * INA219 power monitor
  * --------------------------------------------------------------------------*/
 
-class Ina219Model extends RegDevice {
+class Ina219Model extends BaseI2CDevice {
+  private readonly words = new Uint16Array(8);
+  private ptr = 0;
+  private bytePhase = 0;
+  private writeStep = 0;
+  private pendingHi = 0;
+
   constructor(part: PlacedComponent, address: number, env: BusEnvironment) {
     super(part, address, env);
-    u16be(this.regs, 0x00, 0x399f); // config
-    u16be(this.regs, 0x05, 4096); // calibration
+    this.words[0x00] = 0x399f; // config
+    this.words[0x05] = 4096; // calibration
   }
 
   get kind(): string {
     return 'ina219';
   }
 
+  private getCurrentMa(): number {
+    const attrs = this.attrs();
+    if (attrs.currentA !== undefined) {
+      const a = Number(attrs.currentA);
+      if (Number.isFinite(a)) return a * 1000;
+    }
+    return numericAttr(attrs, 'currentMa', 100);
+  }
+
   private ensureData(): void {
     const attrs = this.attrs();
     const busV = numericAttr(attrs, 'busVoltage', 5);
-    const currentMa = numericAttr(attrs, 'currentMa', 100);
+    const currentMa = this.getCurrentMa();
     const shuntOhm = numericAttr(attrs, 'shuntOhm', 0.1);
 
-    const busRaw = clampInt(busV / 0.004, 0, 65535);
+    // TI INA219 datasheet: Bus Voltage Register (0x02) holds 13-bit voltage in bits [15:3] (4mV LSB) + CNVR bit1
+    const busCounts = clampInt(Math.round(busV / 0.004), 0, 0x1fff);
+    const busReg = ((busCounts << 3) | 0x0002) & 0xffff;
     const shuntMv = (currentMa / 1000) * shuntOhm * 1000;
-    const shuntRaw = clampInt(shuntMv / 0.01, -32768, 32767);
-    const powerRaw = clampInt((busV * currentMa) / 20, 0, 65535);
-    const currentRaw = clampInt(currentMa, -32768, 32767);
+    const shuntRaw = clampInt(Math.round(shuntMv / 0.01), -32768, 32767) & 0xffff;
+    const powerRaw = clampInt(Math.round((busV * Math.abs(currentMa)) / 20), 0, 65535);
+    const currentRaw = clampInt(Math.round(currentMa), -32768, 32767) & 0xffff;
 
-    u16be(this.regs, 0x01, shuntRaw & 0xffff);
-    u16be(this.regs, 0x02, busRaw);
-    u16be(this.regs, 0x03, powerRaw);
-    u16be(this.regs, 0x04, currentRaw & 0xffff);
+    this.words[0x01] = shuntRaw;
+    this.words[0x02] = busReg;
+    this.words[0x03] = powerRaw;
+    this.words[0x04] = currentRaw;
   }
 
-  protected readReg(addr: number): number {
-    if (addr >= 0x01 && addr <= 0x04) this.ensureData();
-    return this.regs[addr & 0xff];
+  beginWrite(): void {
+    this.writeStep = 0;
+  }
+
+  write(byte: number): void {
+    const b = byte & 0xff;
+    if (this.writeStep === 0) {
+      this.ptr = b & 0x07;
+      this.bytePhase = 0;
+      this.writeStep = 1;
+    } else if (this.writeStep === 1) {
+      this.pendingHi = b;
+      this.writeStep = 2;
+    } else {
+      this.words[this.ptr] = ((this.pendingHi << 8) | b) & 0xffff;
+      this.writeStep = 1;
+    }
+  }
+
+  beginRead(): void {
+    this.bytePhase = 0;
+    this.ensureData();
+  }
+
+  read(): number {
+    const w = this.words[this.ptr] ?? 0;
+    const out = this.bytePhase === 0 ? (w >> 8) & 0xff : w & 0xff;
+    this.bytePhase = (this.bytePhase + 1) & 1;
+    return out;
   }
 
   visual(): ComponentRuntimeVisual {
     const v = numericAttr(this.attrs(), 'busVoltage', 5);
-    const i = numericAttr(this.attrs(), 'currentMa', 100);
+    const i = this.getCurrentMa();
     return { partId: this.part.id, textOverlay: `${v.toFixed(2)}V ${i.toFixed(0)}mA ${(v * i).toFixed(0)}mW` };
   }
 }

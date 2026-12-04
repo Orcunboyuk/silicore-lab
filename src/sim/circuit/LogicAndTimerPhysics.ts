@@ -252,6 +252,27 @@ export function stepDiscreteLogicAndTimers(
       continue;
     }
 
+    /* ------------------------------ LM358N ------------------------------- */
+    if (type === 'opamp-lm358') {
+      const vcc = voltageOf(part, pins, ['VCC', 'V+', '8'], attrNumber(attrs, 'vcc', GATE_VCC));
+      const vgnd = voltageOf(part, pins, ['GND', 'V-', '4'], 0);
+      if (vcc - vgnd < 2.0) continue;
+      const vHigh = Math.max(vgnd, vcc - 1.2); // real LM358 single-supply rail swing (Vcc - 1.2V)
+      for (const ch of [1, 2]) {
+        const vpPin = pinOf(pins, [`IN${ch}+`]);
+        const vmPin = pinOf(pins, [`IN${ch}-`]);
+        const outPin = pinOf(pins, [`OUT${ch}`]);
+        if (!outPin) continue;
+        const vp = readV(part.id, vpPin?.id);
+        const vm = readV(part.id, vmPin?.id);
+        const diff = vp - vm;
+        const vMid = (vgnd + vHigh) * 0.5;
+        const vOut = Math.min(vHigh, Math.max(vgnd, vMid + diff * 200));
+        drive(part.id, outPin, vOut, 50, 'voltage', `${part.id}.${outPin.id}`);
+      }
+      continue;
+    }
+
     /* ----------------------------- transistors --------------------------- */
     if (type === 'npn-2n2222' || type === 'npn-transistor' || type === 'pnp-2n2222') {
       const bPin = pinOf(pins, ['B', 'BASE', '1']);
