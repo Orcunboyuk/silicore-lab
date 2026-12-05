@@ -7,6 +7,7 @@ import type {
   WireConnection,
 } from '../../types/simulator';
 import { SimulationEngine } from '../SimulationEngine';
+import { resolveCatalogPinId } from '../../catalog/pinAlias';
 
 export function runAutoGraderScenario(
   parts: PlacedComponent[],
@@ -53,7 +54,8 @@ export function runAutoGraderScenario(
   }
 
   const snap = engine.getSnapshot();
-  const checks = scenario.assertions.map((a) => evaluateAssertion(a, snap));
+  const partTypes = new Map(parts.map((p) => [p.id, p.type]));
+  const checks = scenario.assertions.map((a) => evaluateAssertion(a, snap, partTypes));
   const passedCount = checks.filter((c) => c.passed).length;
   const maxScore = 100;
   const score = checks.length > 0 ? Math.round((passedCount / checks.length) * maxScore) : 100;
@@ -71,28 +73,34 @@ export function runAutoGraderScenario(
 function findPinVoltage(
   snap: ReturnType<SimulationEngine['getSnapshot']>,
   partId?: string,
-  pinId?: string
+  pinId?: string,
+  partTypes?: Map<string, string>,
 ): number {
   if (!partId || !pinId) return 0;
+  const pType = partTypes?.get(partId);
+  const resolvedPin = pType ? resolveCatalogPinId(pType, pinId) : pinId;
   const tel = snap.mcuTelemetry.get(partId);
-  if (tel?.pinStates[pinId]) {
-    return tel.pinStates[pinId].voltage;
+  const st = tel?.pinStates[resolvedPin] ?? tel?.pinStates[pinId];
+  if (st && st.digitalOut) {
+    return st.voltage;
   }
   for (const node of snap.nodes.values()) {
-    if (node.pins.some((p) => p.partId === partId && p.pinId === pinId)) {
+    if (node.pins.some((p) => p.partId === partId && (p.pinId === resolvedPin || p.pinId === pinId))) {
       return node.voltage;
     }
   }
+  if (st) return st.voltage;
   return 0;
 }
 
 function evaluateAssertion(
   assertion: AutoGraderAssertion,
-  snap: ReturnType<SimulationEngine['getSnapshot']>
+  snap: ReturnType<SimulationEngine['getSnapshot']>,
+  partTypes?: Map<string, string>,
 ): AutoGraderResult['checks'][number] {
   switch (assertion.kind) {
     case 'pin_voltage_min': {
-      const v = findPinVoltage(snap, assertion.partId, assertion.pinId);
+      const v = findPinVoltage(snap, assertion.partId, assertion.pinId, partTypes);
       const min = assertion.expectedNumber ?? 3.0;
       const ok = v >= min;
       return {
@@ -105,7 +113,7 @@ function evaluateAssertion(
       };
     }
     case 'pin_voltage_max': {
-      const v = findPinVoltage(snap, assertion.partId, assertion.pinId);
+      const v = findPinVoltage(snap, assertion.partId, assertion.pinId, partTypes);
       const max = assertion.expectedNumber ?? 0.8;
       const ok = v <= max;
       return {

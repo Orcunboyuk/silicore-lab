@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CATALOG_MAP } from '../../catalog';
+import { CATALOG_MAP, resolveCatalogPinId } from '../../catalog';
 import type { Lang } from '../../i18n';
 import type { PlacedComponent, SimStateSnapshot, WireEndpoint } from '../../types/simulator';
 import { ldrResistance, thermistorResistance } from '../../sim/peripherals/SensorDevices';
@@ -23,23 +23,34 @@ export interface MultimeterOverlayProps {
   onClose: () => void;
 }
 
-function readPinMetrics(
+export function readPinMetrics(
   ep: WireEndpoint | null,
+  parts: PlacedComponent[],
   snapshot: SimStateSnapshot | null,
 ): { voltage: number; netId?: string } | null {
   if (!ep || !snapshot) return null;
+  const part = parts.find((p) => p.id === ep.partId);
+  const canonPin = part ? resolveCatalogPinId(part.type, ep.pinId) : ep.pinId;
   const tel = snapshot.mcuTelemetry.get(ep.partId);
-  const st = tel?.pinStates[ep.pinId];
+  const st = tel?.pinStates[canonPin] ?? tel?.pinStates[ep.pinId];
   let netId: string | undefined;
   let nodeV: number | undefined;
   snapshot.nodes.forEach((n) => {
-    if (n.pins.some((p) => p.partId === ep.partId && p.pinId === ep.pinId)) {
+    if (
+      n.pins.some(
+        (p) =>
+          p.partId === ep.partId &&
+          (p.pinId === ep.pinId ||
+            p.pinId === canonPin ||
+            (part ? resolveCatalogPinId(part.type, p.pinId) === canonPin : false)),
+      )
+    ) {
       netId = n.netId;
       nodeV = n.voltage;
     }
   });
   return {
-    voltage: st?.voltage ?? nodeV ?? 0,
+    voltage: st?.digitalOut ? st.voltage : (nodeV ?? st?.voltage ?? 0),
     netId,
   };
 }
@@ -57,8 +68,8 @@ export const MultimeterOverlay: React.FC<MultimeterOverlayProps> = ({
   const lastBeepPairRef = useRef<string>('');
 
   const { deltaV, sameNet, resistanceLabel, branchCurrentMa } = useMemo(() => {
-    const r = readPinMetrics(probes.red, snapshot);
-    const b = readPinMetrics(probes.black, snapshot);
+    const r = readPinMetrics(probes.red, parts, snapshot);
+    const b = readPinMetrics(probes.black, parts, snapshot);
     const branchCurrentMa = probes.red ? (snapshot?.branches.get(probes.red.partId)?.currentMa ?? null) : null;
     if (!r || !b) {
       return { deltaV: null as number | null, sameNet: false, resistanceLabel: 'OL', branchCurrentMa };
@@ -74,7 +85,9 @@ export const MultimeterOverlay: React.FC<MultimeterOverlayProps> = ({
       } else if (part && part.type === 'ldr') {
         rOhms = ldrResistance(Number(part.attrs.lux ?? 300));
       } else if (part && (part.type.includes('ntc') || part.type.includes('thermistor'))) {
-        rOhms = thermistorResistance(Number(part.attrs.temperature ?? snapshot?.ambientTempC ?? 25));
+        rOhms = thermistorResistance(
+          Number(part.attrs.tempC ?? part.attrs.temperature ?? snapshot?.ambientTempC ?? 25),
+        );
       } else if (part && part.type.includes('pot')) {
         rOhms = Number(part.attrs.resistanceOhm ?? 10000);
       } else if (def?.electrical?.resistanceOhm !== undefined) {

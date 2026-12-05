@@ -98,7 +98,7 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
         pushSnapshot();
         break;
       case 'setAmbientTemp':
-        engine.ambientTempC = cmd.tempC;
+        engine.setAmbientTemp(cmd.tempC);
         pushSnapshot();
         break;
       case 'setPartAttrs':

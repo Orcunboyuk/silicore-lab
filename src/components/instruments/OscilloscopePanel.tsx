@@ -11,6 +11,7 @@ export interface OscilloscopePanelProps {
   scopeProbes: ProbePinRef[];
   onChangeProbes: (next: ProbePinRef[]) => void;
   lang: Lang;
+  resetKey?: string | number;
 }
 
 const SCOPE_CH_COLORS = ['#eab308', '#38bdf8', '#a855f7', '#22c55e'];
@@ -53,6 +54,7 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   scopeProbes,
   onChangeProbes,
   lang,
+  resetKey,
 }) => {
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fftCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -68,6 +70,11 @@ export const OscilloscopePanel: React.FC<OscilloscopePanelProps> = ({
   const [timeZoom, setTimeZoom] = useState<1 | 2 | 4>(1);
   const [frozen, setFrozen] = useState(false);
   const [frozenSamples, setFrozenSamples] = useState<OscilloscopeSample[]>([]);
+
+  useEffect(() => {
+    setFrozen(false);
+    setFrozenSamples([]);
+  }, [resetKey]);
 
   const baseSamples = useMemo(
     () => (frozen ? frozenSamples : (snapshot?.scopeSamples ?? [])),

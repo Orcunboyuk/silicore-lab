@@ -86,6 +86,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
   onChangeRef.current = onChangeFileContent;
   const onCompileRef = useRef(onCompileAndLoad);
   onCompileRef.current = onCompileAndLoad;
+  const suppressDirtyRef = useRef(false);
 
   useEffect(() => {
     const host = editorHostRef.current;
@@ -138,7 +139,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
         },
       ]),
       EditorView.updateListener.of((upd) => {
-        if (upd.docChanged) {
+        if (upd.docChanged && !suppressDirtyRef.current) {
           onChangeRef.current(activeFile.name, upd.state.doc.toString());
         }
       }),
@@ -174,9 +175,14 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
     if (!view || !activeFile) return;
     const cur = view.state.doc.toString();
     if (cur !== activeFile.content) {
-      view.dispatch({
-        changes: { from: 0, to: cur.length, insert: activeFile.content },
-      });
+      suppressDirtyRef.current = true;
+      try {
+        view.dispatch({
+          changes: { from: 0, to: cur.length, insert: activeFile.content },
+        });
+      } finally {
+        suppressDirtyRef.current = false;
+      }
     }
   }, [activeFile?.content, activeFile?.name]);
 

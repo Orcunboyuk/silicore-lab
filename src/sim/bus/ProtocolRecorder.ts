@@ -175,18 +175,18 @@ export function resolvePin(
 }
 
 export const PIN_CANDIDATES = {
-  sda: ['SDA', 'sda', 'SDA1', 'SDI', 'DATA', 'D', 'A4', 'GPIO21', 'GP0', 'GP4', 'D20', 'PB7'],
-  scl: ['SCL', 'scl', 'SCL1', 'SCK', 'CLK', 'C', 'A5', 'GPIO22', 'GP1', 'GP5', 'D21', 'PB6'],
+  sda: ['SDA', 'sda', 'SDA1', 'SDI', 'DATA', 'D', 'A4', 'GPIO21', 'GPIO8', 'GP0', 'GP4', 'D2', 'D18', 'D20', 'PB7'],
+  scl: ['SCL', 'scl', 'SCL1', 'SCK', 'CLK', 'C', 'A5', 'GPIO22', 'GPIO9', 'GP1', 'GP5', 'D3', 'D19', 'D21', 'PB6'],
   vcc: ['VCC', 'vcc', 'VDD', '3V3', '5V', 'VIN', 'PWR', 'V+', 'VCC_1'],
   gnd: ['GND', 'gnd', 'VSS', '0V', 'GND_1'],
-  mosi: ['MOSI', 'mosi', 'SDI', 'DIN', 'DATA', 'COPI', 'SDA', 'DI'],
-  miso: ['MISO', 'miso', 'SDO', 'DOUT', 'CIPO', 'AD0', 'DO'],
-  sck: ['SCK', 'sck', 'SCLK', 'CLK', 'SCK1'],
-  cs: ['CS', 'cs', 'SS', 'NSS', 'CE', 'CS1', 'CSN'],
+  mosi: ['MOSI', 'mosi', 'SI', 'SDI', 'DIN', 'DATA', 'COPI', 'DI', 'D11', 'D16', 'D51', 'GPIO23', 'GPIO11', 'GPIO7', 'GP3', 'GP19', 'PA7'],
+  miso: ['MISO', 'miso', 'SO', 'SDO', 'DOUT', 'CIPO', 'AD0', 'DO', 'D12', 'D14', 'D50', 'GPIO19', 'GPIO13', 'GPIO2', 'GP4', 'GP16', 'PA6'],
+  sck: ['SCK', 'sck', 'SCLK', 'CLK', 'SCK1', 'D13', 'D15', 'D52', 'GPIO18', 'GPIO12', 'GPIO6', 'GP2', 'GP18', 'PA5'],
+  cs: ['CS', 'cs', 'SS', 'NSS', 'CSN', 'CS1', 'CE', 'D10', 'D17', 'D53', 'GPIO5', 'GPIO10', 'GP5', 'GP17', 'PA4'],
   dc: ['DC', 'dc', 'RS', 'A0', 'D/C', 'D_C'],
   rst: ['RST', 'rst', 'RESET', 'RES', 'RST1'],
-  tx: ['TX', 'tx', 'TXD', 'TXD1', 'SOUT', 'DOUT', 'TXD0', 'D1', 'GPIO1', 'GPIO17', 'GP0', 'PA9'],
-  rx: ['RX', 'rx', 'RXD', 'RXD1', 'SIN', 'DIN', 'RXD0', 'D0', 'GPIO3', 'GPIO16', 'GP1', 'PA10'],
+  tx: ['TX', 'tx', 'TXD', 'TXD1', 'SOUT', 'DOUT', 'TXD0', 'D1', 'D18', 'GPIO1', 'GPIO17', 'GPIO43', 'GPIO21', 'GP0', 'PA9'],
+  rx: ['RX', 'rx', 'RXD', 'RXD1', 'SIN', 'DIN', 'RXD0', 'D0', 'D19', 'GPIO3', 'GPIO16', 'GPIO44', 'GPIO20', 'GP1', 'PA10'],
   onewire: ['DQ', 'DATA', 'OW', '1W', 'ONEWIRE', 'SDA'],
   trig: ['TRIG', 'TRIGGER', 'T', 'TX'],
   echo: ['ECHO', 'E', 'RX'],
@@ -565,7 +565,7 @@ export class ProtocolRecorder {
     status?: number;
   }): DecodedProtocolFrame {
     return this.recordFrame({
-      protocol: 'MQTT',
+      protocol: 'HTTP',
       startNs: params.startNs,
       endNs: params.endNs,
       summary: `HTTP ${params.method} ${params.url} ${params.status ?? 200}`,
@@ -634,7 +634,8 @@ export class ProtocolRecorder {
     lines.push('$timescale 1ns $end');
     lines.push('$scope module logic $end');
     for (let i = 0; i < channelCount; i += 1) {
-      lines.push(`$var wire 1 ${vcdIdentifier(i)} ${names[i]} $end`);
+      const safeName = names[i].replace(/[^A-Za-z0-9_]/g, '_') || `CH${i}`;
+      lines.push(`$var wire 1 ${vcdIdentifier(i)} ${safeName} $end`);
     }
     lines.push('$upscope $end');
     lines.push('$enddefinitions $end');

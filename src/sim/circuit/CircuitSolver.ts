@@ -167,7 +167,7 @@ const POWER_DEFAULT_VOLTAGE: Record<string, number> = {
 };
 
 const MCU_PATTERN =
-  /^(arduino|raspberry-pi|pico|esp32|esp8266|stm32|teensy|atmega|attiny|pic|mcs51|8051|mcu)/i;
+  /^(arduino|raspberry-pi|rpi-pico|pico|esp32|esp8266|stm32|teensy|atmega|attiny|pic|mcs51|8051|mcu)/i;
 
 const IC_PATTERN = /^ic-|^74hc|^74ls|^cd40/i;
 
@@ -367,6 +367,7 @@ interface BuiltElements {
   mosfets: MosfetEl[];
   all: Element[];
   sourcePins: Set<string>;
+  directShortNets: Set<string>;
 }
 
 function isDiodeOn(el: DiodeEl, va: number, vk: number): boolean {
@@ -511,7 +512,7 @@ export class CircuitSolver {
     const lastVoltages =
       (state.logicStates.get(NODE_V_KEY) as Map<string, number> | undefined) ?? new Map<string, number>();
 
-    const built = this.buildElements(parts, netlist, catalogMap, drives, lastVoltages, dt);
+    const built = this.buildElements(parts, netlist, catalogMap, drives, lastVoltages, dt, refNet);
 
     /* ----------------------------- Newton loop ---------------------------- */
     let nodeVoltages = new Map<string, number>(lastVoltages);
@@ -682,6 +683,7 @@ export class CircuitSolver {
 
     /* ----------------------------- Shorts -------------------------------- */
     const shortNets = detectShorts(built, refNet, nodeVoltages, dt, state);
+    for (const sn of built.directShortNets) shortNets.add(sn);
 
     /* ---------------------------- Currents -------------------------------- */
     const currents: number[] = built.all.map((el) => {
@@ -778,6 +780,52 @@ export class CircuitSolver {
       }
     });
 
+    // Record BJT and MOSFET branch telemetry (collector/drain current & power dissipation)
+    const addPartStat = (partId: string, ma: number, mw: number) => {
+      let stat = partStats.get(partId);
+      if (!stat) {
+        stat = { currentMa: 0, powerMw: 0, maxCurrentMa: 0, ledMa: 0 };
+        partStats.set(partId, stat);
+      }
+      stat.currentMa += ma;
+      stat.maxCurrentMa = Math.max(stat.maxCurrentMa, ma);
+      stat.powerMw += mw;
+    };
+    for (const bjt of built.bjts) {
+      const vb = nodeVoltages.get(bjt.baseNet) ?? 0;
+      const vc = nodeVoltages.get(bjt.collectorNet) ?? 0;
+      const ve = nodeVoltages.get(bjt.emitterNet) ?? 0;
+      let ic = 0;
+      let vce = 0;
+      if (bjt.type === 'npn' && vb - ve > 0.68) {
+        const ib = (vb - ve - 0.68) / 25;
+        vce = Math.max(0, vc - ve);
+        ic = vce < 0.2 ? vce / 2.5 : 120 * ib;
+      } else if (bjt.type === 'pnp' && ve - vb > 0.68) {
+        const ib = (ve - vb - 0.68) / 25;
+        vce = Math.max(0, ve - vc);
+        ic = vce < 0.2 ? vce / 2.5 : 120 * ib;
+      }
+      addPartStat(bjt.partId, Math.abs(ic) * 1000, Math.abs(ic * vce) * 1000);
+    }
+    for (const m of built.mosfets) {
+      const vg = nodeVoltages.get(m.gateNet) ?? 0;
+      const vd = nodeVoltages.get(m.drainNet) ?? 0;
+      const vs = nodeVoltages.get(m.sourceNet) ?? 0;
+      let id = 0;
+      let vds = 0;
+      if (m.type === 'nmos' && vg - vs > 2.2) {
+        const vov = vg - vs - 2.2;
+        vds = Math.max(0, vd - vs);
+        id = vds < vov ? 0.8 * vov * vds : 0.5 * 0.8 * vov * vov + 0.02 * vds;
+      } else if (m.type === 'pmos' && vs - vg > 2.2) {
+        const vov = vs - vg - 2.2;
+        vds = Math.max(0, vs - vd);
+        id = vds < vov ? 0.8 * vov * vds : 0.5 * 0.8 * vov * vov + 0.02 * vds;
+      }
+      addPartStat(m.partId, Math.abs(id) * 1000, Math.abs(id * vds) * 1000);
+    }
+
     const mcuPackageCurrentsMa = new Map<string, number>();
     for (const mcuId of mcuIds) {
       const quiescentMa = partStats.get(mcuId)?.currentMa ?? 0;
@@ -821,19 +869,17 @@ export class CircuitSolver {
 
       state.partTempsC.set(part.id, temp);
 
-      // Coulomb-counting battery State-of-Charge discharge tracking
+      // Coulomb-counting battery State-of-Charge tracking (signed: >0 discharges, <0 charges)
       const batProf = BATTERY_PROFILES[part.type.toLowerCase()];
       if (batProf && dt > 0) {
-        let batMa = currentMa;
-        if (batMa <= 0) {
-          for (const s of built.sources) {
-            if (s.partId !== part.id) continue;
-            const va = nodeVoltages.get(s.a) ?? 0;
-            const vk = nodeVoltages.get(s.k) ?? 0;
-            batMa += Math.abs(elementCurrent(s, va, vk, 0, dt)) * 1000;
-          }
+        let signedBatMa = 0;
+        for (const s of built.sources) {
+          if (s.partId !== part.id) continue;
+          const va = nodeVoltages.get(s.a) ?? 0;
+          const vk = nodeVoltages.get(s.k) ?? 0;
+          signedBatMa += elementCurrent(s, va, vk, 0, dt) * 1000;
         }
-        if (batMa > 0) {
+        if (Math.abs(signedBatMa) > 1e-6) {
           const capMah = Math.max(10, Number(part.attrs?.capacityMah ?? batProf.defaultMah));
           const attrSoc = Number(part.attrs?.socPct ?? 100);
           const lastAttrKey = `${part.id}:batAttrSoc`;
@@ -844,8 +890,8 @@ export class CircuitSolver {
               ? (state.logicStates.get(socKey) as number)
               : clamp(attrSoc, 0, 100);
           const accel = Math.max(1, Number(part.attrs?.dischargeAccel ?? 1));
-          const drainPct = ((batMa * (dt / 3600)) / capMah) * 100 * accel;
-          curSoc = clamp(curSoc - drainPct, 0, 100);
+          const deltaPct = ((signedBatMa * (dt / 3600)) / capMah) * 100 * accel;
+          curSoc = clamp(curSoc - deltaPct, 0, 100);
           state.logicStates.set(lastAttrKey, attrSoc);
           state.logicStates.set(socKey, curSoc);
           state.logicStates.set(`${part.id}:batOcv`, batteryOcv(batProf, curSoc));
@@ -911,9 +957,25 @@ export class CircuitSolver {
       }
     });
 
+    const partTypeById = new Map<string, string>(parts.map((p) => [p.id, p.type.toLowerCase()]));
+    const isChargerBatteryPair = (partIds: Set<string>): boolean => {
+      if (partIds.size < 2) return false;
+      let hasCharger = false;
+      let hasBattery = false;
+      for (const pid of partIds) {
+        const pt = partTypeById.get(pid) ?? '';
+        if (pt === 'tp4056-charger') hasCharger = true;
+        else if (BATTERY_PROFILES[pt] !== undefined || pt === 'battery') hasBattery = true;
+        else return false;
+      }
+      return hasCharger && hasBattery;
+    };
+
     const sourceLabels = new Map<string, string[]>();
     const terminalVoltages = new Map<string, number[]>();
+    const terminalPartIds = new Map<string, Set<string>>();
     const pairVoltages = new Map<string, number[]>();
+    const pairPartIds = new Map<string, Set<string>>();
     const addTo = (map: Map<string, number[]>, key: string, value: number) => {
       let list = map.get(key);
       if (!list) {
@@ -921,6 +983,14 @@ export class CircuitSolver {
         map.set(key, list);
       }
       list.push(value);
+    };
+    const addPartId = (map: Map<string, Set<string>>, key: string, pid: string) => {
+      let set = map.get(key);
+      if (!set) {
+        set = new Set<string>();
+        map.set(key, set);
+      }
+      set.add(pid);
     };
 
     for (const s of built.sources) {
@@ -933,10 +1003,17 @@ export class CircuitSolver {
         if (!labels.includes(s.label)) labels.push(s.label);
       }
       // Only ground-referenced sources can be compared in absolute terms.
-      if (s.k === refNet) addTo(terminalVoltages, s.a, s.v);
-      if (s.a === refNet) addTo(terminalVoltages, s.k, 0);
+      if (s.k === refNet) {
+        addTo(terminalVoltages, s.a, s.v);
+        addPartId(terminalPartIds, s.a, s.partId);
+      }
+      if (s.a === refNet) {
+        addTo(terminalVoltages, s.k, -s.v);
+        addPartId(terminalPartIds, s.k, s.partId);
+      }
       const pair = s.a < s.k ? `${s.a}|${s.k}` : `${s.k}|${s.a}`;
       addTo(pairVoltages, pair, s.v);
+      addPartId(pairPartIds, pair, s.partId);
     }
 
     const nodes = new Map<string, ElectricalNode>();
@@ -947,14 +1024,17 @@ export class CircuitSolver {
       for (const i of indices) nodeCurrent = Math.max(nodeCurrent, Math.abs(currents[i]) * 1000);
 
       const volts = terminalVoltages.get(net) ?? [];
+      const termPids = terminalPartIds.get(net) ?? new Set<string>();
       let conflict = false;
-      if (volts.length > 1) {
+      if (volts.length > 1 && !isChargerBatteryPair(termPids)) {
         conflict = Math.max(...volts) - Math.min(...volts) > 0.2;
       }
       if (!conflict) {
         for (const [pair, values] of pairVoltages) {
           const [pa, pk] = pair.split('|');
           if (pa !== net && pk !== net) continue;
+          const pPids = pairPartIds.get(pair) ?? new Set<string>();
+          if (isChargerBatteryPair(pPids)) continue;
           if (values.length > 1 && Math.max(...values) - Math.min(...values) > 0.2) {
             conflict = true;
             break;
@@ -1004,6 +1084,7 @@ export class CircuitSolver {
     drives: Map<string, PinDriveSource>,
     lastVoltages: Map<string, number>,
     dt: number,
+    refNet: string,
   ): BuiltElements {
     const resistors: ResistorEl[] = [];
     const sources: SourceEl[] = [];
@@ -1012,6 +1093,8 @@ export class CircuitSolver {
     const bjts: BjtEl[] = [];
     const mosfets: MosfetEl[] = [];
     const sourcePins = new Set<string>();
+    const directShortNets = new Set<string>();
+    const mcuGndByPart = new Map<string, string>();
     const state = this.state;
 
     const pushResistor = (partId: string, a: string | undefined, k: string | undefined, r: number): void => {
@@ -1030,7 +1113,13 @@ export class CircuitSolver {
       mode: PinDriveSource['mode'] = 'voltage',
       pinId?: string,
     ): void => {
-      if (!a || !k || a === k) return;
+      if (!a || !k) return;
+      if (a === k) {
+        if (Math.abs(v) >= 0.5 && r < 50) {
+          directShortNets.add(a);
+        }
+        return;
+      }
       sources.push({
         kind: 'source',
         partId,
@@ -1121,35 +1210,83 @@ export class CircuitSolver {
       /* ------------------------------- MCU -------------------------------- */
       if (isMcu(part, def)) {
         const io = mcuIoVoltage(part, def);
-        let vccNet: string | undefined;
-        let gndNet: string | undefined;
-
+        const gndPinNets: string[] = [];
         for (const p of pins) {
           const net = n(p);
           if (!net) continue;
           const name = `${p.id} ${p.name}`.toLowerCase().replace(/\s+/g, '');
           if (p.type === 'gnd' || /gnd|vss/.test(name)) {
-            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), 0, 0.05, `${part.id}.${p.id}`);
-            if (!gndNet) gndNet = net;
-            continue;
+            gndPinNets.push(net);
           }
-          if (p.type !== 'power') continue;
-          if (/5v|vbus/.test(name)) {
-            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), 5, 0.05, `${part.id}.${p.id}`);
-          } else if (/3v3|3\.3/.test(name)) {
-            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), 3.3, 0.05, `${part.id}.${p.id}`);
-          } else if (/vin|vsys/.test(name)) {
-            const vin = attrNumber(attrs, 'vinVoltage', 5);
-            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), vin, 0.05, `${part.id}.${p.id}`);
-          } else if (/vcc|vdd|pwr|power/.test(name)) {
-            pushSource(part.id, net, this.refFor(net, netlist, parts, catalogMap), io, 0.05, `${part.id}.${p.id}`);
+        }
+        // Choose the MCU's own ground plane (prefer refNet if connected, else a wired GND pin, else first GND pin)
+        let gndNet: string | undefined = gndPinNets.find((gn) => gn === refNet);
+        if (!gndNet) gndNet = gndPinNets.find((gn) => (netlist.nets.get(gn)?.length ?? 0) > 1);
+        if (!gndNet) gndNet = gndPinNets[0];
+        if (gndNet) mcuGndByPart.set(part.id, gndNet);
+
+        // Internals of the MCU board tie all of its own GND pins together on one ground plane
+        // Use a 0V source (not resistor) so PCB ground-plane return current is not double-counted as MCU silicon quiescent load.
+        for (const gn of gndPinNets) {
+          if (gndNet && gn !== gndNet) {
+            pushSource(part.id, gn, gndNet, 0, 0.05, `${part.id}.GND`);
           }
-          if (!vccNet) vccNet = net;
         }
 
+        const mcuRef = gndNet ?? refNet;
+        let vccNet: string | undefined;
+        let v33Net: string | undefined;
+        let v5Net: string | undefined;
+
+        for (const p of pins) {
+          const net = n(p);
+          if (!net) continue;
+          const name = `${p.id} ${p.name}`.toLowerCase().replace(/\s+/g, '');
+          if (p.type === 'gnd' || /gnd|vss/.test(name)) continue;
+          if (p.type !== 'power') continue;
+          if (/5v|vbus/.test(name)) {
+            pushSource(part.id, net, mcuRef, 5, 0.05, `${part.id}.${p.id}`);
+            if (!v5Net) v5Net = net;
+          } else if (/3v3|3\.3/.test(name)) {
+            pushSource(part.id, net, mcuRef, 3.3, 0.05, `${part.id}.${p.id}`);
+            if (!v33Net) v33Net = net;
+          } else if (/vin|vsys|raw/.test(name)) {
+            // VIN/VSYS/RAW is a regulator input when driven externally (e.g. 9V battery),
+            // or a diode-OR USB 5V breakout (~4.7V) when powering a module without an external supply.
+            const netPins = netlist.nets.get(net) ?? [];
+            const hasExternalSupply = netPins.some((ep) => {
+              if (ep.partId === part.id) return false;
+              const other = netlist.parts.get(ep.partId);
+              if (!other) return false;
+              const ot = other.type.toLowerCase();
+              return (
+                POWER_DEFAULT_VOLTAGE[ot] !== undefined ||
+                BATTERY_PROFILES[ot] !== undefined ||
+                ot === 'solar-panel-6v' ||
+                ot === 'tp4056-charger' ||
+                ot === 'reg-lm7805' ||
+                ot === 'reg-ams1117-33' ||
+                ot === 'buck-lm2596'
+              );
+            });
+            if (hasExternalSupply) {
+              pushResistor(part.id, net, mcuRef, 10000);
+            } else if (netPins.length > 1) {
+              pushSource(part.id, net, mcuRef, 4.7, 0.5, `${part.id}.${p.id}`);
+            } else {
+              pushResistor(part.id, net, mcuRef, 10000);
+            }
+          } else if (/vcc|vdd|pwr|power/.test(name)) {
+            pushSource(part.id, net, mcuRef, io, 0.05, `${part.id}.${p.id}`);
+            if (!vccNet) vccNet = net;
+          }
+        }
+
+        const primaryRail = io <= 3.5 ? (v33Net ?? vccNet ?? v5Net) : (v5Net ?? vccNet ?? v33Net);
+        const railV = primaryRail === v33Net ? 3.3 : primaryRail === v5Net ? 5 : io;
         const activeMa = def?.mcu?.activeCurrentMa ?? 15;
-        if (vccNet && gndNet && activeMa > 0) {
-          pushResistor(part.id, vccNet, gndNet, Math.max(10, io / (activeMa / 1000)));
+        if (primaryRail && gndNet && activeMa > 0) {
+          pushResistor(part.id, primaryRail, gndNet, Math.max(10, railV / (activeMa / 1000)));
         }
         continue;
       }
@@ -1188,7 +1325,11 @@ export class CircuitSolver {
               : attrs.value !== undefined
                 ? Number(attrs.value)
                 : 50;
-          const norm = Number.isFinite(rawPos) ? (rawPos > 1 ? rawPos / 100 : rawPos) : 0.5;
+          const norm = !Number.isFinite(rawPos)
+            ? 0.5
+            : attrs.position !== undefined
+              ? (rawPos >= 1 ? rawPos / 100 : rawPos)
+              : (rawPos > 1 ? rawPos / 100 : rawPos);
           const alpha = clamp(norm, 0.001, 0.999);
           const p1 = pickPin(pins, ['1', 'vcc', '+', 'top', 'a'], 0);
           const wiper = pickPin(pins, ['2', 'sig', 'wiper', 'w', 'out', 's'], 1);
@@ -1209,7 +1350,7 @@ export class CircuitSolver {
 
         case 'ntc-thermistor':
         case 'thermistor': {
-          const tempC = attrNumber(attrs, 'temperature', 25);
+          const tempC = attrNumber(attrs, 'tempC', attrNumber(attrs, 'temperature', 25));
           const r = clamp(
             10000 * Math.exp(3950 * (1 / (tempC + 273.15) - 1 / 298.15)),
             10,
@@ -1456,9 +1597,19 @@ export class CircuitSolver {
           continue;
         }
 
+        case 'buzzer-piezo':
         case 'piezo-buzzer':
         case 'buzzer': {
-          pushResistor(part.id, n(pins[0]), n(pins[1]), BUZZER_OHM);
+          const sigPin = findPin(pins, 'sig', 's', 'in');
+          const vccPin = findPin(pins, 'vcc', '+');
+          const gndPin = findPin(pins, 'gnd', '-');
+          if (sigPin && gndPin && vccPin) {
+            // 3-pin active piezo module: SIG drives an internal transistor base (10k high-Z), VCC powers the buzzer (~25mA)
+            pushResistor(part.id, n(sigPin), n(gndPin), 10000);
+            pushResistor(part.id, n(vccPin), n(gndPin), 200);
+          } else {
+            pushResistor(part.id, n(pins[0]), n(pins[1]), BUZZER_OHM);
+          }
           continue;
         }
 
@@ -1567,14 +1718,20 @@ export class CircuitSolver {
         }
 
         case 'level-shifter-4ch': {
+          // Real BSS138 level shifter: 10k pull-ups on LV side to LV rail and HV side to HV rail (no LV-HV resistive short)
+          const lvRailNet = n(findPin(pins, 'lv', 'lvcc', 'vcca'));
+          const hvRailNet = n(findPin(pins, 'hv', 'hvcc', 'vccb'));
           for (const ch of [1, 2, 3, 4]) {
             const lv = n(findPin(pins, `lv${ch}`, `a${ch}`));
             const hv = n(findPin(pins, `hv${ch}`, `b${ch}`));
-            pushResistor(part.id, lv, hv, 100);
+            if (lv && lvRailNet) pushResistor(part.id, lv, lvRailNet, 10000);
+            if (hv && hvRailNet) pushResistor(part.id, hv, hvRailNet, 10000);
           }
           continue;
         }
 
+        case 'servo-sg90':
+        case 'servo-mg996r':
         case 'servo': {
           pushResistor(part.id, n(findPin(pins, 'vcc', '+')), n(findPin(pins, 'gnd', '-')), 625);
           continue;
@@ -1611,7 +1768,7 @@ export class CircuitSolver {
       if (!net) continue;
       if (drive.mode === 'highz') continue;
 
-      const ref = this.refFor(net, netlist, parts, catalogMap);
+      const ref = mcuGndByPart.get(partId) ?? refNet;
       let voltage = drive.voltage;
       if (drive.mode === 'pwm' && typeof drive.duty === 'number') {
         voltage = drive.voltage * clamp(drive.duty, 0, 1);
@@ -1638,21 +1795,8 @@ export class CircuitSolver {
       mosfets,
       all: [...resistors, ...sources, ...diodes, ...capacitors],
       sourcePins,
+      directShortNets,
     };
-  }
-
-  /** Ground reference used for sources that are referenced to 0 V. */
-  private refFor(
-    _net: string,
-    netlist: NetlistResult,
-    parts: PlacedComponent[],
-    catalogMap: ComponentCatalog,
-  ): string {
-    const cached = this.state.logicStates.get('__refNet') as string | undefined;
-    if (cached && netlist.nets.has(cached)) return cached;
-    const ref = pickReferenceNet(netlist, parts, catalogMap);
-    this.state.logicStates.set('__refNet', ref);
-    return ref;
   }
 }
 
@@ -1712,6 +1856,13 @@ function buildConnectivity(
 
   const seen = new Set<string>([refNet]);
   const queue = [refNet];
+  // Also preserve powered isolated subcircuits (components with their own voltage source)
+  for (const s of built.sources) {
+    if (Math.abs(s.v) >= 0.5) {
+      if (!seen.has(s.a)) { seen.add(s.a); queue.push(s.a); }
+      if (!seen.has(s.k)) { seen.add(s.k); queue.push(s.k); }
+    }
+  }
   while (queue.length > 0) {
     const net = queue.pop()!;
     for (const next of adjacency.get(net) ?? []) {

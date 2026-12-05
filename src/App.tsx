@@ -166,7 +166,7 @@ function pickInitialProbes(
       logic: [{ partId: timer.id, pinId: 'OUT' }],
       scope: [
         { partId: timer.id, pinId: 'OUT' },
-        { partId: timer.id, pinId: 'THRES' },
+        { partId: timer.id, pinId: 'THR' },
         { partId: timer.id, pinId: 'TRIG' },
         { partId: timer.id, pinId: 'VCC' },
       ],
@@ -195,6 +195,7 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   const [activeTemplateId, setActiveTemplateId] = useState(initialProject.templateId);
+  const [projectResetKey, setProjectResetKey] = useState(0);
   const [parts, setParts] = useState<PlacedComponent[]>(() => initialProject.parts);
   const [wires, setWires] = useState<WireConnection[]>(() => initialProject.wires);
   const [files, setFiles] = useState<ProjectFile[]>(() => initialProject.files);
@@ -434,6 +435,7 @@ export const App: React.FC = () => {
       setCodeDirty(false);
       setBuildStatus('idle');
       if (tplId) setActiveTemplateId(tplId);
+      setProjectResetKey((k) => k + 1);
       historyRef.current = { past: [], future: [] };
       syncHistoryFlags();
 
@@ -1132,6 +1134,7 @@ export const App: React.FC = () => {
                   wires={wires}
                   theme={theme}
                   lang={lang}
+                  resetKey={projectResetKey}
                   onApplyDiagram={(nextParts, nextWires) => {
                     loadFullProject(nextParts, nextWires, files, activeTemplateId);
                   }}
@@ -1263,6 +1266,7 @@ export const App: React.FC = () => {
                   snapshot={snapshot}
                   parts={parts}
                   scopeProbes={scopeProbes}
+                  resetKey={projectResetKey}
                   onChangeProbes={(next) => {
                     setScopeProbes(next);
                     workerRef.current?.send({

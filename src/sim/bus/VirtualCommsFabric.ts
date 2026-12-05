@@ -129,15 +129,15 @@ export class VirtualCommsFabric {
     options: VirtualCommsFabricOptions = {},
   ) {
     this.mcuPartIds = options.mcuPartIds ?? [];
-    for (const id of this.mcuPartIds) {
+    this.mcuPartIds.forEach((id, idx) => {
       this.loraQueues.set(id, []);
       this.canQueues.set(id, []);
       this.rs485Queues.set(id, []);
       this.espNowQueues.set(id, []);
       this.mqttQueues.set(id, []);
       this.btQueues.set(id, []);
-      this.espMacs.set(id, `AA:BB:CC:DD:EE:${id.charCodeAt(0).toString(16).padStart(2, '0')}`);
-    }
+      this.espMacs.set(id, `AA:BB:CC:DD:EE:${((idx + 1) & 0xff).toString(16).toUpperCase().padStart(2, '0')}`);
+    });
     this.rebuild();
   }
 
@@ -145,6 +145,18 @@ export class VirtualCommsFabric {
     this.loraModules.length = 0;
     this.canModules.length = 0;
     this.rs485Modules.length = 0;
+    for (const q of this.loraQueues.values()) q.length = 0;
+    for (const q of this.canQueues.values()) q.length = 0;
+    for (const q of this.rs485Queues.values()) q.length = 0;
+    for (const q of this.espNowQueues.values()) q.length = 0;
+    for (const q of this.mqttQueues.values()) q.length = 0;
+    for (const q of this.btQueues.values()) q.length = 0;
+    this.mqttRetained.clear();
+    this.wifiState.clear();
+    this.btNames.clear();
+    this.bleServices.clear();
+    this.packets.length = 0;
+    this.packetSeq = 0;
 
     // LoRa modules
     for (const part of this.env.components) {
@@ -152,12 +164,20 @@ export class VirtualCommsFabric {
       if (!(t.includes('lora') || t.includes('sx1276') || t.includes('rfm95'))) continue;
       if (isMcu(t)) continue;
       const mcuId = this.findAttachedMcu(part);
+      const freqHz =
+        part.attrs.frequencyMhz !== undefined
+          ? numericAttr(part.attrs, 'frequencyMhz', 868) * 1e6
+          : numericAttr(part.attrs, 'frequency', numericAttr(part.attrs, 'freqHz', 868e6));
+      const bwHz =
+        part.attrs.bwKhz !== undefined
+          ? numericAttr(part.attrs, 'bwKhz', 125) * 1e3
+          : numericAttr(part.attrs, 'bandwidth', numericAttr(part.attrs, 'bw', 125000));
       this.loraModules.push({
         part,
         mcuId,
-        freqHz: numericAttr(part.attrs, 'frequency', numericAttr(part.attrs, 'freqHz', 868e6)),
+        freqHz,
         sf: clampInt(numericAttr(part.attrs, 'sf', numericAttr(part.attrs, 'spreadingFactor', 7)), 7, 12),
-        bwHz: numericAttr(part.attrs, 'bandwidth', numericAttr(part.attrs, 'bw', 125000)),
+        bwHz,
       });
     }
 
@@ -172,7 +192,12 @@ export class VirtualCommsFabric {
       const filterVal = hasFilter
         ? numericAttr(part.attrs, 'filter', numericAttr(part.attrs, 'filterIdHex', 0))
         : 0;
-      const maskVal = hasFilter ? numericAttr(part.attrs, 'mask', 0x7ff) : 0;
+      const maskVal =
+        part.attrs.mask !== undefined
+          ? numericAttr(part.attrs, 'mask', 0x7ff)
+          : hasFilter && filterVal !== 0
+            ? 0x7ff
+            : 0;
       this.canModules.push({
         part,
         mcuId,
@@ -372,12 +397,19 @@ export class VirtualCommsFabric {
     frame[data.length] = crc & 0xff;
     frame[data.length + 1] = (crc >>> 8) & 0xff;
 
-    // deliver to all other MCUs on same RS-485 net
+    const srcANet = srcModule ? this.env.netlist.netOf(srcModule.part.id, 'A') : undefined;
+    const srcBNet = srcModule ? this.env.netlist.netOf(srcModule.part.id, 'B') : undefined;
+
+    // deliver to all other MCUs on same RS-485 A/B bus
     for (const mcuId of this.mcuPartIds) {
       if (mcuId === srcMcuId) continue;
-      // check shared net: any rs485 module net matches
       const dstModule = this.rs485Modules.find((m) => m.mcuId === mcuId);
       if (!dstModule) continue;
+      const dstANet = this.env.netlist.netOf(dstModule.part.id, 'A');
+      const dstBNet = this.env.netlist.netOf(dstModule.part.id, 'B');
+      if (srcANet && dstANet && srcBNet && dstBNet) {
+        if (srcANet !== dstANet && srcBNet !== dstBNet) continue;
+      }
       // shared bus: deliver
       const q = this.rs485Queues.get(mcuId);
       if (q) for (const b of frame) q.push(b);

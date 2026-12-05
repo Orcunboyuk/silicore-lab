@@ -88,7 +88,8 @@ export type ProtocolKind =
   | 'CAN'
   | 'RS485'
   | 'ESPNOW'
-  | 'MQTT';
+  | 'MQTT'
+  | 'HTTP';
 
 export interface DecodedProtocolFrame {
   id: string;

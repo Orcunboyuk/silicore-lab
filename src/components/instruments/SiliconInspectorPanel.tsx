@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CATALOG_MAP } from '../../catalog';
+import { CATALOG_MAP, resolveCatalogPinId } from '../../catalog';
 import type { Lang } from '../../i18n';
 import type { PlacedComponent, SimStateSnapshot } from '../../types/simulator';
 
@@ -29,6 +29,11 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
 
   const tel = snapshot?.mcuTelemetry.get(selectedMcu);
 
+  const selectedPart = useMemo(
+    () => parts.find((p) => p.id === selectedMcu),
+    [parts, selectedMcu],
+  );
+
   const netVoltageMap = useMemo(() => {
     const map = new Map<string, number>();
     if (!snapshot || !selectedMcu) return map;
@@ -36,18 +41,21 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
       for (const ep of node.pins) {
         if (ep.partId === selectedMcu) {
           map.set(ep.pinId, node.voltage);
+          if (selectedPart) {
+            const canon = resolveCatalogPinId(selectedPart.type, ep.pinId);
+            if (canon !== ep.pinId) map.set(canon, node.voltage);
+          }
         }
       }
     });
     return map;
-  }, [snapshot, selectedMcu]);
+  }, [snapshot, selectedMcu, selectedPart]);
 
   const catalogPins = useMemo(() => {
-    const part = parts.find((p) => p.id === selectedMcu);
-    if (!part) return [];
-    const def = CATALOG_MAP[part.type];
+    if (!selectedPart) return [];
+    const def = CATALOG_MAP[selectedPart.type];
     return def ? def.pins : [];
-  }, [parts, selectedMcu]);
+  }, [selectedPart]);
 
   const filteredCatalogPins = useMemo(() => {
     return catalogPins.filter((pin) => {
@@ -198,7 +206,7 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
             {filteredCatalogPins.map((pin) => {
               const st = tel.pinStates[pin.id];
               const netV = netVoltageMap.get(pin.id);
-              const v = st?.voltage ?? netV;
+              const v = st?.digitalOut ? st.voltage : (netV ?? st?.voltage);
               const isHigh = v !== undefined ? v >= 1.8 : st?.logicLevel === 1;
               const isPwm = (st?.pwmFreqHz ?? 0) > 0;
               const dotColor = isPwm
@@ -253,11 +261,15 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
           </tr>
         </thead>
         <tbody>
-          {Object.entries(tel.pinStates).map(([pinId, st]) => (
+          {Object.entries(tel.pinStates).map(([pinId, st]) => {
+            const canonPin = selectedPart ? resolveCatalogPinId(selectedPart.type, pinId) : pinId;
+            const netV = netVoltageMap.get(canonPin) ?? netVoltageMap.get(pinId);
+            const displayV = st.digitalOut ? st.voltage : (netV ?? st.voltage);
+            return (
             <tr key={pinId}>
               <td style={{ fontWeight: 700 }}>{pinId}</td>
               <td>{st.mode}</td>
-              <td>{st.voltage.toFixed(2)} V</td>
+              <td>{displayV.toFixed(2)} V</td>
               <td>{st.pwmFreqHz > 0 ? `${Math.round(st.pwmFreqHz)}Hz (${Math.round(st.pwmDuty * 100)}%)` : '—'}</td>
               <td
                 style={{
@@ -268,7 +280,8 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
                 {String(st.logicLevel)}
               </td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>

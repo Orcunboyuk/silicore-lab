@@ -177,9 +177,10 @@ export function buildVcdFromLogicSamples(
     const sym = String.fromCharCode(33 + i);
     lines.push(`$var wire 1 ${sym} ${safeName} $end`);
   }
-  lines.push('$upscope $end', '$enddefinitions $end', '$dumpvars');
+  lines.push('$upscope $end', '$enddefinitions $end');
 
   if (samples.length === 0) {
+    lines.push('$dumpvars');
     for (let i = 0; i < chCount; i++) {
       lines.push(`0${String.fromCharCode(33 + i)}`);
     }
@@ -191,6 +192,7 @@ export function buildVcdFromLogicSamples(
   for (let idx = 0; idx < samples.length; idx++) {
     const s = samples[idx];
     if (idx === 0) {
+      lines.push(`#${Math.round(s.timeNs)}`, '$dumpvars');
       for (let c = 0; c < chCount; c++) {
         lines.push(`${(s.channels >> c) & 1}${String.fromCharCode(33 + c)}`);
       }

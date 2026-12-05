@@ -1587,9 +1587,9 @@ void loop() {
     language: 'cpp',
     parts: [
       { id: 'esp', type: 'esp32-devkit', x: 0, y: 0, rotation: 0, attrs: {} },
-      { id: 'dht', type: 'dht22', x: 460, y: 30, rotation: 0, attrs: { temperature: 24.5, humidity: 48 } },
+      { id: 'dht', type: 'dht22', x: 460, y: 30, rotation: 0, attrs: { tempC: 24.5, humidity: 48 } },
       { id: 'oled', type: 'oled-ssd1306', x: 460, y: 220, rotation: 0, attrs: {} },
-      { id: 'r1', type: 'resistor', x: 460, y: 400, rotation: 0, attrs: { resistance: 220 } },
+      { id: 'r1', type: 'resistor', x: 460, y: 400, rotation: 0, attrs: { resistanceOhm: 220 } },
       { id: 'led', type: 'led', x: 610, y: 390, rotation: 0, attrs: { color: 'green' } },
     ],
     wires: [
@@ -1871,7 +1871,7 @@ void loop() {
       { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
       { id: 'pv', type: 'solar-panel-6v', x: 720, y: 0, rotation: 0, attrs: { irradianceWm2: 850 } },
       { id: 'chg', type: 'tp4056-charger', x: 920, y: 10, rotation: 0, attrs: {} },
-      { id: 'rchg', type: 'resistor', x: 1100, y: 20, rotation: 0, attrs: { resistance: 10 } },
+      { id: 'rchg', type: 'resistor', x: 1100, y: 20, rotation: 0, attrs: { resistanceOhm: 10 } },
       { id: 'bat', type: 'battery-18650', x: 1240, y: 0, rotation: 0, attrs: { socPct: 85, capacityMah: 2600 } },
       { id: 'ina', type: 'ina219', x: 720, y: 180, rotation: 0, attrs: { busVoltage: 4.1, currentA: 0.18 } },
       { id: 'hc05', type: 'hc05-bluetooth', x: 720, y: 350, rotation: 0, attrs: { paired: true } },

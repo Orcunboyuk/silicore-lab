@@ -292,7 +292,12 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
           <button
             type="button"
             className="wb-mini-btn"
-            onClick={() => setChannelCount((c) => (c === 8 ? 16 : 8))}
+            onClick={() => {
+              const nextCount: 8 | 16 = channelCount === 8 ? 16 : 8;
+              setChannelCount(nextCount);
+              setTriggerCh((ch) => Math.min(ch, nextCount - 1));
+              setEditingProbeIdx((idx) => (idx !== null && idx >= nextCount ? nextCount - 1 : idx));
+            }}
           >
             {channelCount} CH
           </button>
@@ -461,7 +466,7 @@ export const LogicAnalyzerPanel: React.FC<LogicAnalyzerPanelProps> = ({
         className="wb-inst-toolbar"
         style={{ gap: 3, background: 'var(--bg-well)', padding: '3px 6px' }}
       >
-        {(['ALL', 'I2C', 'SPI', 'UART', '1-WIRE', 'CAN', 'LORA', 'RS485', 'ESPNOW', 'MQTT'] as const).map(
+        {(['ALL', 'I2C', 'SPI', 'UART', '1-WIRE', 'CAN', 'LORA', 'RS485', 'ESPNOW', 'MQTT', 'HTTP'] as const).map(
           (p) => (
             <button
               key={p}

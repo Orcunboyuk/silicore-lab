@@ -42,17 +42,78 @@ function cstr(v: any): string {
   return String(v);
 }
 
-function formatSerialVal(v: any, fmtOrDigits?: any): string {
+const FLOAT_BUILTINS = new Set([
+  'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'pow', 'exp', 'log', 'log10',
+  'floor', 'ceil', 'fabs', 'round', 'atof', 'strtod', 'parseFloat', 'toFloat',
+  'readTemperature', 'readHumidity', 'readPressure', 'readAltitude',
+  'getTempCByIndex', 'getTemperature', 'getBusVoltage_V', 'getShuntVoltage_mV',
+  'getCurrent_mA', 'getPower_mW', 'lat', 'lng', 'meters', 'kmph',
+]);
+
+function isFloatTypeName(t: string): boolean {
+  return /\b(float|double)\b/.test(t) && !t.includes('*');
+}
+
+function isCharTypeName(t: string): boolean {
+  return /\bchar\b/.test(t) && !t.includes('*') && !/\bunsigned\b/.test(t);
+}
+
+function isIntTypeName(t: string): boolean {
+  return /\b(int|long|short|byte|size_t|uint8_t|int8_t|uint16_t|int16_t|uint32_t|int32_t|unsigned|signed)\b/.test(t) && !t.includes('*');
+}
+
+function typeByteSize(t: string): number {
+  const clean = t.replace(/\b(const|static|volatile|signed|unsigned)\b/g, '').trim();
+  if (t.includes('*')) return 4;
+  if (/\b(char|int8_t|uint8_t|byte|bool|boolean)\b/.test(clean)) return 1;
+  if (/\b(short|int16_t|uint16_t)\b/.test(clean)) return 2;
+  if (/\bdouble\b/.test(clean)) return 8;
+  return 4;
+}
+
+function coerceValueToType(v: any, t: string): any {
+  if (v === null || v === undefined || typeof v === 'object') return v;
+  const clean = t.replace(/\b(const|static|volatile)\b/g, '').trim();
+  if (clean.includes('*') || clean === 'String' || clean === 'auto' || clean === '') return v;
+  if (clean === 'bool' || clean === 'boolean') return Boolean(v);
+  if (isFloatTypeName(clean)) return Number(v);
+  if (isCharTypeName(clean)) {
+    if (typeof v === 'string' && v.length > 0) return v.charCodeAt(0) & 0xff;
+    return ((Math.trunc(Number(v)) & 0xff) << 24) >> 24;
+  }
+  if (typeof v === 'string') {
+    if (v.length === 1 && isIntTypeName(clean)) return v.charCodeAt(0);
+    return v;
+  }
+  const n = Math.trunc(Number(v));
+  if (!Number.isFinite(n)) return 0;
+  if (/\b(uint8_t|byte)\b/.test(clean) || /\bunsigned\s+char\b/.test(clean)) return n & 0xff;
+  if (/\bint8_t\b/.test(clean)) return ((n & 0xff) << 24) >> 24;
+  if (/\buint16_t\b/.test(clean) || /\bunsigned\s+short\b/.test(clean)) return n & 0xffff;
+  if (/\b(int16_t|short)\b/.test(clean)) return ((n & 0xffff) << 16) >> 16;
+  if (/\b(uint32_t|size_t)\b/.test(clean) || /\bunsigned\b/.test(clean)) return n >>> 0;
+  if (isIntTypeName(clean)) return n;
+  return v;
+}
+
+function formatSerialVal(v: any, fmtOrDigits?: any, isFloat = false, isChar = false): string {
   if (v === undefined) return '';
   if (Array.isArray(v) && (v as any).__isCharBuf) return cstr(v);
+  if (isChar && typeof v === 'number' && Number.isFinite(v)) {
+    return String.fromCharCode(v & 0xff);
+  }
   if (typeof v === 'number' && Number.isFinite(v)) {
-    if (Number.isInteger(v)) {
-      if (fmtOrDigits === 16) return (v >>> 0).toString(16).toUpperCase();
-      if (fmtOrDigits === 2) return (v >>> 0).toString(2);
-      if (fmtOrDigits === 8) return (v >>> 0).toString(8);
-      return String(v);
+    if (isFloat || !Number.isInteger(v)) {
+      const digits =
+        typeof fmtOrDigits === 'number' && Number.isFinite(fmtOrDigits)
+          ? Math.max(0, Math.min(20, Math.trunc(fmtOrDigits)))
+          : 2;
+      return v.toFixed(digits);
     }
-    return v.toFixed(typeof fmtOrDigits === 'number' ? fmtOrDigits : 2);
+    if (fmtOrDigits === 16) return (v >>> 0).toString(16).toUpperCase();
+    if (fmtOrDigits === 2) return (v >>> 0).toString(2);
+    if (fmtOrDigits === 8) return (v >>> 0).toString(8);
+    return String(v);
   }
   return String(v ?? '');
 }
@@ -67,8 +128,14 @@ function formatPrintf(fmt: string, args: any[]): string {
     if (i >= fmt.length) break;
     if (fmt[i] === '%') { out += '%'; i++; continue; }
     let zero = false;
-    while (i < fmt.length && (fmt[i] === '0' || fmt[i] === '-' || fmt[i] === '+' || fmt[i] === ' ')) {
+    let left = false;
+    let plus = false;
+    let space = false;
+    while (i < fmt.length && (fmt[i] === '0' || fmt[i] === '-' || fmt[i] === '+' || fmt[i] === ' ' || fmt[i] === '#')) {
       if (fmt[i] === '0') zero = true;
+      else if (fmt[i] === '-') left = true;
+      else if (fmt[i] === '+') plus = true;
+      else if (fmt[i] === ' ') space = true;
       i++;
     }
     let width = 0;
@@ -79,46 +146,72 @@ function formatPrintf(fmt: string, args: any[]): string {
       prec = 0;
       while (i < fmt.length && /[0-9]/.test(fmt[i])) { prec = prec * 10 + parseInt(fmt[i], 10); i++; }
     }
-    if (i < fmt.length && fmt[i] === 'l') i++;
+    while (i < fmt.length && (fmt[i] === 'l' || fmt[i] === 'h' || fmt[i] === 'z')) i++;
     const conv = i < fmt.length ? fmt[i] : '';
     i++;
     const arg = args[ai++];
     let val = '';
+    let isNumeric = false;
     switch (conv) {
       case 'd':
-      case 'i':
-        val = String(Math.trunc(Number(arg)));
+      case 'i': {
+        isNumeric = true;
+        const n = Math.trunc(Number(arg));
+        val = String(n);
+        if (n >= 0 && plus) val = '+' + val;
+        else if (n >= 0 && space) val = ' ' + val;
         break;
+      }
       case 'u':
+        isNumeric = true;
         val = String(Number(arg) >>> 0);
         break;
       case 'o':
+        isNumeric = true;
         val = (Number(arg) >>> 0).toString(8);
         break;
       case 'x':
+        isNumeric = true;
         val = (Number(arg) >>> 0).toString(16);
         break;
       case 'X':
+        isNumeric = true;
         val = (Number(arg) >>> 0).toString(16).toUpperCase();
         break;
-      case 'f': {
+      case 'f':
+      case 'F': {
+        isNumeric = true;
         const p = prec >= 0 ? prec : 6;
-        val = Number(arg).toFixed(p);
+        const n = Number(arg);
+        val = n.toFixed(p);
+        if (n >= 0 && plus) val = '+' + val;
+        else if (n >= 0 && space) val = ' ' + val;
         break;
       }
       case 's':
         val = cstr(arg);
+        if (prec >= 0) val = val.slice(0, prec);
         break;
       case 'c':
-        val = typeof arg === 'number' ? String.fromCharCode(arg) : String(arg ?? '');
+        val = typeof arg === 'number' ? String.fromCharCode(arg & 0xff) : String(arg ?? '').charAt(0);
         break;
       default:
         val = '%' + conv;
         break;
     }
     if (width > val.length) {
-      const padChar = zero ? '0' : ' ';
-      val = padChar.repeat(width - val.length) + val;
+      const padLen = width - val.length;
+      if (left) {
+        val = val + ' '.repeat(padLen);
+      } else if (zero && isNumeric) {
+        if (val.startsWith('-') || val.startsWith('+') || val.startsWith(' ')) {
+          val = val[0] + '0'.repeat(padLen) + val.slice(1);
+        } else {
+          val = '0'.repeat(padLen) + val;
+        }
+      } else {
+        val = ' '.repeat(padLen) + val;
+      }
     }
     out += val;
   }
@@ -127,36 +220,196 @@ function formatPrintf(fmt: string, args: any[]): string {
 
 function parseNum(s: string): number {
   s = s.trim();
-  if (/^0[xX]/.test(s)) return parseInt(s, 16);
-  if (/^0[bB]/.test(s)) return parseInt(s.slice(2), 2);
-  if (/^0[0-7]+$/.test(s)) return parseInt(s, 8);
-  const n = parseFloat(s);
+  if (/^0[xX]/.test(s)) return parseInt(s.replace(/[uUlL]+$/, ''), 16) || 0;
+  if (/^0[bB]/.test(s)) return parseInt(s.slice(2).replace(/[uUlL]+$/, ''), 2) || 0;
+  const cleaned = s.replace(/[fFuUlL]+$/, '');
+  if (/^0[0-7]+$/.test(cleaned)) return parseInt(cleaned, 8);
+  const n = parseFloat(cleaned);
   return isNaN(n) ? 0 : n;
+}
+
+function isFloatLiteralText(raw: string): boolean {
+  const s = raw.trim();
+  if (/^0[xXbB]/.test(s)) return false;
+  return /[.eE]|[fF]$/.test(s);
 }
 
 /* ------------------------------------------------------------------ */
 /*  Preprocess                                                         */
 /* ------------------------------------------------------------------ */
+function stripDefineComment(val: string): string {
+  let inS = false;
+  let inD = false;
+  for (let i = 0; i < val.length; i++) {
+    const c = val[i];
+    if (c === '\\' && (inS || inD)) { i++; continue; }
+    if (c === "'" && !inD) { inS = !inS; continue; }
+    if (c === '"' && !inS) { inD = !inD; continue; }
+    if (!inS && !inD) {
+      if (c === '/' && val[i + 1] === '/') return val.slice(0, i).trim();
+      if (c === '/' && val[i + 1] === '*') {
+        const end = val.indexOf('*/', i + 2);
+        if (end >= 0) {
+          val = val.slice(0, i) + ' ' + val.slice(end + 2);
+          i--;
+          continue;
+        }
+        return val.slice(0, i).trim();
+      }
+    }
+  }
+  return val.trim();
+}
+
+function replaceMacrosOutsideLiterals(code: string, macros: Map<string, string>): string {
+  if (macros.size === 0) return code;
+  const keys = [...macros.keys()].sort((a, b) => b.length - a.length);
+  const escaped = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const wordRe = new RegExp(`\\b(?:${escaped.join('|')})\\b`, 'g');
+  let out = '';
+  let i = 0;
+  let segStart = 0;
+  const flush = (end: number) => {
+    if (end > segStart) {
+      out += code.slice(segStart, end).replace(wordRe, (m) => macros.get(m) ?? m);
+    }
+  };
+  while (i < code.length) {
+    const c = code[i];
+    if (c === '/' && code[i + 1] === '/') {
+      flush(i);
+      const nl = code.indexOf('\n', i);
+      const end = nl >= 0 ? nl : code.length;
+      out += code.slice(i, end);
+      i = end;
+      segStart = i;
+      continue;
+    }
+    if (c === '/' && code[i + 1] === '*') {
+      flush(i);
+      const close = code.indexOf('*/', i + 2);
+      const end = close >= 0 ? close + 2 : code.length;
+      out += code.slice(i, end);
+      i = end;
+      segStart = i;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      flush(i);
+      const q = c;
+      let j = i + 1;
+      while (j < code.length && code[j] !== q) {
+        if (code[j] === '\\') j += 2;
+        else j++;
+      }
+      const end = Math.min(code.length, j + 1);
+      out += code.slice(i, end);
+      i = end;
+      segStart = i;
+      continue;
+    }
+    i++;
+  }
+  flush(code.length);
+  return out;
+}
+
 function preprocess(src: string): string {
   const macros = new Map<string, string>();
   const out: string[] = [];
+  const condStack: { parentActive: boolean; active: boolean; matched: boolean }[] = [];
+  const isActive = () => condStack.every((s) => s.active);
+
   for (const raw of src.split(/\r?\n/)) {
     const t = raw.trim();
+    if (/^#ifdef\s+(\w+)/.test(t)) {
+      const name = t.match(/^#ifdef\s+(\w+)/)![1];
+      const pAct = isActive();
+      const hit = pAct && macros.has(name);
+      condStack.push({ parentActive: pAct, active: hit, matched: hit });
+      out.push('');
+      continue;
+    }
+    if (/^#ifndef\s+(\w+)/.test(t)) {
+      const name = t.match(/^#ifndef\s+(\w+)/)![1];
+      const pAct = isActive();
+      const hit = pAct && !macros.has(name);
+      condStack.push({ parentActive: pAct, active: hit, matched: hit });
+      out.push('');
+      continue;
+    }
+    if (/^#if\b/.test(t)) {
+      const expr = stripDefineComment(t.replace(/^#if\b/, '').trim());
+      const pAct = isActive();
+      let truthy = true;
+      if (expr === '0' || expr === 'false') truthy = false;
+      else if (expr === '1' || expr === 'true') truthy = true;
+      else if (/^defined\s*\(\s*(\w+)\s*\)$/.test(expr)) {
+        truthy = macros.has(expr.match(/^defined\s*\(\s*(\w+)\s*\)$/)![1]);
+      } else if (/^!\s*defined\s*\(\s*(\w+)\s*\)$/.test(expr)) {
+        truthy = !macros.has(expr.match(/^!\s*defined\s*\(\s*(\w+)\s*\)$/)![1]);
+      } else if (macros.has(expr)) {
+        const mv = macros.get(expr) ?? '0';
+        truthy = mv !== '0' && mv !== '' && mv !== 'false';
+      }
+      const hit = pAct && truthy;
+      condStack.push({ parentActive: pAct, active: hit, matched: hit });
+      out.push('');
+      continue;
+    }
+    if (/^#elif\b/.test(t)) {
+      const top = condStack[condStack.length - 1];
+      if (top) {
+        const expr = stripDefineComment(t.replace(/^#elif\b/, '').trim());
+        const truthy = expr !== '0' && expr !== 'false';
+        const hit = top.parentActive && !top.matched && truthy;
+        top.active = hit;
+        if (hit) top.matched = true;
+      }
+      out.push('');
+      continue;
+    }
+    if (/^#else\b/.test(t)) {
+      const top = condStack[condStack.length - 1];
+      if (top) {
+        top.active = top.parentActive && !top.matched;
+        top.matched = true;
+      }
+      out.push('');
+      continue;
+    }
+    if (/^#endif\b/.test(t)) {
+      condStack.pop();
+      out.push('');
+      continue;
+    }
+    if (!isActive()) {
+      out.push('');
+      continue;
+    }
+    if (/^#undef\s+(\w+)/.test(t)) {
+      macros.delete(t.match(/^#undef\s+(\w+)/)![1]);
+      out.push('');
+      continue;
+    }
+    // Skip function-like macros from bare word substitution
+    if (/^#define\s+\w+\(/.test(t)) {
+      out.push('');
+      continue;
+    }
     const m = t.match(/^#define\s+(\w+)(?:\s+(.*))?$/);
-    if (m) { macros.set(m[1], (m[2] ?? '').trim()); continue; }
-    if (/^#include/.test(t)) continue;
-    if (/^#pragma/.test(t)) continue;
-    if (/^#ifndef|^#ifdef|^#endif|^#if|^#else/.test(t)) continue;
+    if (m) {
+      macros.set(m[1], stripDefineComment(m[2] ?? ''));
+      out.push('');
+      continue;
+    }
+    if (/^#include/.test(t) || /^#pragma/.test(t)) {
+      out.push('');
+      continue;
+    }
     out.push(raw);
   }
-  let code = out.join('\n');
-  // macro replacement (longest first)
-  const keys = [...macros.keys()].sort((a,b)=>b.length-a.length);
-  for (const k of keys) {
-    const v = macros.get(k) ?? '';
-    code = code.replace(new RegExp(`\\b${k}\\b`, 'g'), v);
-  }
-  return code;
+  return replaceMacrosOutsideLiterals(out.join('\n'), macros);
 }
 
 /* ------------------------------------------------------------------ */
@@ -214,25 +467,36 @@ function tokenize(src: string): Token[] {
         } else { s += src[j]; j++; }
       }
       const ch = s.length ? s.charCodeAt(0) : 0;
-      toks.push({ type: 'num', value: String(ch), line, col });
+      toks.push({ type: 'char', value: String(ch), line, col });
       i = j + 1; continue;
     }
     if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i+1] || ''))) {
       let j = i;
-      while (j < src.length) {
-        const ch = src[j];
-        if (/[0-9a-fA-FxX.oO]/.test(ch)) { j++; continue; }
-        if (ch === 'e' || ch === 'E') {
-          // consume e/E and optional sign
+      if (c === '0' && (src[i + 1] === 'x' || src[i + 1] === 'X')) {
+        j = i + 2;
+        while (j < src.length && /[0-9a-fA-F]/.test(src[j])) j++;
+        while (j < src.length && /[uUlL]/.test(src[j])) j++;
+      } else if (c === '0' && (src[i + 1] === 'b' || src[i + 1] === 'B')) {
+        j = i + 2;
+        while (j < src.length && /[01]/.test(src[j])) j++;
+        while (j < src.length && /[uUlL]/.test(src[j])) j++;
+      } else {
+        while (j < src.length && /[0-9]/.test(src[j])) j++;
+        if (j < src.length && src[j] === '.') {
           j++;
-          if (src[j] === '+' || src[j] === '-') j++;
-          continue;
+          while (j < src.length && /[0-9]/.test(src[j])) j++;
         }
-        // allow + or - only if previous char was e/E
-        if ((ch === '+' || ch === '-') && j > i && (src[j-1] === 'e' || src[j-1] === 'E')) {
-          j++; continue;
+        if (j < src.length && (src[j] === 'e' || src[j] === 'E')) {
+          const expStart = j;
+          j++;
+          if (j < src.length && (src[j] === '+' || src[j] === '-')) j++;
+          if (j < src.length && /[0-9]/.test(src[j])) {
+            while (j < src.length && /[0-9]/.test(src[j])) j++;
+          } else {
+            j = expStart;
+          }
         }
-        break;
+        while (j < src.length && /[fFuUlL]/.test(src[j])) j++;
       }
       toks.push({ type: 'num', value: src.slice(i, j), line, col });
       i = j; continue;
@@ -271,6 +535,7 @@ class Parser {
   file: string;
   structs = new Set<string>();
   classes = new Set<string>();
+  typedefs = new Map<string, string>();
 
   constructor(toks: Token[], file: string) { this.toks = toks; this.file = file; }
 
@@ -293,7 +558,7 @@ class Parser {
     const t = this.peek();
     if (t.type !== 'id' || CONTROL_KW.has(t.value)) return false;
     if (TYPE_KW.has(t.value)) return true;
-    if (this.structs.has(t.value) || this.classes.has(t.value)) return true;
+    if (this.structs.has(t.value) || this.classes.has(t.value) || this.typedefs.has(t.value)) return true;
     const n = this.peek(1);
     if (n.type === 'id' && !CONTROL_KW.has(n.value)) return true;
     return false;
@@ -314,9 +579,9 @@ class Parser {
       q += this.next().value + ' ';
     }
     const t = this.next();
-    let type = t.value;
-    // struct/class name
-    if ((t.value === 'struct' || t.value === 'class') && this.peek().type === 'id') {
+    let type = this.typedefs.get(t.value) ?? t.value;
+    // struct/class/enum name
+    if ((t.value === 'struct' || t.value === 'class' || t.value === 'enum') && this.peek().type === 'id') {
       type += ' ' + this.next().value;
     }
     while (this.check('*') || this.check('&')) { this.next(); type += '*'; }
@@ -339,12 +604,25 @@ class Parser {
       }
       if (this.check('class')) { const c = this.parseClass(); prog.classes.push(c); this.classes.add(c.name); continue; }
       if (this.check('enum')) {
-        const en = this.parseEnum();
-        if (en.name) this.structs.add(en.name);
-        prog.stmts.push(en);
+        const isDef = this.peek(1).value === '{' || this.peek(1).value === 'class' || (this.peek(1).type === 'id' && this.peek(2).value === '{');
+        if (isDef) {
+          const en = this.parseEnum();
+          if (en.name) this.structs.add(en.name);
+          prog.stmts.push(en);
+          continue;
+        }
+        const vd = this.parseVarDecl();
+        prog.stmts.push(vd);
         continue;
       }
-      if (this.check('typedef')) { this.parseTypedef(); continue; }
+      if (this.check('typedef')) {
+        const td = this.parseTypedef();
+        if (td) {
+          if (td.type === 'StructDecl') { prog.structs.push(td); if (td.name) this.structs.add(td.name); }
+          else if (td.type === 'EnumDecl') { prog.stmts.push(td); if (td.name) this.structs.add(td.name); }
+        }
+        continue;
+      }
       if (this.isTypeStart()) {
         const saved = this.pos;
         const savedErrors = this.errors.length;
@@ -497,9 +775,44 @@ class Parser {
     this.match(';');
     return { type: 'EnumDecl', name, entries };
   }
-  parseTypedef(): void {
+  parseTypedef(): Node | null {
+    this.next(); // typedef
+    if (this.check('struct') && (this.peek(1).value === '{' || (this.peek(1).type === 'id' && this.peek(2).value === '{'))) {
+      this.next(); // struct
+      const tagName = this.peek().type === 'id' ? this.next().value : '';
+      this.expect('{');
+      const members: Node[] = [];
+      while (!this.check('}') && !this.isEof()) {
+        if (this.isTypeStart()) {
+          members.push(this.parseVarDecl());
+          continue;
+        }
+        this.next();
+      }
+      this.expect('}');
+      const aliasName = this.peek().type === 'id' ? this.next().value : tagName;
+      this.match(';');
+      const finalName = aliasName || tagName;
+      if (finalName) this.structs.add(finalName);
+      if (tagName && aliasName && tagName !== aliasName) this.typedefs.set(tagName, aliasName);
+      return { type: 'StructDecl', name: finalName, members };
+    }
+    if (this.check('enum') && (this.peek(1).value === '{' || (this.peek(1).type === 'id' && this.peek(2).value === '{'))) {
+      const en = this.parseEnum();
+      if (this.peek().type === 'id') {
+        const aliasName = this.next().value;
+        this.typedefs.set(aliasName, 'int');
+        en.name = en.name || aliasName;
+      }
+      this.match(';');
+      return en;
+    }
+    const baseType = this.parseType();
+    const aliasName = this.peek().type === 'id' ? this.next().value : '';
     while (!this.check(';') && !this.isEof()) this.next();
     this.match(';');
+    if (aliasName) this.typedefs.set(aliasName, baseType);
+    return null;
   }
 
   parseParams(): Node[] {
@@ -512,8 +825,12 @@ class Parser {
       while (this.check('*') || this.check('&')) { ptr = true; this.next(); }
       const name = this.peek().type === 'id' ? this.next().value : '';
       let array = false;
-      if (this.check('[')) { while (!this.check(']')) this.next(); this.expect(']'); array = true; }
-      params.push({ name, paramType: type, ptr, array });
+      if (this.check('[')) { while (!this.check(']') && !this.isEof()) this.next(); this.expect(']'); array = true; }
+      let defaultExpr: Node | null = null;
+      if (this.match('=')) {
+        defaultExpr = this.parseExpr();
+      }
+      params.push({ name, paramType: type, ptr, array, defaultExpr });
     } while (this.match(','));
     return params;
   }
@@ -585,9 +902,9 @@ class Parser {
     if (this.check('{')) {
       this.next();
       const vals: Node[] = [];
-      while (!this.check('}')) {
+      while (!this.check('}') && !this.isEof()) {
         vals.push(this.parseInitializer());
-        this.match(',');
+        if (!this.match(',')) break;
       }
       this.expect('}');
       return { type: 'ArrayInit', values: vals };
@@ -606,6 +923,17 @@ class Parser {
         this.structs.add(s.name);
         return s;
       }
+    }
+    if (t.value === 'enum') {
+      const isDef = this.peek(1).value === '{' || this.peek(1).value === 'class' || (this.peek(1).type === 'id' && this.peek(2).value === '{');
+      if (isDef) {
+        const en = this.parseEnum();
+        if (en.name) this.structs.add(en.name);
+        return en;
+      }
+    }
+    if (t.value === 'typedef') {
+      return this.parseTypedef();
     }
     if (t.type === 'op' && t.value === ';') { this.next(); return null; }
     if (t.value === '{') return this.parseBlock();
@@ -676,7 +1004,8 @@ class Parser {
     this.expect('{');
     const cases: { value: Node | null; stmts: Node[] }[] = [];
     let cur: { value: Node | null; stmts: Node[] } | null = null;
-    while (!this.check('}')) {
+    while (!this.check('}') && !this.isEof()) {
+      const before = this.pos;
       if (this.check('case')) {
         this.next(); const v = this.parseExpr(); this.expect(':');
         cur = { value: v, stmts: [] }; cases.push(cur);
@@ -686,9 +1015,7 @@ class Parser {
       } else {
         const s = this.parseStatement();
         if (s && cur) cur.stmts.push(s);
-        else if (s) {
-          // stray
-        }
+        if (this.pos === before) this.next();
       }
     }
     this.expect('}');
@@ -840,6 +1167,7 @@ class Parser {
   parsePrimary(): Node {
     const t = this.peek();
     if (t.type === 'num') { this.next(); return { type: 'Number', value: t.value }; }
+    if (t.type === 'char') { this.next(); return { type: 'Char', value: t.value }; }
     if (t.type === 'str') { this.next(); return { type: 'String', value: t.value }; }
     if (t.value === '(') {
       this.next(); const e = this.parseExpr(); this.expect(')'); return e;
@@ -881,8 +1209,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
   private program: Node | null = null;
   private globalEnv: any = {};
   private functions = new Map<string, Node>();
+  private functionOverloads = new Map<string, Node[]>();
+  private funcReturnTypes = new Map<string, string>();
+  private structFieldTypes = new Map<string, Map<string, string>>();
   private structs = new Map<string, Node>();
   private classes = new Map<string, Node>();
+  private analogWriteBits = 8;
   private gen: Generator<YieldReq, void, unknown> | null = null;
   private suspended = false;
   private wakeTime = 0;
@@ -944,10 +1276,40 @@ export class ArduinoCppEngine implements IMcuRuntime {
       this.loaded = false; this.haltedReason = 'parse errors'; return this.diagnostics;
     }
     this.program = prog;
-    for (const s of prog.structs) this.structs.set(s.name, s);
-    for (const c of prog.classes) this.classes.set(c.name, c);
-    for (const f of prog.funcs) this.functions.set(f.name, f);
+    this.structs.clear();
+    this.classes.clear();
+    this.functions.clear();
+    this.functionOverloads.clear();
+    this.funcReturnTypes.clear();
+    this.structFieldTypes.clear();
+    for (const s of prog.structs) {
+      this.structs.set(s.name, s);
+      const fmap = new Map<string, string>();
+      for (const m of s.members || []) {
+        if (m.type === 'VarDecl') {
+          for (const d of m.declarators || []) fmap.set(d.name, m.varType);
+        }
+      }
+      if (s.name) this.structFieldTypes.set(s.name, fmap);
+    }
+    for (const c of prog.classes) {
+      this.classes.set(c.name, c);
+      const fmap = new Map<string, string>();
+      for (const m of c.members || []) {
+        if (m.type === 'FieldDecl') fmap.set(m.name, m.fieldType);
+        if (m.type === 'MethodDecl') fmap.set(m.name, m.returnType);
+      }
+      if (c.name) this.structFieldTypes.set(c.name, fmap);
+    }
+    for (const f of prog.funcs) {
+      this.functions.set(f.name, f);
+      const list = this.functionOverloads.get(f.name) ?? [];
+      list.push(f);
+      this.functionOverloads.set(f.name, list);
+      if (f.returnType) this.funcReturnTypes.set(f.name, f.returnType);
+    }
     this.globalEnv = {};
+    this.initScopeTypes(this.globalEnv);
     this.setupBuiltins();
     // execute global var decls + struct/class registration happens in runProgram
     this.flashUsedBytes = src.length;
@@ -958,6 +1320,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.setupDone = false;
     this.simTimeNs = 0;
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
+    this.ledcChannels.clear(); this.lastOutputPin = null; this.analogWriteBits = 8;
+    this.tasks = []; this.queues = []; this.wireState = { addr: 0, buf: [], rx: [] };
     this.interrupts = []; this.pendingIsr = [];
     this.uartBaud = 9600; this.staticLocals.clear(); this.toneOffAtNs.clear(); this.espNowRecvCb = null;
     return this.diagnostics;
@@ -970,7 +1334,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.gen = null;
     this.setupDone = false;
     this.running = true;
+    this.globalEnv = {};
+    this.initScopeTypes(this.globalEnv);
+    this.setupBuiltins();
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
+    this.ledcChannels.clear(); this.lastOutputPin = null; this.analogWriteBits = 8;
     this.interrupts = []; this.pendingIsr = [];
     this.serialRx = []; this.serialTxBuffer = '';
     this.uartBaud = 9600; this.staticLocals.clear(); this.toneOffAtNs.clear(); this.espNowRecvCb = null;
@@ -978,6 +1346,109 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.tasks = []; this.queues = [];
     this.wireState = { addr: 0, buf: [], rx: [] };
     this.cycleCount = 0; this.measuredIps = 0; this.lastTelemetryNs = 0; this.lastCycleCount = 0;
+  }
+
+  private initScopeTypes(scope: any, parent?: any): void {
+    const typesObj = parent && parent.__types ? Object.create(parent.__types) : Object.create(null);
+    Object.defineProperty(scope, '__types', { value: typesObj, enumerable: false, writable: true, configurable: true });
+  }
+
+  private setVarType(env: any, name: string, typeName: string): void {
+    if (!env.__types) this.initScopeTypes(env);
+    env.__types[name] = typeName;
+  }
+
+  private getVarType(env: any, name: string): string | undefined {
+    if (env && env.__types && name in env.__types) return env.__types[name];
+    if (this.globalEnv && this.globalEnv.__types && name in this.globalEnv.__types) return this.globalEnv.__types[name];
+    return undefined;
+  }
+
+  private resolveOverload(name: string, argCount: number): Node | undefined {
+    const list = this.functionOverloads.get(name);
+    if (!list || list.length === 0) return this.functions.get(name);
+    if (list.length === 1) return list[0];
+    const exact = list.find((f) => (f.params?.length ?? 0) === argCount);
+    if (exact) return exact;
+    const compat = list.find((f) => {
+      const ps = f.params ?? [];
+      if (argCount > ps.length) return false;
+      const reqCount = ps.filter((p: any) => !p.defaultExpr).length;
+      return argCount >= reqCount;
+    });
+    return compat ?? list[list.length - 1];
+  }
+
+  private isCharExpr(node: Node, env: any): boolean {
+    if (!node) return false;
+    if (node.type === 'Char') return true;
+    if (node.type === 'Cast') {
+      const ct = String(node.castType || '').replace(/\b(const|unsigned|signed)\b/g, '').trim();
+      return ct === 'char' && !String(node.castType || '').includes('*');
+    }
+    if (node.type === 'Identifier') {
+      const t = this.getVarType(env, node.name);
+      return t ? isCharTypeName(t) : false;
+    }
+    return false;
+  }
+
+  private isFloatExpr(node: Node, env: any): boolean {
+    if (!node) return false;
+    switch (node.type) {
+      case 'Number': return isFloatLiteralText(String(node.value ?? ''));
+      case 'Char':
+      case 'String':
+      case 'Bool':
+      case 'Null':
+        return false;
+      case 'Identifier': {
+        const t = this.getVarType(env, node.name);
+        return t ? isFloatTypeName(t) : false;
+      }
+      case 'Cast':
+        return isFloatTypeName(String(node.castType || ''));
+      case 'UnaryOp':
+        return (node.op === '+' || node.op === '-') && this.isFloatExpr(node.operand, env);
+      case 'BinOp':
+        if (['+', '-', '*', '/'].includes(node.op)) {
+          return this.isFloatExpr(node.left, env) || this.isFloatExpr(node.right, env);
+        }
+        return false;
+      case 'Ternary':
+        return this.isFloatExpr(node.then, env) || this.isFloatExpr(node.else, env);
+      case 'Index':
+        return this.isFloatExpr(node.base, env);
+      case 'Member': {
+        if (node.base?.type === 'Identifier') {
+          const bt = this.getVarType(env, node.base.name);
+          const cleanBt = bt ? bt.replace(/\b(const|static|volatile|struct|class)\b/g, '').replace(/\*/g, '').trim() : '';
+          const ft = cleanBt ? this.structFieldTypes.get(cleanBt)?.get(node.name) : undefined;
+          if (ft) return isFloatTypeName(ft);
+        }
+        return false;
+      }
+      case 'Call': {
+        const callee = node.callee;
+        if (callee?.type === 'Identifier') {
+          const rt = this.funcReturnTypes.get(callee.name);
+          if (rt) return isFloatTypeName(rt);
+          return FLOAT_BUILTINS.has(callee.name);
+        }
+        if (callee?.type === 'Member') {
+          if (FLOAT_BUILTINS.has(callee.name)) return true;
+          if (callee.base?.type === 'Identifier') {
+            const bt = this.getVarType(env, callee.base.name);
+            const cleanBt = bt ? bt.replace(/\b(const|static|volatile|struct|class)\b/g, '').replace(/\*/g, '').trim() : '';
+            const rt = cleanBt ? this.structFieldTypes.get(cleanBt)?.get(callee.name) : undefined;
+            if (rt) return isFloatTypeName(rt);
+          }
+        }
+        return false;
+      }
+      default:
+        return false;
+    }
   }
 
   /* ---------------- builtins ---------------- */
@@ -988,6 +1459,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     // global functions
     g['pinMode'] = (pin: any, mode: any) => {
+      const p = resolvePin(pin);
       const norm =
         mode === 1 || mode === 'OUTPUT'
           ? 'OUTPUT'
@@ -996,9 +1468,21 @@ export class ArduinoCppEngine implements IMcuRuntime {
             : mode === 0 || mode === 'INPUT'
               ? 'INPUT'
               : String(mode);
-      self.pinModes.set(resolvePin(pin), norm);
+      if (norm === 'INPUT' || norm === 'INPUT_PULLUP') {
+        self.pwmDuty.delete(p);
+        self.pwmFreq.delete(p);
+        self.pinValues.delete(p);
+      } else if (norm === 'OUTPUT') {
+        self.pwmDuty.delete(p);
+      }
+      self.pinModes.set(p, norm);
     };
-    g['digitalWrite'] = (pin: any, val: any) => { const p = resolvePin(pin); self.pinValues.set(p, val ? 1 : 0); self.lastOutputPin = p; };
+    g['digitalWrite'] = (pin: any, val: any) => {
+      const p = resolvePin(pin);
+      self.pwmDuty.delete(p);
+      self.pinValues.set(p, val ? 1 : 0);
+      self.lastOutputPin = p;
+    };
     g['digitalRead'] = (pin: any) => {
       const p = resolvePin(pin);
       const ext = self.externalVoltages.get(p);
@@ -1012,12 +1496,17 @@ export class ArduinoCppEngine implements IMcuRuntime {
       const ext = self.externalVoltages.get(p);
       const v = (ext !== undefined) ? ext : 0;
       const max = (1 << self.specs.adcBits) - 1;
-      return Math.round((v / self.specs.adcVref) * max);
+      return Math.max(0, Math.min(max, Math.round((v / self.specs.adcVref) * max)));
+    };
+    g['analogWriteResolution'] = (bits: any) => {
+      const b = Math.trunc(Number(bits));
+      if (b >= 1 && b <= 16) self.analogWriteBits = b;
     };
     g['analogWrite'] = (pin: any, val: any) => {
       const p = resolvePin(pin);
-      const max = (1 << self.specs.pwmBits) - 1;
-      const duty = Math.min(1, Math.max(0, (val & 0xffff) / max));
+      const max = (1 << self.analogWriteBits) - 1;
+      const clamped = Math.max(0, Math.min(max, Number(val) || 0));
+      const duty = clamped / max;
       self.pwmDuty.set(p, duty);
       self.pwmFreq.set(p, self.pwmFreq.get(p) ?? 490);
       self.pinModes.set(p, 'PWM');
@@ -1034,6 +1523,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['min'] = (a: any, b: any) => Math.min(a, b);
     g['max'] = (a: any, b: any) => Math.max(a, b);
     g['abs'] = (x: any) => Math.abs(x);
+    g['fabs'] = (x: any) => Math.abs(Number(x));
+    g['round'] = (x: any) => Math.round(Number(x));
+    g['floor'] = (x: any) => Math.floor(Number(x));
+    g['ceil'] = (x: any) => Math.ceil(Number(x));
+    g['atoi'] = (s: any) => parseInt(cstr(s), 10) || 0;
+    g['atof'] = (s: any) => parseFloat(cstr(s)) || 0;
     g['pow'] = (a: any, b: any) => Math.pow(a, b);
     g['sqrt'] = (x: any) => Math.sqrt(x);
     g['sin'] = (x: any) => Math.sin(x);
@@ -1080,8 +1575,9 @@ export class ArduinoCppEngine implements IMcuRuntime {
         self.externalVoltages.get(p) ??
         (self.pinModes.get(p) === 'INPUT_PULLUP' ? self.specs.ioVoltage : 0);
       const initLevel = curV > self.specs.ioVoltage * 0.45;
+      const normMode = mode === 0 || mode === '0' ? 'LOW' : String(mode);
       self.interrupts = self.interrupts.filter((it) => it.pin !== p);
-      self.interrupts.push({ pin: p, isr, mode: String(mode), lastLevel: initLevel });
+      self.interrupts.push({ pin: p, isr, mode: normMode, lastLevel: initLevel });
     };
     g['detachInterrupt'] = (pin: any) => {
       const p = resolvePin(pin);
@@ -1094,7 +1590,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['RISING'] = 'RISING'; g['FALLING'] = 'FALLING'; g['CHANGE'] = 'CHANGE';
     g['LSBFIRST'] = 0; g['MSBFIRST'] = 1;
     g['PI'] = Math.PI;
-    g['LED_BUILTIN'] = 13;
+    g['LED_BUILTIN'] = self.specs?.pinAliases?.['LED_BUILTIN'] ?? 13;
     for (let i = 0; i <= 15; i++) g[`A${i}`] = `A${i}`;
     for (let i = 0; i <= 15; i++) g[`D${i}`] = `D${i}`;
     g['SDA'] = 'SDA'; g['SCL'] = 'SCL';
@@ -1156,7 +1652,20 @@ export class ArduinoCppEngine implements IMcuRuntime {
       },
       setClock: (hz: any) => {},
       beginTransmission: (addr: any) => { wire.addr = addr & 0x7f; wire.buf = []; },
-      write: (v: any) => { if (Array.isArray(v)) for (const b of v) wire.buf.push(b & 0xff); else wire.buf.push(v & 0xff); },
+      write: (v: any, len?: any) => {
+        if (typeof v === 'string') {
+          const n = len !== undefined ? Math.min(v.length, Number(len)) : v.length;
+          for (let i = 0; i < n; i++) wire.buf.push(v.charCodeAt(i) & 0xff);
+          return n;
+        }
+        if (Array.isArray(v) || v instanceof Uint8Array) {
+          const n = len !== undefined ? Math.min(v.length, Number(len)) : v.length;
+          for (let i = 0; i < n; i++) wire.buf.push(Number(v[i]) & 0xff);
+          return n;
+        }
+        wire.buf.push(Number(v) & 0xff);
+        return 1;
+      },
       endTransmission: (stop?: any) => {
         const h = self.hooks;
         if (h) {
@@ -1184,7 +1693,17 @@ export class ArduinoCppEngine implements IMcuRuntime {
     const SPI = {
       begin: () => {},
       beginTransaction: (s: any) => {},
-      transfer: (b: any) => self.hooks?.spiTransfer(self.specs.defaultSpi?.cs ?? 'D10', b & 0xff) ?? 0xff,
+      transfer: (b: any, count?: any) => {
+        const cs = self.specs.defaultSpi?.cs ?? 'D10';
+        if ((Array.isArray(b) || b instanceof Uint8Array) && count !== undefined) {
+          const n = Math.min(b.length, Math.max(0, Math.trunc(Number(count))));
+          for (let i = 0; i < n; i++) {
+            b[i] = self.hooks?.spiTransfer(cs, Number(b[i]) & 0xff) ?? 0xff;
+          }
+          return n;
+        }
+        return self.hooks?.spiTransfer(cs, Number(b) & 0xff) ?? 0xff;
+      },
       endTransaction: () => {},
     };
     g['SPI'] = SPI;
@@ -1192,7 +1711,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     // Serial objects & C/Arduino string formatting helpers
     g['F'] = (s: any) => s;
     g['DEC'] = 10; g['HEX'] = 16; g['OCT'] = 8; g['BIN'] = 2;
-    g['String'] = (v: any = '', base?: any) => formatSerialVal(v, base);
+    g['String'] = (v: any = '', base?: any, isFloat = false, isChar = false) => formatSerialVal(v, base, isFloat, isChar);
     g['sprintf'] = (buf: any, fmt: any, ...args: any[]) => {
       const s = formatPrintf(cstr(fmt), args);
       if (Array.isArray(buf)) {
@@ -1203,14 +1722,15 @@ export class ArduinoCppEngine implements IMcuRuntime {
       return s.length;
     };
     g['snprintf'] = (buf: any, maxLen: any, fmt: any, ...args: any[]) => {
-      const lim = Math.max(0, Number(maxLen) - 1);
-      const s = formatPrintf(cstr(fmt), args).slice(0, lim);
-      if (Array.isArray(buf)) {
+      const full = formatPrintf(cstr(fmt), args);
+      const cap = Math.trunc(Number(maxLen));
+      if (Array.isArray(buf) && cap > 0) {
         (buf as any).__isCharBuf = true;
-        for (let i = 0; i < s.length; i++) buf[i] = s.charCodeAt(i);
-        buf[s.length] = 0;
+        const written = Math.min(full.length, cap - 1);
+        for (let i = 0; i < written; i++) buf[i] = full.charCodeAt(i);
+        buf[written] = 0;
       }
-      return s.length;
+      return full.length;
     };
     g['strlen'] = (s: any) => cstr(s).length;
     g['strcmp'] = (a: any, b: any) => { const sa = cstr(a), sb = cstr(b); return sa < sb ? -1 : sa > sb ? 1 : 0; };
@@ -1232,13 +1752,13 @@ export class ArduinoCppEngine implements IMcuRuntime {
             if (Number.isFinite(b) && b > 0) self.uartBaud = b;
           }
         },
-        print: (v: any, fmtOrDigits?: any) => {
-          const text = formatSerialVal(v, fmtOrDigits);
+        print: (v: any, fmtOrDigits?: any, isFloat = false, isChar = false) => {
+          const text = formatSerialVal(v, fmtOrDigits, isFloat, isChar);
           self.serialTxBuffer += text;
           self.flushSerial();
         },
-        println: (v?: any, fmtOrDigits?: any) => {
-          const text = formatSerialVal(v, fmtOrDigits);
+        println: (v?: any, fmtOrDigits?: any, isFloat = false, isChar = false) => {
+          const text = formatSerialVal(v, fmtOrDigits, isFloat, isChar);
           self.serialTxBuffer += text + '\n';
           self.flushSerial();
         },
@@ -1357,15 +1877,15 @@ export class ArduinoCppEngine implements IMcuRuntime {
       sendLcdByte(this.addr, 0x80 | ((off + (c || 0)) & 0x7f), false, this._backlight);
       h.i2cEndTransmission(this.addr);
     };
-    LiquidCrystal_I2C.prototype.print = function(v: any, digits?: any) {
+    LiquidCrystal_I2C.prototype.print = function(v: any, digits?: any, isFloat = false, isChar = false) {
       const h = self.hooks; if (!h) return;
-      const s =
-        typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
-          ? v.toFixed(typeof digits === 'number' ? digits : 2)
-          : String(v ?? '');
+      const s = formatSerialVal(v, digits, isFloat, isChar);
       h.i2cBeginTransmission(this.addr);
       for (let i = 0; i < s.length; i++) sendLcdByte(this.addr, s.charCodeAt(i), true, this._backlight);
       h.i2cEndTransmission(this.addr);
+    };
+    LiquidCrystal_I2C.prototype.println = function(v?: any, digits?: any, isFloat = false, isChar = false) {
+      if (v !== undefined) this.print(v, digits, isFloat, isChar);
     };
     LiquidCrystal_I2C.prototype.createChar = function() {};
     g['LiquidCrystal_I2C'] = LiquidCrystal_I2C;
@@ -1450,7 +1970,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
       setSpreadingFactor: (sf: any) => { LoRaState.sf = sf; },
       setSignalBandwidth: (bw: any) => { LoRaState.bw = bw; },
       beginPacket: () => { LoRaState.txBuf = []; },
-      print: (v: any) => { const s = cstr(v); for (let i = 0; i < s.length; i++) LoRaState.txBuf.push(s.charCodeAt(i)); },
+      print: (v: any, fmt?: any, isFloat = false, isChar = false) => { const s = formatSerialVal(v, fmt, isFloat, isChar); for (let i = 0; i < s.length; i++) LoRaState.txBuf.push(s.charCodeAt(i)); },
+      println: (v?: any, fmt?: any, isFloat = false, isChar = false) => { const s = (v === undefined ? '' : formatSerialVal(v, fmt, isFloat, isChar)) + '\n'; for (let i = 0; i < s.length; i++) LoRaState.txBuf.push(s.charCodeAt(i)); },
       write: (b: any) => { LoRaState.txBuf.push(b & 0xff); },
       endPacket: () => { self.hooks?.loraSend?.(LoRaState.freq, LoRaState.sf, LoRaState.bw, new Uint8Array(LoRaState.txBuf)); LoRaState.txBuf = []; return 1; },
       parsePacket: () => {
@@ -1684,11 +2205,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
       }
       return s;
     };
-    BluetoothSerial.prototype.print = function(v: any, fmt?: any) {
-      self.hooks?.btSend?.(formatSerialVal(v, fmt));
+    BluetoothSerial.prototype.print = function(v: any, fmt?: any, isFloat = false, isChar = false) {
+      self.hooks?.btSend?.(formatSerialVal(v, fmt, isFloat, isChar));
     };
-    BluetoothSerial.prototype.println = function(v?: any, fmt?: any) {
-      const text = v === undefined ? '\n' : formatSerialVal(v, fmt) + '\n';
+    BluetoothSerial.prototype.println = function(v?: any, fmt?: any, isFloat = false, isChar = false) {
+      const text = v === undefined ? '\n' : formatSerialVal(v, fmt, isFloat, isChar) + '\n';
       self.hooks?.btSend?.(text);
     };
     BluetoothSerial.prototype.write = function(b: any) {
@@ -1889,16 +2410,16 @@ export class ArduinoCppEngine implements IMcuRuntime {
       this._dirty = false;
       if (mode === 1) self.hooks?.sdWrite?.(this.name, '', false);
     }
-    File.prototype.print = function(v: any) {
-      self.hooks?.sdWrite?.(this.name, String(v ?? ''), true);
+    File.prototype.print = function(v: any, fmt?: any, isFloat = false, isChar = false) {
+      self.hooks?.sdWrite?.(this.name, formatSerialVal(v, fmt, isFloat, isChar), true);
       this._dirty = true;
     };
-    File.prototype.println = function(v?: any) {
-      self.hooks?.sdWrite?.(this.name, (v === undefined ? '' : String(v)) + '\n', true);
+    File.prototype.println = function(v?: any, fmt?: any, isFloat = false, isChar = false) {
+      self.hooks?.sdWrite?.(this.name, (v === undefined ? '' : formatSerialVal(v, fmt, isFloat, isChar)) + '\n', true);
       this._dirty = true;
     };
     File.prototype.printf = function(fmt: any, ...args: any[]) {
-      self.hooks?.sdWrite?.(this.name, formatPrintf(String(fmt ?? ''), args), true);
+      self.hooks?.sdWrite?.(this.name, formatPrintf(cstr(fmt), args), true);
       this._dirty = true;
     };
     File.prototype.write = function(v: any) {
@@ -2082,11 +2603,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
       if (on) { if (disp.textColor) disp.buffer[idx] |= bit; }
       else { if (!disp.textColor) disp.buffer[idx] &= ~bit; }
     };
-    Adafruit_SSD1306.prototype.print = function(v: any, digits?: any) {
-      const s =
-        typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)
-          ? v.toFixed(typeof digits === 'number' ? digits : 2)
-          : String(v ?? '');
+    Adafruit_SSD1306.prototype.print = function(v: any, digits?: any, isFloat = false, isChar = false) {
+      const s = formatSerialVal(v, digits, isFloat, isChar);
       const lines = s.split('\n');
       for (let li = 0; li < lines.length; li++) {
         if (li > 0) { this.cursorX = 0; this.cursorY += 8 * this.textSize; }
@@ -2094,7 +2612,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
         this.cursorX += adv;
       }
     };
-    Adafruit_SSD1306.prototype.println = function(v?: any) { if (v !== undefined) this.print(v); this.cursorX = 0; this.cursorY += 8 * this.textSize; };
+    Adafruit_SSD1306.prototype.println = function(v?: any, digits?: any, isFloat = false, isChar = false) {
+      if (v !== undefined) this.print(v, digits, isFloat, isChar);
+      this.cursorX = 0;
+      this.cursorY += 8 * this.textSize;
+    };
     Adafruit_SSD1306.prototype.drawLine = function(x0: any, y0: any, x1: any, y1: any, color: any = 1) {
       let ix0 = x0 | 0; let iy0 = y0 | 0; const ix1 = x1 | 0; const iy1 = y1 | 0;
       const dx = Math.abs(ix1 - ix0); const sx = ix0 < ix1 ? 1 : -1;
@@ -2324,6 +2846,19 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
     this.stepDeadline = nowMs() + 8;
 
+    // Dispatch triggered interrupts even while main loop is suspended inside delay()
+    if (this.loaded && this.setupDone && this.pendingIsr.length > 0) {
+      while (this.pendingIsr.length) {
+        const it = this.pendingIsr.shift();
+        try {
+          this.runGeneratorSync(this.invokeCallable(it.isr, [], null));
+        } catch {
+          /* ignore ISR runtime error */
+        }
+      }
+      this.flushSerial();
+    }
+
     if (this.suspended) {
       if (this.simTimeNs < this.wakeTime) return;
       this.suspended = false;
@@ -2437,12 +2972,21 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
   private *callFunction(fn: Node, args: any[], thisObj: any): Generator<YieldReq, any, unknown> {
     const env: any = Object.create(this.globalEnv);
+    this.initScopeTypes(env, this.globalEnv);
     if (thisObj !== null && thisObj !== undefined) env['this'] = thisObj;
     const params = fn.params || [];
     for (let i = 0; i < params.length; i++) {
       const p = params[i];
       const name = p.name || `arg${i}`;
-      env[name] = args[i];
+      if (p.paramType) this.setVarType(env, name, p.paramType);
+      let val = args[i];
+      if (val === undefined && p.defaultExpr) {
+        val = yield* this.evalExpr(p.defaultExpr, env);
+      }
+      if (p.paramType && !p.ptr && !p.array) {
+        val = coerceValueToType(val, p.paramType);
+      }
+      env[name] = val;
     }
     // default this for methods
     if (fn.className && thisObj) env['this'] = thisObj;
@@ -2455,16 +2999,25 @@ export class ArduinoCppEngine implements IMcuRuntime {
     return undefined;
   }
 
-  private newScope(env: any): any { return Object.create(env); }
+  private newScope(env: any): any {
+    const s = Object.create(env);
+    this.initScopeTypes(s, env);
+    return s;
+  }
 
   private allocateMultiArray(sizes: number[], idx: number, varType: string): any {
     const n = sizes[idx] > 0 ? sizes[idx] : 1;
-    const arr = new Array(n);
-    const def = this.defaultForType(varType);
+    const arr: any = new Array(n);
+    const cleanType = varType.replace(/\b(static|const|volatile|struct|class)\b/g, '').trim();
+    const isComposite = this.structs.has(cleanType) || this.classes.has(cleanType);
     if (idx === sizes.length - 1) {
-      for (let i = 0; i < n; i++) arr[i] = def;
+      for (let i = 0; i < n; i++) {
+        arr[i] = isComposite ? this.createInstance(cleanType, []) : this.defaultForType(varType);
+      }
+      arr.__elemSize = typeByteSize(varType);
     } else {
       for (let i = 0; i < n; i++) arr[i] = this.allocateMultiArray(sizes, idx + 1, varType);
+      arr.__elemSize = (arr[0]?.length ?? 1) * (arr[0]?.__elemSize ?? typeByteSize(varType));
     }
     return arr;
   }
@@ -2499,7 +3052,18 @@ export class ArduinoCppEngine implements IMcuRuntime {
       for (const m of st.members || []) {
         if (m.type === 'VarDecl') {
           for (const d of m.declarators || []) {
-            inst[d.name] = this.defaultForType(m.varType);
+            const dims = d.arrayDims && d.arrayDims.length ? d.arrayDims : (d.arraySize ? [d.arraySize] : []);
+            if (dims.length > 0) {
+              const sizes = dims.map((dim: Node) => {
+                const sz = Number(this.evalExprSync(dim, this.globalEnv));
+                return Number.isFinite(sz) && sz > 0 ? sz : 1;
+              });
+              const arr = this.allocateMultiArray(sizes, 0, m.varType);
+              if (dims.length === 1 && /\bchar\b/.test(m.varType)) (arr as any).__isCharBuf = true;
+              inst[d.name] = arr;
+            } else {
+              inst[d.name] = this.defaultForType(m.varType);
+            }
             fields.push(d.name);
           }
         }
@@ -2591,16 +3155,20 @@ export class ArduinoCppEngine implements IMcuRuntime {
       case 'VarDecl': {
         const isStaticLocal = env !== this.globalEnv && /\bstatic\b/.test(node.varType);
         const cleanType = node.varType.replace(/\b(static|const|volatile)\b/g, '').trim();
-        const builtinCtor = this.globalEnv[cleanType];
+        const bareType = cleanType.replace(/\b(struct|class|enum)\b/g, '').trim();
+        const builtinCtor = this.globalEnv[cleanType] ?? this.globalEnv[bareType];
         const isBuiltinClass = typeof builtinCtor === 'function';
-        const isStruct = this.structs.has(cleanType) || this.classes.has(cleanType);
+        const isStruct = this.structs.has(cleanType) || this.classes.has(cleanType) || this.structs.has(bareType) || this.classes.has(bareType);
+        const structName = this.structs.has(cleanType) || this.classes.has(cleanType) ? cleanType : bareType;
+        const elemSize = typeByteSize(cleanType);
         for (const d of node.declarators) {
+          this.setVarType(env, d.name, d.ptr ? `${cleanType}*` : cleanType);
           if (isStaticLocal) {
             const sKey = `${node.line ?? 0}:${d.name}`;
             if (this.staticLocals.has(sKey)) {
               Object.defineProperty(env, d.name, {
                 get: () => this.staticLocals.get(sKey),
-                set: (nv) => this.staticLocals.set(sKey, nv),
+                set: (nv) => this.staticLocals.set(sKey, coerceValueToType(nv, cleanType)),
                 enumerable: true,
                 configurable: true,
               });
@@ -2617,6 +3185,15 @@ export class ArduinoCppEngine implements IMcuRuntime {
             }
             if (d.init && d.init.type === 'ArrayInit') {
               value = yield* this.evalArrayInit(d.init, env);
+              if (Array.isArray(value)) {
+                if (isStruct && value.length > 0 && Array.isArray(value[0])) {
+                  value = value.map((item: any) => this.createInstance(structName, [item]));
+                }
+                (value as any).__elemSize = elemSize;
+                if (dims.length === 1 && /\bchar\b/.test(cleanType)) {
+                  (value as any).__isCharBuf = true;
+                }
+              }
             } else if (d.init) {
               const initVal = yield* this.evalExpr(d.init, env);
               if (typeof initVal === 'string' && /\bchar\b/.test(cleanType)) {
@@ -2624,12 +3201,14 @@ export class ArduinoCppEngine implements IMcuRuntime {
                 const buf = new Array(len).fill(0);
                 for (let ci = 0; ci < initVal.length; ci++) buf[ci] = initVal.charCodeAt(ci);
                 (buf as any).__isCharBuf = true;
+                (buf as any).__elemSize = 1;
                 value = buf;
               } else {
                 value = initVal;
+                if (Array.isArray(value)) (value as any).__elemSize = elemSize;
               }
             } else {
-              value = this.allocateMultiArray(sizes, 0, cleanType);
+              value = this.allocateMultiArray(sizes, 0, isStruct ? structName : cleanType);
               if (dims.length === 1 && /\bchar\b/.test(cleanType) && Array.isArray(value)) {
                 (value as any).__isCharBuf = true;
               }
@@ -2646,8 +3225,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
             } else if (d.init) {
               value = yield* this.evalExpr(d.init, env);
             }
-            if (this.classes.has(cleanType) || (this.structs.has(cleanType) && !d.init) || (d.init && (d.init.type === 'Call' || d.init.type === 'ArrayInit'))) {
-              value = this.createInstance(cleanType, args);
+            if (this.classes.has(structName) || (this.structs.has(structName) && !d.init) || (d.init && (d.init.type === 'Call' || d.init.type === 'ArrayInit'))) {
+              value = this.createInstance(structName, args);
             }
           } else if (isBuiltinClass && (!d.init || (d.init.type === 'Call' && d.init.callee?.type === 'Identifier' && d.init.callee.name === d.name))) {
             const cargs: any[] = [];
@@ -2659,9 +3238,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
             if (d.init.type === 'ArrayInit') {
               const arr: any[] = [];
               for (const v of d.init.values) arr.push(yield* this.evalExpr(v, env));
+              (arr as any).__elemSize = elemSize;
               value = arr;
             } else {
               value = yield* this.evalExpr(d.init, env);
+              if (!d.ptr) value = coerceValueToType(value, cleanType);
             }
           }
           if (isStaticLocal) {
@@ -2669,7 +3250,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
             this.staticLocals.set(sKey, value);
             Object.defineProperty(env, d.name, {
               get: () => this.staticLocals.get(sKey),
-              set: (nv) => this.staticLocals.set(sKey, nv),
+              set: (nv) => this.staticLocals.set(sKey, coerceValueToType(nv, cleanType)),
               enumerable: true,
               configurable: true,
             });
@@ -2733,18 +3314,23 @@ export class ArduinoCppEngine implements IMcuRuntime {
       }
       case 'Switch': {
         const disc = yield* this.evalExpr(node.expr, env);
-        let matched = false;
-        for (const c of node.cases) {
-          if (!matched) {
-            if (c.value === null) matched = true;
-            else {
-              const v = yield* this.evalExpr(c.value, env);
-              if (v == disc) matched = true;
-            }
+        let startIdx = -1;
+        let defaultIdx = -1;
+        for (let ci = 0; ci < node.cases.length; ci++) {
+          const c = node.cases[ci];
+          if (c.value === null) {
+            defaultIdx = ci;
+          } else {
+            const v = yield* this.evalExpr(c.value, env);
+            if (v == disc) { startIdx = ci; break; }
           }
-          if (matched) {
+        }
+        if (startIdx < 0) startIdx = defaultIdx;
+        if (startIdx >= 0) {
+          const switchScope = this.newScope(env);
+          for (let ci = startIdx; ci < node.cases.length; ci++) {
             try {
-              for (const s of c.stmts) yield* this.execStmt(s, this.newScope(env));
+              for (const s of node.cases[ci].stmts) yield* this.execStmt(s, switchScope);
             } catch (e: any) {
               if (e && e.__break) break;
               throw e;
@@ -2773,6 +3359,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     if (!node) return undefined;
     switch (node.type) {
       case 'Number': return parseNum(node.value);
+      case 'Char': return parseInt(node.value, 10) || 0;
       case 'String': return node.value;
       case 'Bool': return node.value;
       case 'Null': return null;
@@ -2787,14 +3374,22 @@ export class ArduinoCppEngine implements IMcuRuntime {
       }
       case 'Cast': {
         const v = yield* this.evalExpr(node.expr, env);
-        const ct = String(node.castType || '').replace(/\b(const|unsigned|signed)\b/g, '').trim();
-        if (ct === 'char') {
-          if (typeof v === 'number') return String.fromCharCode(v & 0xff);
-          return String(v).charAt(0);
+        const rawCt = String(node.castType || '').trim();
+        const isUnsigned = /\bunsigned\b/.test(rawCt);
+        const ct = rawCt.replace(/\b(const|unsigned|signed)\b/g, '').trim();
+        if (ct === 'char' && !rawCt.includes('*')) {
+          if (typeof v === 'string' && v.length > 0) return v.charCodeAt(0) & 0xff;
+          const n = Math.trunc(Number(v)) & 0xff;
+          return isUnsigned ? n : ((n << 24) >> 24);
         }
-        if (ct === 'byte' || ct === 'uint8_t') return Number(v) & 0xff;
-        if (ct === 'uint16_t') return Number(v) & 0xffff;
-        if (ct === 'int' || ct === 'long' || ct === 'int16_t' || ct === 'int32_t') {
+        if (ct === 'byte' || ct === 'uint8_t') return Math.trunc(Number(v)) & 0xff;
+        if (ct === 'int8_t') return ((Math.trunc(Number(v)) & 0xff) << 24) >> 24;
+        if (ct === 'uint16_t' || (isUnsigned && ct === 'short')) return Math.trunc(Number(v)) & 0xffff;
+        if (ct === 'int16_t' || ct === 'short') return ((Math.trunc(Number(v)) & 0xffff) << 16) >> 16;
+        if (ct === 'uint32_t' || ct === 'size_t' || (isUnsigned && (ct === '' || ct === 'int' || ct === 'long'))) {
+          return Math.trunc(Number(v)) >>> 0;
+        }
+        if (ct === 'int' || ct === 'long' || ct === 'int32_t') {
           if (typeof v === 'string' && v.length === 1) return v.charCodeAt(0);
           return Math.trunc(Number(v));
         }
@@ -2844,10 +3439,27 @@ export class ArduinoCppEngine implements IMcuRuntime {
         if (operand.type === 'Identifier') {
           const info = this.lookup(env, operand.name);
           const scope = info.found ? info.env : env;
-          scope[operand.name] = (scope[operand.name] ?? 0) + delta;
-          return scope[operand.name];
+          const vt = this.getVarType(scope, operand.name);
+          const nv = vt ? coerceValueToType((scope[operand.name] ?? 0) + delta, vt) : (scope[operand.name] ?? 0) + delta;
+          scope[operand.name] = nv;
+          return nv;
         }
-        // fallback
+        if (operand.type === 'Index') {
+          const base = yield* this.evalExpr(operand.base, env);
+          const idx = yield* this.evalExpr(operand.index, env);
+          if (base) { base[idx] = (base[idx] ?? 0) + delta; return base[idx]; }
+          return 0;
+        }
+        if (operand.type === 'Member') {
+          const base = yield* this.evalExpr(operand.base, env);
+          if (base) { base[operand.name] = (base[operand.name] ?? 0) + delta; return base[operand.name]; }
+          return 0;
+        }
+        if (operand.type === 'Deref') {
+          const ptr = yield* this.evalExpr(operand.operand, env);
+          if (ptr && ptr.__ptr) { const nv = (ptr.get() ?? 0) + delta; ptr.set(nv); return nv; }
+          return 0;
+        }
         return 0;
       }
       case 'PostInc':
@@ -2858,8 +3470,25 @@ export class ArduinoCppEngine implements IMcuRuntime {
           const info = this.lookup(env, operand.name);
           const scope = info.found ? info.env : env;
           const old = scope[operand.name] ?? 0;
-          scope[operand.name] = old + delta;
+          const vt = this.getVarType(scope, operand.name);
+          scope[operand.name] = vt ? coerceValueToType(old + delta, vt) : old + delta;
           return old;
+        }
+        if (operand.type === 'Index') {
+          const base = yield* this.evalExpr(operand.base, env);
+          const idx = yield* this.evalExpr(operand.index, env);
+          if (base) { const old = base[idx] ?? 0; base[idx] = old + delta; return old; }
+          return 0;
+        }
+        if (operand.type === 'Member') {
+          const base = yield* this.evalExpr(operand.base, env);
+          if (base) { const old = base[operand.name] ?? 0; base[operand.name] = old + delta; return old; }
+          return 0;
+        }
+        if (operand.type === 'Deref') {
+          const ptr = yield* this.evalExpr(operand.operand, env);
+          if (ptr && ptr.__ptr) { const old = ptr.get() ?? 0; ptr.set(old + delta); return old; }
+          return 0;
         }
         return 0;
       }
@@ -2877,13 +3506,33 @@ export class ArduinoCppEngine implements IMcuRuntime {
           const r = yield* this.evalExpr(node.right, env);
           return r ? 1 : 0;
         }
-        const l = yield* this.evalExpr(node.left, env);
-        const r = yield* this.evalExpr(node.right, env);
+        let l = yield* this.evalExpr(node.left, env);
+        let r = yield* this.evalExpr(node.right, env);
+        // Normalize char vs 1-char string comparisons/arithmetic (e.g. s[0] == 'a')
+        if (['==', '!=', '<', '>', '<=', '>='].includes(op)) {
+          if (typeof l === 'string' && l.length === 1 && typeof r === 'number' && this.isCharExpr(node.right, env)) {
+            l = l.charCodeAt(0);
+          } else if (typeof r === 'string' && r.length === 1 && typeof l === 'number' && this.isCharExpr(node.left, env)) {
+            r = r.charCodeAt(0);
+          }
+        }
         switch (op) {
-          case '+': return l + r;
+          case '+':
+            if (typeof l === 'string' || typeof r === 'string') {
+              const ls = typeof l === 'number' && this.isCharExpr(node.left, env) ? String.fromCharCode(l & 0xff) : cstr(l);
+              const rs = typeof r === 'number' && this.isCharExpr(node.right, env) ? String.fromCharCode(r & 0xff) : cstr(r);
+              return ls + rs;
+            }
+            return l + r;
           case '-': return l - r;
           case '*': return l * r;
-          case '/': return r === 0 ? 0 : l / r;
+          case '/': {
+            if (r === 0) return 0;
+            if (!this.isFloatExpr(node.left, env) && !this.isFloatExpr(node.right, env)) {
+              return Math.trunc(l / r);
+            }
+            return l / r;
+          }
           case '%': return r === 0 ? 0 : l % r;
           case '==': return l == r ? 1 : 0;
           case '!=': return l != r ? 1 : 0;
@@ -2955,12 +3604,16 @@ export class ArduinoCppEngine implements IMcuRuntime {
         for (const a of node.args) args.push(yield* this.evalExpr(a, env));
         // resolve callee
         if (callee.type === 'Identifier') {
+          if (callee.name === 'String') {
+            const a0 = node.args[0];
+            return formatSerialVal(args[0], args[1], this.isFloatExpr(a0, env), this.isCharExpr(a0, env));
+          }
           const info = this.lookup(env, callee.name);
           if (info.found) {
             const v = info.value;
             if (v && v.__ptr) { /* calling pointer? no */ }
             if (v && v.__func) {
-              const f = this.functions.get(v.__func);
+              const f = this.resolveOverload(v.__func, args.length);
               if (f) return yield* this.callFunction(f, args, null);
             }
             if (typeof v === 'function') return v.apply(null, args);
@@ -2969,8 +3622,9 @@ export class ArduinoCppEngine implements IMcuRuntime {
               return this.createInstance(callee.name, args);
             }
           }
-          if (this.functions.has(callee.name)) {
-            return yield* this.callFunction(this.functions.get(callee.name), args, null);
+          const ov = this.resolveOverload(callee.name, args.length);
+          if (ov) {
+            return yield* this.callFunction(ov, args, null);
           }
           if (callee.name in this.globalEnv) {
             const v = this.globalEnv[callee.name];
@@ -2987,8 +3641,40 @@ export class ArduinoCppEngine implements IMcuRuntime {
             if (name === 'length') return base.length;
             if (name === 'toInt') return parseInt(base, 10) || 0;
             if (name === 'toFloat') return parseFloat(base) || 0;
-            if (name === 'equalsIgnoreCase') return base.toLowerCase() === String(args[0] ?? '').toLowerCase();
+            if (name === 'equalsIgnoreCase') return base.toLowerCase() === cstr(args[0]).toLowerCase();
+            if (name === 'equals') return base === cstr(args[0]);
             if (name === 'c_str') return base;
+            if (name === 'charAt') return base.charAt(Number(args[0]) || 0);
+            if (name === 'substring') return args.length >= 2 ? base.substring(Number(args[0]) || 0, Number(args[1]) || 0) : base.substring(Number(args[0]) || 0);
+            if (name === 'indexOf') {
+              const needle = typeof args[0] === 'number' && this.isCharExpr(node.args[0], env) ? String.fromCharCode(args[0] & 0xff) : cstr(args[0]);
+              return base.indexOf(needle, args[1] !== undefined ? Number(args[1]) : 0);
+            }
+            if (name === 'lastIndexOf') {
+              const needle = typeof args[0] === 'number' && this.isCharExpr(node.args[0], env) ? String.fromCharCode(args[0] & 0xff) : cstr(args[0]);
+              return args[1] !== undefined ? base.lastIndexOf(needle, Number(args[1])) : base.lastIndexOf(needle);
+            }
+            if (name === 'startsWith') return base.startsWith(cstr(args[0]), args[1] !== undefined ? Number(args[1]) : 0);
+            if (name === 'endsWith') return base.endsWith(cstr(args[0]));
+            if (name === 'replace') {
+              const fromS = cstr(args[0]);
+              const toS = cstr(args[1]);
+              const replaced = fromS ? base.split(fromS).join(toS) : base;
+              if (callee.base.type === 'Identifier') {
+                const info = this.lookup(env, callee.base.name);
+                if (info.found && info.env) info.env[callee.base.name] = replaced;
+              }
+              return replaced;
+            }
+            if (name === 'concat') {
+              const a0 = node.args[0];
+              const appended = base + formatSerialVal(args[0], undefined, this.isFloatExpr(a0, env), this.isCharExpr(a0, env));
+              if (callee.base.type === 'Identifier') {
+                const info = this.lookup(env, callee.base.name);
+                if (info.found && info.env) info.env[callee.base.name] = appended;
+              }
+              return true;
+            }
             if (name === 'trim') {
               const trimmed = base.trim();
               if (callee.base.type === 'Identifier') {
@@ -3021,6 +3707,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
             return yield* this.callFunction(decl, args, base);
           }
           if (base && typeof base[name] === 'function') {
+            if ((name === 'print' || name === 'println') && node.args.length >= 1) {
+              const isFl = this.isFloatExpr(node.args[0], env);
+              const isCh = this.isCharExpr(node.args[0], env);
+              return base[name].call(base, args[0], args[1], isFl, isCh);
+            }
             return base[name].apply(base, args);
           }
           // handle constructors like Wire? 
@@ -3043,33 +3734,35 @@ export class ArduinoCppEngine implements IMcuRuntime {
         if (left.type === 'Identifier') {
           const info = this.lookup(env, left.name);
           const scope = info.found ? info.env : env;
-          let cur = scope[left.name] ?? 0;
-          const val = this.applyAssignOp(op, cur, rhs);
+          const cur = scope[left.name] ?? 0;
+          const vt = this.getVarType(scope, left.name);
+          const isIntDiv = op === '/=' && (!vt || !isFloatTypeName(vt)) && !this.isFloatExpr(node.right, env);
+          let val = this.applyAssignOp(op, cur, rhs, isIntDiv);
+          if (vt) val = coerceValueToType(val, vt);
           scope[left.name] = val;
-          // if pointer? no
           return val;
         }
         if (left.type === 'Index') {
           const base = yield* this.evalExpr(left.base, env);
           const idx = yield* this.evalExpr(left.index, env);
-          let cur = base ? base[idx] : 0;
-          const val = this.applyAssignOp(op, cur, rhs);
+          const cur = base ? base[idx] : 0;
+          const val = this.applyAssignOp(op, cur, rhs, false);
           if (base) base[idx] = val;
           return val;
         }
         if (left.type === 'Member') {
           const base = yield* this.evalExpr(left.base, env);
           const name = left.name;
-          let cur = base ? base[name] : 0;
-          const val = this.applyAssignOp(op, cur, rhs);
+          const cur = base ? base[name] : 0;
+          const val = this.applyAssignOp(op, cur, rhs, false);
           if (base) base[name] = val;
           return val;
         }
         if (left.type === 'Deref') {
           const ptr = yield* this.evalExpr(left.operand, env);
           if (ptr && ptr.__ptr) {
-            let cur = ptr.get();
-            const val = this.applyAssignOp(op, cur, rhs);
+            const cur = ptr.get();
+            const val = this.applyAssignOp(op, cur, rhs, false);
             ptr.set(val);
             return val;
           }
@@ -3077,16 +3770,35 @@ export class ArduinoCppEngine implements IMcuRuntime {
         if (left.type === 'UnaryOp' && left.op === '*') {
           const ptr = yield* this.evalExpr(left.operand, env);
           if (ptr && ptr.__ptr) {
-            let cur = ptr.get();
-            const val = this.applyAssignOp(op, cur, rhs);
+            const cur = ptr.get();
+            const val = this.applyAssignOp(op, cur, rhs, false);
             ptr.set(val);
             return val;
           }
         }
         return rhs;
       }
-      case 'Sizeof':
-      case 'SizeofExpr': return 4;
+      case 'Sizeof': {
+        return typeByteSize(String(node.typeName || 'int'));
+      }
+      case 'SizeofExpr': {
+        const val = yield* this.evalExpr(node.expr, env);
+        if (Array.isArray(val)) {
+          const es = typeof (val as any).__elemSize === 'number' ? (val as any).__elemSize : ((val as any).__isCharBuf ? 1 : 4);
+          return val.length * es;
+        }
+        if (val instanceof Uint8Array) return val.byteLength;
+        if (typeof val === 'string') return val.length + 1;
+        if (node.expr?.type === 'Identifier') {
+          const vt = this.getVarType(env, node.expr.name);
+          if (vt) return typeByteSize(vt);
+        }
+        if (node.expr?.type === 'Index' && node.expr.base?.type === 'Identifier') {
+          const vt = this.getVarType(env, node.expr.base.name);
+          if (vt) return typeByteSize(vt);
+        }
+        return 4;
+      }
       case 'New': {
         return this.createInstance(node.typeName, []);
       }
@@ -3099,12 +3811,12 @@ export class ArduinoCppEngine implements IMcuRuntime {
     }
   }
 
-  private applyAssignOp(op: string, cur: any, rhs: any): any {
+  private applyAssignOp(op: string, cur: any, rhs: any, intDiv = false): any {
     if (op === '=') return rhs;
     if (op === '+=') return cur + rhs;
     if (op === '-=') return cur - rhs;
     if (op === '*=') return cur * rhs;
-    if (op === '/=') return rhs === 0 ? cur : cur / rhs;
+    if (op === '/=') return rhs === 0 ? cur : (intDiv ? Math.trunc(cur / rhs) : cur / rhs);
     if (op === '%=') return rhs === 0 ? cur : cur % rhs;
     if (op === '&=') return cur & rhs;
     if (op === '|=') return cur | rhs;
@@ -3141,13 +3853,14 @@ export class ArduinoCppEngine implements IMcuRuntime {
     for (let i = 0; i <= 7; i++) pins.add(`A${i}`);
     for (const p of pins) {
       const modeRaw = this.pinModes.get(p);
-      const isPwm = modeRaw === 'PWM' || this.pwmDuty.has(p);
-      const isOutput = modeRaw === 'OUTPUT' || modeRaw === '1' || this.pinValues.has(p) || isPwm;
+      const isExplicitInput = modeRaw === 'INPUT' || modeRaw === '0' || modeRaw === 'INPUT_PULLUP' || modeRaw === '2';
+      const isPwm = !isExplicitInput && (modeRaw === 'PWM' || this.pwmDuty.has(p));
+      const isOutput = !isExplicitInput && (modeRaw === 'OUTPUT' || modeRaw === '1' || this.pinValues.has(p) || isPwm);
       let mode: PinElectricalState['mode'] = 'INPUT';
-      if (modeRaw === 'OUTPUT' || modeRaw === '1') mode = 'OUTPUT';
-      else if (modeRaw === 'INPUT_PULLUP' || modeRaw === '2') mode = 'INPUT_PULLUP';
-      else if (isPwm) mode = 'PWM';
+      if (modeRaw === 'INPUT_PULLUP' || modeRaw === '2') mode = 'INPUT_PULLUP';
       else if (modeRaw === 'INPUT' || modeRaw === '0') mode = 'INPUT';
+      else if (isPwm) mode = 'PWM';
+      else if (isOutput) mode = 'OUTPUT';
       const duty = isPwm ? (this.pwmDuty.get(p) ?? 0) : (isOutput ? (this.pinValues.get(p) ?? 0) : 0);
       const freq = isPwm ? (this.pwmFreq.get(p) ?? 490) : 0;
       const mo: McuPinOutput = {
@@ -3158,11 +3871,9 @@ export class ArduinoCppEngine implements IMcuRuntime {
         digitalOut: isOutput && mode !== 'INPUT' && mode !== 'INPUT_PULLUP',
       };
       out.set(p, mo);
-      // alias numeric
+      // numeric alias only (never overwrite A0..A7 with D0..D7)
       const m = p.match(/^D(\d+)$/);
-      if (m) { out.set(m[1], mo); out.set('A' + m[1], mo); }
-      const m2 = p.match(/^A(\d+)$/);
-      if (m2) out.set(m2[1], mo);
+      if (m && !out.has(m[1])) out.set(m[1], mo);
     }
     return out;
   }

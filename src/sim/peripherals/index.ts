@@ -90,6 +90,8 @@ export class PeripheralCoordinator {
   readonly sdFiles = new Map<string, string>();
 
   private lastTickNs = 0;
+  private i2cDiscovered = false;
+  private spiDiscovered = false;
 
   constructor(options: PeripheralCoordinatorOptions) {
     this.mcuPartIds = options.mcuPartIds;
@@ -130,6 +132,8 @@ export class PeripheralCoordinator {
 
   rebuild(): void {
     this.sdFiles.clear();
+    this.i2cDiscovered = this.env.netlist.nodes.size > 0;
+    this.spiDiscovered = this.env.netlist.nodes.size > 0;
     for (const r of this.i2cRouters.values()) r.rebuild();
     for (const r of this.spiRouters.values()) r.rebuild();
     this.uart.rebuild();
@@ -178,14 +182,17 @@ export class PeripheralCoordinator {
 
   tick(dtNs: number): void {
     // Lazy (re)discovery: routers built before the first electrical solve may
-    // have seen an empty netlist. Rebuild once real nodes are available.
+    // have seen an empty netlist. Rebuild I2C and SPI independently once real nodes exist.
     const nodes = this.env.netlist.nodes;
-    const needsRebuild =
-      nodes.size > 0 &&
-      Array.from(this.i2cRouters.values()).every((r) => r.devices.length === 0);
-    if (needsRebuild) {
-      for (const r of this.i2cRouters.values()) r.rebuild();
-      for (const r of this.spiRouters.values()) r.rebuild();
+    if (nodes.size > 0) {
+      if (!this.i2cDiscovered) {
+        for (const r of this.i2cRouters.values()) r.rebuild();
+        this.i2cDiscovered = true;
+      }
+      if (!this.spiDiscovered) {
+        for (const r of this.spiRouters.values()) r.rebuild();
+        this.spiDiscovered = true;
+      }
     }
 
     const now = this.env.nowNs();
@@ -502,9 +509,12 @@ export class PeripheralCoordinator {
         const mcuNet = coord.env.netlist.netOf(mcuId, pin);
         for (const part of coord.env.components) {
           if (!part.type.toLowerCase().includes('ds18b20')) continue;
-          const dNet = coord.env.netlist.netOf(part.id, 'DQ');
+          const dNet =
+            coord.env.netlist.netOf(part.id, 'DATA') ?? coord.env.netlist.netOf(part.id, 'DQ');
           if (!mcuNet || !dNet || dNet === mcuNet) {
-            return Number(part.attrs.temperature ?? coord.env.ambientTempC());
+            const rawT = part.attrs.tempC !== undefined ? part.attrs.tempC : part.attrs.temperature;
+            const n = Number(rawT);
+            return Number.isFinite(n) ? n : coord.env.ambientTempC();
           }
         }
         return coord.env.ambientTempC();

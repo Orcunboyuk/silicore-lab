@@ -751,8 +751,19 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
   // 11. POTENTIOMETER & ROTARY ENCODER (Interactive Click/Step Dial)
   if (t.includes('pot') || t.includes('rotary-encoder')) {
     const isEncoder = t.includes('rotary');
-    const rawPos = Number(part.attrs.position ?? part.attrs.value ?? 50);
-    const val = Math.max(0, Math.min(1, Number.isFinite(rawPos) ? (rawPos > 1 ? rawPos / 100 : rawPos) : 0.5));
+    const hasPositionAttr = part.attrs.position !== undefined;
+    const rawPos = Number(hasPositionAttr ? part.attrs.position : (part.attrs.value ?? 50));
+    const val = Math.max(
+      0,
+      Math.min(
+        1,
+        Number.isFinite(rawPos)
+          ? hasPositionAttr
+            ? (rawPos >= 1 ? rawPos / 100 : rawPos)
+            : (rawPos > 1 ? rawPos / 100 : rawPos)
+          : 0.5,
+      ),
+    );
     const angleDeg = isEncoder ? Number(part.attrs.angle ?? 0) : -135 + val * 270;
     return (
       <g

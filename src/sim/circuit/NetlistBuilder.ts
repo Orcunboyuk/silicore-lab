@@ -19,6 +19,7 @@
 
 import type { ComponentDefinition, PinType } from '../../types/catalog';
 import type { PlacedComponent, WireConnection, WireEndpoint } from '../../types/simulator';
+import { resolveCatalogPinId } from '../../catalog/pinAlias';
 
 /* -------------------------------------------------------------------------- */
 /* Public types                                                               */
@@ -63,7 +64,14 @@ export function splitPinKey(key: string): WireEndpoint {
 }
 
 export function getPinNet(netlist: NetlistResult, partId: string, pinId: string): string | undefined {
-  return netlist.pinToNet.get(pinKey(partId, pinId));
+  const direct = netlist.pinToNet.get(pinKey(partId, pinId));
+  if (direct !== undefined) return direct;
+  const part = netlist.parts.get(partId);
+  if (part && !isBreadboardType(part.type)) {
+    const resolved = resolveCatalogPinId(part.type, pinId);
+    if (resolved !== pinId) return netlist.pinToNet.get(pinKey(partId, resolved));
+  }
+  return undefined;
 }
 
 export function clamp(value: number, lo: number, hi: number): number {
@@ -132,10 +140,10 @@ const pin = (
 ): ResolvedPin => ({ id, name, type, ...extra });
 
 const POWER_OUT = [pin('VCC', '+5V', 'power', { maxVoltage: 5.5 }), pin('GND', 'GND', 'gnd')];
-const TWO = [pin('1', '1'), pin('2', '2')];
+const TWO = [pin('P1', 'P1'), pin('P2', 'P2')];
 const DIODE_PINS = [pin('A', 'Anode'), pin('K', 'Cathode')];
-const CAP_PINS = [pin('1', '+'), pin('2', '-')];
-const POT_PINS = [pin('1', 'VCC', 'power'), pin('2', 'SIG', 'analog'), pin('3', 'GND', 'gnd')];
+const CAP_PINS = [pin('P1', '+'), pin('P2', '-')];
+const POT_PINS = [pin('VCC', 'VCC', 'power'), pin('OUT', 'OUT', 'analog'), pin('GND', 'GND', 'gnd')];
 
 function dip14(gnd = 7, vcc = 14): ResolvedPin[] {
   const out: ResolvedPin[] = [];
@@ -233,8 +241,10 @@ function mcuPins(digital: number, analog: number, opts: { three3?: boolean } = {
   out.push(pin('5V', '5V', 'power'));
   out.push(pin('3V3', '3V3', 'power'));
   out.push(pin('VIN', 'VIN', 'power'));
-  out.push(pin('GND', 'GND', 'gnd'));
+  out.push(pin('GND1', 'GND', 'gnd'));
   out.push(pin('GND2', 'GND', 'gnd'));
+  out.push(pin('SDA', 'SDA', 'i2c_sda'));
+  out.push(pin('SCL', 'SCL', 'i2c_scl'));
   out.push(pin('RESET', 'RESET', 'gpio'));
   if (opts.three3) out.push(pin('3V3_EN', '3V3_EN', 'gpio'));
   return out;
@@ -264,17 +274,21 @@ const FALLBACK_PINS: Record<string, ResolvedPin[]> = {
   diode: DIODE_PINS,
   'zener-diode': DIODE_PINS,
 
-  pushbutton: [pin('1', '1'), pin('2', '2')],
-  'slide-switch': [pin('1', '1'), pin('2', 'COM'), pin('3', '3')],
+  pushbutton: [pin('A', 'A'), pin('B', 'B')],
+  'slide-switch': [pin('1', '1'), pin('COM', 'COM'), pin('2', '2')],
+  'dip-switch-4': Array.from({ length: 8 }, (_, i) => pin(String(i + 1), String(i + 1))),
   'dip-switch': Array.from({ length: 8 }, (_, i) => pin(String(i + 1), String(i + 1))),
 
   capacitor: CAP_PINS,
   'capacitor-electrolytic': CAP_PINS,
 
-  'piezo-buzzer': [pin('1', '+'), pin('2', '-')],
-  buzzer: [pin('1', '+'), pin('2', '-')],
+  'buzzer-piezo': [pin('VCC', 'VCC', 'power'), pin('SIG', 'SIG', 'gpio'), pin('GND', 'GND', 'gnd')],
+  'piezo-buzzer': [pin('VCC', 'VCC', 'power'), pin('SIG', 'SIG', 'gpio'), pin('GND', 'GND', 'gnd')],
+  buzzer: [pin('VCC', 'VCC', 'power'), pin('SIG', 'SIG', 'gpio'), pin('GND', 'GND', 'gnd')],
   'dc-motor': TWO,
   motor: TWO,
+  'servo-sg90': [pin('VCC', '+', 'power'), pin('GND', 'GND', 'gnd'), pin('SIG', 'SIG', 'pwm')],
+  'servo-mg996r': [pin('VCC', '+', 'power'), pin('GND', 'GND', 'gnd'), pin('SIG', 'SIG', 'pwm')],
   servo: [pin('VCC', '+', 'power'), pin('GND', 'GND', 'gnd'), pin('SIG', 'SIG', 'pwm')],
   'relay-1ch': [
     pin('VCC', 'VCC', 'power'),
@@ -317,15 +331,25 @@ const FALLBACK_PINS: Record<string, ResolvedPin[]> = {
   'arduino-uno': mcuPins(14, 6),
   'arduino-nano': mcuPins(14, 8),
   'arduino-mega': mcuPins(54, 16),
+  'rpi-pico': mcuPins(29, 3, { three3: true }),
+  'rpi-pico-w': mcuPins(29, 3, { three3: true }),
   'raspberry-pi-pico': mcuPins(30, 4, { three3: true }),
   'esp32-devkit': mcuPins(40, 8, { three3: true }),
+  'esp32-s3': mcuPins(22, 10, { three3: true }),
   'esp32-s3-devkit': mcuPins(48, 10, { three3: true }),
   'stm32-bluepill': mcuPins(32, 10, { three3: true }),
+  'teensy-41': mcuPins(42, 18, { three3: true }),
   'teensy-4.1': mcuPins(42, 18, { three3: true }),
   'atmega328p-dip': mcuPins(24, 8),
   attiny85: mcuPins(6, 4),
 
   dht22: [pin('VCC', 'VCC', 'power'), pin('DATA', 'DATA', 'gpio'), pin('GND', 'GND', 'gnd')],
+  hcsr04: [
+    pin('VCC', 'VCC', 'power'),
+    pin('TRIG', 'TRIG', 'gpio'),
+    pin('ECHO', 'ECHO', 'gpio'),
+    pin('GND', 'GND', 'gnd'),
+  ],
   'hc-sr04': [
     pin('VCC', 'VCC', 'power'),
     pin('TRIG', 'TRIG', 'gpio'),
@@ -338,7 +362,19 @@ const FALLBACK_PINS: Record<string, ResolvedPin[]> = {
     pin('SDA', 'SDA', 'i2c_sda'),
     pin('SCL', 'SCL', 'i2c_scl'),
   ],
+  'lcd-1602-i2c': [
+    pin('VCC', 'VCC', 'power'),
+    pin('GND', 'GND', 'gnd'),
+    pin('SDA', 'SDA', 'i2c_sda'),
+    pin('SCL', 'SCL', 'i2c_scl'),
+  ],
   'i2c-lcd-1602': [
+    pin('VCC', 'VCC', 'power'),
+    pin('GND', 'GND', 'gnd'),
+    pin('SDA', 'SDA', 'i2c_sda'),
+    pin('SCL', 'SCL', 'i2c_scl'),
+  ],
+  'oled-ssd1306': [
     pin('VCC', 'VCC', 'power'),
     pin('GND', 'GND', 'gnd'),
     pin('SDA', 'SDA', 'i2c_sda'),
@@ -619,13 +655,20 @@ export function buildNetlist(
     pinsByPart.set(part.id, ids);
   }
 
-  // 2) breadboard pins that are actually referenced by a wire
+  // 2) breadboard pins that are actually referenced by a wire (+ canonicalized endpoints)
+  const canonicalPinFor = (ep: WireEndpoint): string => {
+    const part = partMap.get(ep.partId);
+    if (!part || isBreadboardType(part.type)) return ep.pinId;
+    return resolveCatalogPinId(part.type, ep.pinId, catalogMap);
+  };
+
   const breadboardPins = new Map<string, Set<string>>();
   for (const wire of wires) {
     for (const ep of [wire.from, wire.to]) {
       const part = partMap.get(ep.partId);
       if (!part) continue;
-      const key = pinKey(ep.partId, ep.pinId);
+      const pinId = canonicalPinFor(ep);
+      const key = pinKey(ep.partId, pinId);
       uf.add(key);
       if (isBreadboardType(part.type)) {
         let set = breadboardPins.get(part.id);
@@ -633,16 +676,25 @@ export function buildNetlist(
           set = new Set<string>();
           breadboardPins.set(part.id, set);
         }
-        set.add(ep.pinId);
+        set.add(pinId);
         const list = pinsByPart.get(part.id) ?? [];
-        if (!list.includes(ep.pinId)) list.push(ep.pinId);
+        if (!list.includes(pinId)) list.push(pinId);
         pinsByPart.set(part.id, list);
       } else {
         const list = pinsByPart.get(part.id) ?? [];
-        if (!list.includes(ep.pinId)) list.push(ep.pinId);
+        if (!list.includes(pinId)) list.push(pinId);
         pinsByPart.set(part.id, list);
         if (!pinInfo.has(key)) {
-          pinInfo.set(key, { part, pin: { id: ep.pinId, name: ep.pinId, type: 'passive' } });
+          pinInfo.set(key, { part, pin: { id: pinId, name: pinId, type: 'passive' } });
+        }
+        if (ep.pinId !== pinId) {
+          const rawKey = pinKey(ep.partId, ep.pinId);
+          uf.add(rawKey);
+          uf.union(rawKey, key);
+          const canonicalInfo = pinInfo.get(key);
+          if (canonicalInfo && !pinInfo.has(rawKey)) {
+            pinInfo.set(rawKey, canonicalInfo);
+          }
         }
       }
     }
@@ -650,8 +702,8 @@ export function buildNetlist(
 
   // 3) wires
   for (const wire of wires) {
-    const a = pinKey(wire.from.partId, wire.from.pinId);
-    const b = pinKey(wire.to.partId, wire.to.pinId);
+    const a = pinKey(wire.from.partId, canonicalPinFor(wire.from));
+    const b = pinKey(wire.to.partId, canonicalPinFor(wire.to));
     uf.union(a, b);
   }
 

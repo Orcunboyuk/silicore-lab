@@ -292,6 +292,8 @@ export class UartBusRouter {
 
   rebuild(): void {
     this.modules.length = 0;
+    this.lastGpsEmitNs.clear();
+    this.rxBuffers.clear();
     for (const part of this.env.components) {
       const kind = classifyUartModule(part.type);
       if (kind === null) continue;
@@ -301,7 +303,7 @@ export class UartBusRouter {
       this.modules.push(model);
     }
     for (const id of this.mcuPartIds) {
-      if (!this.rxBuffers.has(id)) this.rxBuffers.set(id, '');
+      this.rxBuffers.set(id, '');
     }
   }
 
@@ -337,11 +339,12 @@ export class UartBusRouter {
     const txPin = this.txPinOf(mcuPartId);
     const txNet = txPin !== undefined ? this.mcuTxNet(mcuPartId, txPin) : undefined;
 
-    // Log UART frame with actual MCU configured baud rate
+    // Log UART frame with actual MCU configured baud rate (10 bits/byte for 8N1)
     const baud = this.runtimes.get(mcuPartId)?.getTelemetry?.().uartBaud || 9600;
+    const txDurNs = Math.max(1000, Math.round((text.length * 10 * 1e9) / Math.max(300, baud)));
     this.env.recorder.recordUart({
       startNs: now,
-      endNs: now + text.length * 1000,
+      endNs: now + txDurNs,
       text,
       dir: 'tx',
       baud,
@@ -361,14 +364,16 @@ export class UartBusRouter {
       }
     }
 
-    // Route to modules connected to txNet
+    // Route to modules connected to txNet (enforce MCU TX -> module RX crossover when module has distinct RX pin)
     for (const mod of this.modules) {
-      // module RX pin net matches txNet
       const modRxPin = resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.rx]);
-      // modules often use TX/RX; try both
-      const candidates = [modRxPin, resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.tx])].filter(
-        (p): p is string => p !== undefined,
-      );
+      const modTxPin = resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.tx]);
+      const candidates =
+        modRxPin !== undefined
+          ? [modRxPin]
+          : modTxPin !== undefined
+            ? [modTxPin]
+            : [];
       let connected = false;
       for (const p of candidates) {
         const n = this.env.netlist.netOf(mod.partId, p);
@@ -387,9 +392,10 @@ export class UartBusRouter {
         if (rt) rt.pushSerialRx(response);
         const buf = this.rxBuffers.get(mcuPartId) ?? '';
         this.rxBuffers.set(mcuPartId, buf + response);
+        const rxDurNs = Math.max(1000, Math.round((response.length * 10 * 1e9) / Math.max(300, baud)));
         this.env.recorder.recordUart({
           startNs: now,
-          endNs: now + response.length * 1000,
+          endNs: now + rxDurNs,
           text: response,
           dir: 'rx',
           baud,

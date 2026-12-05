@@ -55,6 +55,7 @@ export class Rp2040Runtime implements IMcuRuntime {
   private specs!: McuSpecs;
   private simTimeNs = 0;
   private flashUsedBytes = 0;
+  private loadedFlashImage: Uint8Array | null = null;
   private loaded = false;
   private running = false;
   private haltedReason?: string;
@@ -136,6 +137,7 @@ export class Rp2040Runtime implements IMcuRuntime {
 
     this.flashUsedBytes = used;
     this.loaded = diagnostics.every((d) => d.severity !== 'error') && used > 0;
+    this.loadedFlashImage = this.loaded ? this.rp2040.flash.slice(0, used) : null;
     if (this.loaded) {
       this.seedVectorTable();
       this.running = true;
@@ -215,6 +217,11 @@ export class Rp2040Runtime implements IMcuRuntime {
   reset(): void {
     if (!this.rp2040) return;
     this.rp2040.reset();
+    if (this.loadedFlashImage) {
+      this.rp2040.flash.fill(0xff);
+      this.rp2040.flash.set(this.loadedFlashImage, 0);
+    }
+    if (this.loaded) this.seedVectorTable();
     this.simTimeNs = 0;
     this.pendingSerial = '';
     this.serialRx = [];
@@ -348,7 +355,13 @@ export class Rp2040Runtime implements IMcuRuntime {
         }
       }
       const driven = isPwm || isOutput;
-      const mode: PinElectricalState['mode'] = isPwm ? 'PWM' : isOutput ? 'OUTPUT' : 'INPUT';
+      const mode: PinElectricalState['mode'] = isPwm
+        ? 'PWM'
+        : isOutput
+        ? 'OUTPUT'
+        : pin.pullupEnabled
+        ? 'INPUT_PULLUP'
+        : 'INPUT';
       out.set(`GP${i}`, {
         mode,
         voltage: driven ? this.specs.ioVoltage * duty : 0,

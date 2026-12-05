@@ -1,5 +1,19 @@
 import type { WokwiDiagramJson } from '../types/diagram';
 import type { PlacedComponent, WireConnection } from '../types/simulator';
+import { normalizeDiagramPartType, resolveCatalogPinId } from '../catalog/pinAlias';
+
+function parseResistanceValue(raw: string | number | boolean): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw !== 'string') return undefined;
+  const m = /^\s*([+]?\d*\.?\d+)\s*([kKmMrR]?)(?:ohm|Ω)?\s*$/i.exec(raw);
+  if (!m) return undefined;
+  const n = parseFloat(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const s = m[2].toLowerCase();
+  if (s === 'k') return n * 1e3;
+  if (s === 'm') return n * 1e6;
+  return n;
+}
 
 export function toWokwiDiagramJson(
   parts: PlacedComponent[],
@@ -47,9 +61,18 @@ export function fromWokwiDiagramJson(jsonText: string): {
       const rawX = Number(p.left);
       const rawY = Number(p.top);
       const cleanLabel = typeof p.label === 'string' && p.label.trim() ? p.label.trim() : undefined;
+      const partType = normalizeDiagramPartType(String(p.type || 'resistor'));
+      const attrs: Record<string, string | number | boolean> = p.attrs ? { ...p.attrs } : {};
+      if (partType === 'resistor' && attrs.resistanceOhm === undefined) {
+        const rawOhm = attrs.resistance ?? attrs.value;
+        if (rawOhm !== undefined) {
+          const parsedOhm = parseResistanceValue(rawOhm);
+          if (parsedOhm !== undefined) attrs.resistanceOhm = parsedOhm;
+        }
+      }
       return {
         id: String(p.id || `part_${idx}`),
-        type: String(p.type || 'resistor'),
+        type: partType,
         x: Number.isFinite(rawX) ? rawX : 100,
         y: Number.isFinite(rawY) ? rawY : 100,
         rotation: ([0, 90, 180, 270].includes(Number(p.rotate)) ? Number(p.rotate) : 0) as
@@ -59,10 +82,11 @@ export function fromWokwiDiagramJson(jsonText: string): {
           | 270,
         ...(Math.abs(clampedScale - 1) > 0.001 ? { scale: clampedScale } : {}),
         ...(cleanLabel ? { label: cleanLabel } : {}),
-        attrs: p.attrs ? { ...p.attrs } : {},
+        attrs,
       };
     });
 
+    const partTypeById = new Map<string, string>(parts.map((p) => [p.id, p.type]));
     const wires: WireConnection[] = [];
     parsed.connections.forEach((c, idx) => {
       if (!Array.isArray(c) || c.length < 2) return;
@@ -70,6 +94,12 @@ export function fromWokwiDiagramJson(jsonText: string): {
       const [fromPart, ...fromPinRest] = String(fromRaw).split(':');
       const [toPart, ...toPinRest] = String(toRaw).split(':');
       if (!fromPart || !fromPinRest.length || !toPart || !toPinRest.length) return;
+      const rawFromPin = fromPinRest.join(':');
+      const rawToPin = toPinRest.join(':');
+      const fromType = partTypeById.get(fromPart);
+      const toType = partTypeById.get(toPart);
+      const fromPin = fromType && !/breadboard/i.test(fromType) ? resolveCatalogPinId(fromType, rawFromPin) : rawFromPin;
+      const toPin = toType && !/breadboard/i.test(toType) ? resolveCatalogPinId(toType, rawToPin) : rawToPin;
       const waypoints = Array.isArray(wpRaw)
         ? wpRaw
             .map((s) => {
@@ -83,8 +113,8 @@ export function fromWokwiDiagramJson(jsonText: string): {
 
       wires.push({
         id: `w_${idx}_${fromPart}_${toPart}`,
-        from: { partId: fromPart, pinId: fromPinRest.join(':') },
-        to: { partId: toPart, pinId: toPinRest.join(':') },
+        from: { partId: fromPart, pinId: fromPin },
+        to: { partId: toPart, pinId: toPin },
         color: String(colorRaw || '#22c55e'),
         waypoints: waypoints && waypoints.length ? waypoints : undefined,
       });

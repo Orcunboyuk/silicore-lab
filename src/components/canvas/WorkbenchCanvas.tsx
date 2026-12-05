@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CATALOG_MAP } from '../../catalog';
+import { CATALOG_MAP, resolveCatalogPinId } from '../../catalog';
 import { UI_TEXT, type Lang } from '../../i18n';
 import type { ComponentDefinition, PinDefinition, PinType } from '../../types/catalog';
 import type {
@@ -515,7 +515,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   );
 
   // Lookup pin world coordinates, obstacle bounding boxes, and electrical node memberships
-  const { pinWorldMap, obstacleBoxes, endpointNetMap, partHasErcMap } = useMemo(() => {
+  const { pinWorldMap, obstacleBoxes, endpointNetMap, partHasErcMap, partTypeMap } = useMemo(() => {
     const pMap = new Map<
       string,
       {
@@ -526,8 +526,10 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         part: PlacedComponent;
       }
     >();
+    const ptMap = new Map<string, string>();
     const boxes: ObstacleBox[] = [];
     for (const part of parts) {
+      ptMap.set(part.id, part.type);
       const def = CATALOG_MAP[part.type];
       if (!def) continue;
       const b = getPartBounds(part, def);
@@ -557,6 +559,13 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       snapshot.nodes.forEach((node) => {
         for (const ep of node.pins) {
           nMap.set(endpointKey(ep), node);
+          const pt = ptMap.get(ep.partId);
+          if (pt) {
+            const canon = resolveCatalogPinId(pt, ep.pinId);
+            if (canon !== ep.pinId) {
+              nMap.set(`${ep.partId}:${canon}`, node);
+            }
+          }
         }
       });
     }
@@ -574,8 +583,23 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       }
     }
 
-    return { pinWorldMap: pMap, obstacleBoxes: boxes, endpointNetMap: nMap, partHasErcMap: eMap };
+    return {
+      pinWorldMap: pMap,
+      obstacleBoxes: boxes,
+      endpointNetMap: nMap,
+      partHasErcMap: eMap,
+      partTypeMap: ptMap,
+    };
   }, [parts, snapshot]);
+
+  const resolveEndpointKey = useCallback(
+    (ep: WireEndpoint): string => {
+      const pt = partTypeMap.get(ep.partId);
+      const pid = pt ? resolveCatalogPinId(pt, ep.pinId) : ep.pinId;
+      return `${ep.partId}:${pid}`;
+    },
+    [partTypeMap],
+  );
 
   const userAdjustedCamRef = useRef(false);
 
@@ -970,11 +994,11 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const wiredPinSet = useMemo(() => {
     const s = new Set<string>();
     for (const w of wires) {
-      s.add(endpointKey(w.from));
-      s.add(endpointKey(w.to));
+      s.add(resolveEndpointKey(w.from));
+      s.add(resolveEndpointKey(w.to));
     }
     return s;
-  }, [wires]);
+  }, [wires, resolveEndpointKey]);
 
   // Format hovered pin live electrical readout
   const hoveredPinReadout = useMemo(() => {
@@ -985,7 +1009,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     const node = endpointNetMap.get(key);
     const mcuTel = snapshot?.mcuTelemetry.get(hoveredPin.partId);
     const pinState = mcuTel?.pinStates[hoveredPin.pin.id];
-    const voltage = pinState?.voltage ?? node?.voltage;
+    const voltage = pinState?.digitalOut ? pinState.voltage : (node?.voltage ?? pinState?.voltage);
     const currentMa = pinState?.currentMa ?? node?.totalCurrentMa;
     return {
       point: info.point,
@@ -1002,8 +1026,10 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const wireGeometries = useMemo(() => {
     return wires
       .map((wire, idx) => {
-        const infoA = pinWorldMap.get(endpointKey(wire.from));
-        const infoB = pinWorldMap.get(endpointKey(wire.to));
+        const keyA = resolveEndpointKey(wire.from);
+        const keyB = resolveEndpointKey(wire.to);
+        const infoA = pinWorldMap.get(keyA);
+        const infoB = pinWorldMap.get(keyB);
         if (!infoA || !infoB) return null;
         const pts = buildOrthogonalPoints(
           infoA.point,
@@ -1017,16 +1043,16 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         );
         const pathD = buildRoundedPolylinePath(pts, 6);
         const mid = getPolylineMidpoint(pts);
-        const net = endpointNetMap.get(endpointKey(wire.from));
+        const net = endpointNetMap.get(keyA) ?? endpointNetMap.get(endpointKey(wire.from));
         return { wire, pts, pathD, mid, net };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [wires, pinWorldMap, obstacleBoxes, endpointNetMap]);
+  }, [wires, pinWorldMap, obstacleBoxes, endpointNetMap, resolveEndpointKey]);
 
   // Live rubber-band path while routing a new wire
   const liveWirePath = useMemo(() => {
     if (!wiringFrom) return null;
-    const startInfo = pinWorldMap.get(endpointKey(wiringFrom));
+    const startInfo = pinWorldMap.get(resolveEndpointKey(wiringFrom));
     if (!startInfo) return null;
     const pts = buildOrthogonalPoints(
       startInfo.point,
@@ -1036,7 +1062,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       startInfo.normal,
     );
     return buildRoundedPolylinePath(pts, 6);
-  }, [wiringFrom, wiringWaypoints, mouseWorld, pinWorldMap]);
+  }, [wiringFrom, wiringWaypoints, mouseWorld, pinWorldMap, resolveEndpointKey]);
 
   const gridMinor = GRID_STEP * cam.zoom;
   const gridMajor = GRID_STEP * 5 * cam.zoom;
@@ -1625,7 +1651,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
           {(['red', 'black'] as const).map((slot) => {
             const ep = dmmProbes[slot];
             if (!ep) return null;
-            const pInfo = pinWorldMap.get(endpointKey(ep));
+            const pInfo = pinWorldMap.get(resolveEndpointKey(ep));
             if (!pInfo) return null;
             const { x, y } = pInfo.point;
             const isRed = slot === 'red';
@@ -1731,9 +1757,9 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                 if (!wiredPinSet.has(key)) return null;
                 const info = pinWorldMap.get(key);
                 if (!info) return null;
-                const v =
-                  snapshot?.mcuTelemetry.get(part.id)?.pinStates[pin.id]?.voltage ??
-                  endpointNetMap.get(key)?.voltage;
+                const st = snapshot?.mcuTelemetry.get(part.id)?.pinStates[pin.id];
+                const netV = endpointNetMap.get(key)?.voltage;
+                const v = st?.digitalOut ? st.voltage : (netV ?? st?.voltage);
                 if (v === undefined) return null;
                 const vx = info.point.x + info.normal.x * 13;
                 const vy = info.point.y + info.normal.y * 13;

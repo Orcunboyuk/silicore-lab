@@ -109,8 +109,7 @@ class Max7219Model extends BaseSpiDevice {
 }
 
 class Mfrc522Model extends BaseSpiDevice {
-  private addr = 0;
-  private writeMode = false;
+  private pendingWriteReg: number | null = null;
   private regs = new Uint8Array(64);
   private tagUid = '00000000';
   constructor(part: PlacedComponent, env: BusEnvironment) {
@@ -129,22 +128,18 @@ class Mfrc522Model extends BaseSpiDevice {
   transfer(byte: number, _ctx: SpiDeviceContext): number {
     const b = byte & 0xff;
     // NXP MFRC522 datasheet §8.1.2.3: address byte has bit7=1 for Read, bit7=0 for Write, bits[6:1]=addr, bit0=0
-    if (this.addr === 0) {
-      if (b === 0x00) return 0;
-      const isRead = (b & 0x80) !== 0;
-      const regAddr = (b >> 1) & 0x3f;
-      if (isRead) {
-        return (regAddr === 0x04 ? 0 : this.regs[regAddr]) & 0xff;
-      }
-      this.addr = regAddr;
-      this.writeMode = true;
+    if (this.pendingWriteReg !== null) {
+      this.regs[this.pendingWriteReg & 0x3f] = b;
+      this.pendingWriteReg = null;
       return 0;
     }
-    if (this.writeMode) {
-      this.regs[this.addr & 0x3f] = b;
-      this.addr = 0;
-      this.writeMode = false;
+    if (b === 0x00) return 0;
+    const isRead = (b & 0x80) !== 0;
+    const regAddr = (b >> 1) & 0x3f;
+    if (isRead) {
+      return (regAddr === 0x04 ? 0 : this.regs[regAddr]) & 0xff;
     }
+    this.pendingWriteReg = regAddr;
     return 0;
   }
   visual(): ComponentRuntimeVisual {
@@ -309,7 +304,13 @@ export class SpiBusRouter {
       const kind = classifySpiDevice(part.type);
       if (kind === null) continue;
 
-      const cs = resolvePin(netlist, part.id, [...PIN_CANDIDATES.cs]);
+      const deviceCsCandidates =
+        kind === 'mfrc522-rfid'
+          ? ['CS', 'cs', 'SS', 'NSS', 'SDA', 'CSN', 'CS1']
+          : kind === 'nrf24l01'
+            ? ['CSN', 'CS', 'cs', 'SS', 'NSS', 'CE']
+            : [...PIN_CANDIDATES.cs];
+      const cs = resolvePin(netlist, part.id, deviceCsCandidates);
       const mosi = resolvePin(netlist, part.id, [...PIN_CANDIDATES.mosi]);
       const miso = resolvePin(netlist, part.id, [...PIN_CANDIDATES.miso]);
       const sck = resolvePin(netlist, part.id, [...PIN_CANDIDATES.sck]);

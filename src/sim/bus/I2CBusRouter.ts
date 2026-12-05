@@ -1472,8 +1472,8 @@ export class I2CBusRouter {
       const scl = resolvePin(netlist, part.id, [...PIN_CANDIDATES.scl]);
       if (sda === undefined || scl === undefined) continue;
 
-      let connected = true;
-      if (mcuSdaNets.size > 0 && mcuSclNets.size > 0) {
+      let connected = this.mcuPartId === undefined;
+      if (this.mcuPartId !== undefined && mcuSdaNets.size > 0 && mcuSclNets.size > 0) {
         const pSdaNet = netlist.netOf(part.id, sda);
         const pSclNet = netlist.netOf(part.id, scl);
         connected =

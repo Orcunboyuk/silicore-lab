@@ -11,6 +11,17 @@ export interface SerialMonitorPanelProps {
 
 const PLOT_COLORS = ['#f59e0b', '#38bdf8', '#22c55e', '#ef4444', '#a855f7'];
 
+export function parseSerialPlotterLine(line: string): number[] {
+  const nums: number[] = [];
+  const re = /(?:^|[^A-Za-z0-9_.-])(-?\d+(?:\.\d+)?)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line)) !== null) {
+    nums.push(Number(m[1]));
+    if (nums.length >= 5) break;
+  }
+  return nums;
+}
+
 export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
   snapshot,
   mode,
@@ -113,9 +124,9 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
 
     const parsed: number[][] = [];
     for (const ln of lines) {
-      const matches = ln.match(/-?\d+(?:\.\d+)?/g);
-      if (matches && matches.length > 0) {
-        parsed.push(matches.slice(0, 5).map((n) => Number(n)));
+      const nums = parseSerialPlotterLine(ln);
+      if (nums.length > 0) {
+        parsed.push(nums);
       }
     }
     return parsed;
@@ -262,7 +273,18 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
 
   const primaryMcu = targetMcu && targetMcu !== '__ALL__' ? targetMcu : (mcuIds[0] ?? '');
   const mcuBaud = snapshot?.mcuTelemetry.get(primaryMcu)?.uartBaud ?? 9600;
-  const baudMismatch = monitorBaud !== 'auto' && monitorBaud !== mcuBaud;
+  const mismatchedMcuId =
+    monitorBaud === 'auto'
+      ? undefined
+      : targetMcu === '__ALL__'
+        ? mcuIds.find((id) => (snapshot?.mcuTelemetry.get(id)?.uartBaud ?? 9600) !== monitorBaud)
+        : mcuBaud !== monitorBaud
+          ? primaryMcu
+          : undefined;
+  const mismatchedBaud = mismatchedMcuId
+    ? (snapshot?.mcuTelemetry.get(mismatchedMcuId)?.uartBaud ?? 9600)
+    : mcuBaud;
+  const baudMismatch = Boolean(mismatchedMcuId);
   const showMultiPrefix = targetMcu === '__ALL__' && mcuIds.length > 1;
   const isRunning = Boolean(snapshot?.running);
 
@@ -301,7 +323,9 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
               setMonitorBaud(e.target.value === 'auto' ? 'auto' : Number(e.target.value))
             }
           >
-            <option value="auto">Auto ({mcuBaud})</option>
+            <option value="auto">
+              {targetMcu === '__ALL__' ? 'Auto' : `Auto (${mcuBaud})`}
+            </option>
             <option value="9600">9600 baud</option>
             <option value="19200">19200 baud</option>
             <option value="38400">38400 baud</option>
@@ -315,11 +339,11 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
               style={{ color: 'var(--accent-warn)', fontSize: 10, fontWeight: 700 }}
               title={
                 lang === 'tr'
-                  ? `MCU ${mcuBaud} baud ayarlı, monitör ${monitorBaud} baud`
-                  : `MCU configured at ${mcuBaud} baud, monitor at ${monitorBaud} baud`
+                  ? `${mismatchedMcuId || 'MCU'} ${mismatchedBaud} baud ayarlı, monitör ${monitorBaud} baud`
+                  : `${mismatchedMcuId || 'MCU'} configured at ${mismatchedBaud} baud, monitor at ${monitorBaud} baud`
               }
             >
-              {lang === 'tr' ? `Uyuşmazlık (${mcuBaud})` : `Mismatch (${mcuBaud})`}
+              {lang === 'tr' ? `Uyuşmazlık (${mismatchedBaud})` : `Mismatch (${mismatchedBaud})`}
             </span>
           )}
         </div>
@@ -389,7 +413,10 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
                     : `Board running (${((snapshot?.simTimeNs ?? 0) / 1e6).toFixed(0)} ms) — call Serial.begin(...) and Serial.println(...) to print.`}
               </span>
             ) : (
-              groupedLines.map((line) => (
+              groupedLines.map((line) => {
+                const lineBaud = snapshot?.mcuTelemetry.get(line.partId)?.uartBaud ?? mcuBaud;
+                const lineMismatch = monitorBaud !== 'auto' && monitorBaud !== lineBaud;
+                return (
                 <div key={line.key} style={{ lineHeight: 1.45 }}>
                   {showTimestamps && (
                     <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>
@@ -417,19 +444,20 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
                   )}
                   <span
                     style={{
-                      color: baudMismatch
+                      color: lineMismatch
                         ? 'var(--accent-warn)'
                         : line.dir === 'rx'
                           ? 'var(--accent-copper)'
                           : 'var(--accent-signal)',
                     }}
                   >
-                    {baudMismatch
-                      ? line.text.replace(/[^\r\n]/g, '?')
-                      : line.text.replace(/\n$/, '')}
+                    {lineMismatch
+                      ? line.text.replace(/\r?\n$/, '').replace(/[^\r\n]/g, '?')
+                      : line.text.replace(/\r?\n$/, '')}
                   </span>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
 

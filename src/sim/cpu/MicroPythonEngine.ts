@@ -12,13 +12,38 @@ function nowMs(): number { return typeof performance !== 'undefined' ? performan
 
 interface PyLine { indent: number; text: string; no: number; }
 
+function stripPyComment(raw: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === '\\' && (inSingle || inDouble)) { i++; continue; }
+    if (c === "'" && !inDouble) { inSingle = !inSingle; continue; }
+    if (c === '"' && !inSingle) { inDouble = !inDouble; continue; }
+    if (c === '#' && !inSingle && !inDouble) return raw.slice(0, i);
+  }
+  return raw;
+}
+
+function decodePyEscape(ch: string): string {
+  switch (ch) {
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case '0': return '\0';
+    case '\\': return '\\';
+    case "'": return "'";
+    case '"': return '"';
+    default: return ch;
+  }
+}
+
 function splitLines(src: string): PyLine[] {
   const out: PyLine[] = [];
   const lines = src.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
+    const raw = stripPyComment(lines[i]);
     if (raw.trim() === '') continue;
-    if (raw.trim().startsWith('#')) continue;
     const indent = raw.match(/^ */)?.[0].length ?? 0;
     out.push({ indent, text: raw.trim(), no: i + 1 });
   }
@@ -31,13 +56,33 @@ function pyTokenize(s: string): { type: string; value: string }[] {
   while (i < s.length) {
     const c = s[i];
     if (/\s/.test(c)) { i++; continue; }
+    if (c === '#') break;
     if ((c === 'f' || c === 'F') && (s[i + 1] === '"' || s[i + 1] === "'")) {
       const quote = s[i + 1];
       let j = i + 2; let str = '';
       while (j < s.length && s[j] !== quote) {
-        if (s[j] === '\\') { str += s[j + 1]; j += 2; } else { str += s[j]; j++; }
+        if (s[j] === '\\' && j + 1 < s.length) { str += decodePyEscape(s[j + 1]); j += 2; } else { str += s[j]; j++; }
       }
       toks.push({ type: 'fstr', value: str });
+      i = j + 1;
+      continue;
+    }
+    if ((c === 'b' || c === 'B') && (s[i + 1] === '"' || s[i + 1] === "'")) {
+      const quote = s[i + 1];
+      let j = i + 2; let str = '';
+      while (j < s.length && s[j] !== quote) {
+        if (s[j] === '\\' && j + 1 < s.length) {
+          if (s[j + 1] === 'x' && j + 3 < s.length) {
+            const hexVal = parseInt(s.slice(j + 2, j + 4), 16);
+            str += String.fromCharCode(Number.isFinite(hexVal) ? hexVal : 0);
+            j += 4;
+          } else {
+            str += decodePyEscape(s[j + 1]);
+            j += 2;
+          }
+        } else { str += s[j]; j++; }
+      }
+      toks.push({ type: 'bytes', value: str });
       i = j + 1;
       continue;
     }
@@ -45,16 +90,29 @@ function pyTokenize(s: string): { type: string; value: string }[] {
       const quote = c;
       let j = i + 1; let str = '';
       while (j < s.length && s[j] !== quote) {
-        if (s[j] === '\\') { str += s[j+1]; j += 2; } else { str += s[j]; j++; }
+        if (s[j] === '\\' && j + 1 < s.length) { str += decodePyEscape(s[j + 1]); j += 2; } else { str += s[j]; j++; }
       }
       toks.push({ type: 'str', value: str });
       i = j + 1;
       continue;
     }
     if (/[0-9]/.test(c)) {
+      if (c === '0' && i + 1 < s.length && /[xXbBoO]/.test(s[i + 1])) {
+        let j = i + 2;
+        const baseCh = s[i + 1].toLowerCase();
+        const re = baseCh === 'x' ? /[0-9a-fA-F_]/ : baseCh === 'b' ? /[01_]/ : /[0-7_]/;
+        while (j < s.length && re.test(s[j])) j++;
+        toks.push({ type: 'num', value: s.slice(i, j).replace(/_/g, '') });
+        i = j; continue;
+      }
       let j = i;
-      while (j < s.length && /[0-9.]/.test(s[j])) j++;
-      toks.push({ type: 'num', value: s.slice(i, j) });
+      while (j < s.length && /[0-9._]/.test(s[j])) j++;
+      if (j < s.length && (s[j] === 'e' || s[j] === 'E')) {
+        j++;
+        if (j < s.length && (s[j] === '+' || s[j] === '-')) j++;
+        while (j < s.length && /[0-9_]/.test(s[j])) j++;
+      }
+      toks.push({ type: 'num', value: s.slice(i, j).replace(/_/g, '') });
       i = j; continue;
     }
     if (/[A-Za-z_]/.test(c)) {
@@ -63,7 +121,7 @@ function pyTokenize(s: string): { type: string; value: string }[] {
       toks.push({ type: 'id', value: s.slice(i, j) });
       i = j; continue;
     }
-    const ops = ['**', '//', '==', '!=', '<=', '>=', '<<', '>>', '+=', '-=', '*=', '/=', '%='];
+    const ops = ['//=', '**=', '<<=', '>>=', '**', '//', '==', '!=', '<=', '>=', '<<', '>>', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^='];
     let matched = false;
     for (const op of ops) {
       if (s.startsWith(op, i)) { toks.push({ type: 'op', value: op }); i += op.length; matched = true; break; }
@@ -73,6 +131,66 @@ function pyTokenize(s: string): { type: string; value: string }[] {
     i++;
   }
   return toks;
+}
+
+function parsePyNumberLiteral(raw: string): number {
+  const s = raw.trim();
+  if (/^0[xX]/.test(s)) return parseInt(s.slice(2), 16) || 0;
+  if (/^0[bB]/.test(s)) return parseInt(s.slice(2), 2) || 0;
+  if (/^0[oO]/.test(s)) return parseInt(s.slice(2), 8) || 0;
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function formatPyValue(v: any): string {
+  if (v === true) return 'True';
+  if (v === false) return 'False';
+  if (v === null || v === undefined) return 'None';
+  if (Array.isArray(v)) return '[' + v.map(formatPyValue).join(', ') + ']';
+  if (v instanceof Uint8Array) return '[' + Array.from(v).join(', ') + ']';
+  return String(v);
+}
+
+function formatPySpec(val: any, spec: string): string {
+  const m = /^(?:([<>^])?([0 ]?)(\d*))?(?:\.(\d+))?([dfxXboes])?$/.exec(spec);
+  if (!m) return formatPyValue(val);
+  const align = m[1] || '';
+  const padCh = m[2] === '0' ? '0' : ' ';
+  const width = m[3] ? parseInt(m[3], 10) : 0;
+  const prec = m[4] !== undefined ? parseInt(m[4], 10) : undefined;
+  const type = m[5] || '';
+  let out: string;
+  const num = Number(val);
+  if (type === 'f') {
+    out = num.toFixed(prec ?? 6);
+  } else if (type === 'd') {
+    out = String(Math.trunc(num));
+  } else if (type === 'x') {
+    out = (num < 0 ? '-' + Math.abs(Math.trunc(num)).toString(16) : (Math.trunc(num) >>> 0).toString(16));
+  } else if (type === 'X') {
+    out = (num < 0 ? '-' + Math.abs(Math.trunc(num)).toString(16) : (Math.trunc(num) >>> 0).toString(16)).toUpperCase();
+  } else if (type === 'b') {
+    out = (num < 0 ? '-' + Math.abs(Math.trunc(num)).toString(2) : (Math.trunc(num) >>> 0).toString(2));
+  } else if (type === 'o') {
+    out = (num < 0 ? '-' + Math.abs(Math.trunc(num)).toString(8) : (Math.trunc(num) >>> 0).toString(8));
+  } else if (type === 'e') {
+    out = num.toExponential(prec ?? 6);
+  } else {
+    out = formatPyValue(val);
+  }
+  if (width > out.length) {
+    const padLen = width - out.length;
+    if (align === '<') out = out + ' '.repeat(padLen);
+    else if (align === '^') {
+      const l = Math.floor(padLen / 2);
+      out = ' '.repeat(l) + out + ' '.repeat(padLen - l);
+    } else if (padCh === '0' && (out.startsWith('-') || out.startsWith('+'))) {
+      out = out[0] + '0'.repeat(padLen) + out.slice(1);
+    } else {
+      out = padCh.repeat(padLen) + out;
+    }
+  }
+  return out;
 }
 
 class PyParser {
@@ -97,8 +215,36 @@ class PyParser {
     return this.parseCmp();
   }
   parseCmp(): any {
-    let left = this.parseAdd();
+    let left = this.parseBitOr();
     while (this.peek() && ['==','!=','<','>','<=','>=','in','is'].includes(this.peek().value)) {
+      const op = this.next().value; const r = this.parseBitOr(); left = { type: 'BinOp', op, left, right: r };
+    }
+    return left;
+  }
+  parseBitOr(): any {
+    let left = this.parseBitXor();
+    while (this.peek() && this.peek().value === '|') {
+      this.next(); const r = this.parseBitXor(); left = { type: 'BinOp', op: '|', left, right: r };
+    }
+    return left;
+  }
+  parseBitXor(): any {
+    let left = this.parseBitAnd();
+    while (this.peek() && this.peek().value === '^') {
+      this.next(); const r = this.parseBitAnd(); left = { type: 'BinOp', op: '^', left, right: r };
+    }
+    return left;
+  }
+  parseBitAnd(): any {
+    let left = this.parseShift();
+    while (this.peek() && this.peek().value === '&') {
+      this.next(); const r = this.parseShift(); left = { type: 'BinOp', op: '&', left, right: r };
+    }
+    return left;
+  }
+  parseShift(): any {
+    let left = this.parseAdd();
+    while (this.peek() && (this.peek().value === '<<' || this.peek().value === '>>')) {
       const op = this.next().value; const r = this.parseAdd(); left = { type: 'BinOp', op, left, right: r };
     }
     return left;
@@ -125,7 +271,7 @@ class PyParser {
     return base;
   }
   parseUnary(): any {
-    if (this.peek() && (this.peek().value === '-' || this.peek().value === '+')) {
+    if (this.peek() && (this.peek().value === '-' || this.peek().value === '+' || this.peek().value === '~')) {
       const op = this.next().value; const o = this.parseUnary(); return { type: 'UnaryOp', op, operand: o };
     }
     return this.parsePostfix();
@@ -138,8 +284,30 @@ class PyParser {
         expr = { type: 'Call', callee: expr, args }; continue;
       }
       if (this.peek() && this.peek().value === '[') {
-        this.next(); const idx = this.parseExpr(); if (this.peek() && this.peek().value === ']') this.next();
-        expr = { type: 'Index', base: expr, index: idx }; continue;
+        this.next();
+        let start: any = null;
+        if (this.peek() && this.peek().value !== ':' && this.peek().value !== ']') {
+          start = this.parseExpr();
+        }
+        if (this.peek() && this.peek().value === ':') {
+          this.next();
+          let stop: any = null;
+          let step: any = null;
+          if (this.peek() && this.peek().value !== ':' && this.peek().value !== ']') {
+            stop = this.parseExpr();
+          }
+          if (this.peek() && this.peek().value === ':') {
+            this.next();
+            if (this.peek() && this.peek().value !== ']') {
+              step = this.parseExpr();
+            }
+          }
+          if (this.peek() && this.peek().value === ']') this.next();
+          expr = { type: 'Slice', base: expr, start, stop, step };
+          continue;
+        }
+        if (this.peek() && this.peek().value === ']') this.next();
+        expr = { type: 'Index', base: expr, index: start }; continue;
       }
       if (this.peek() && this.peek().value === '.') {
         this.next(); const name = this.peek() ? this.next().value : '';
@@ -169,6 +337,7 @@ class PyParser {
     if (!t) return { type: 'None' };
     if (t.type === 'num') { this.next(); return { type: 'Number', value: t.value }; }
     if (t.type === 'str') { this.next(); return { type: 'String', value: t.value }; }
+    if (t.type === 'bytes') { this.next(); return { type: 'Bytes', value: t.value }; }
     if (t.type === 'fstr') { this.next(); return { type: 'FString', value: t.value }; }
     if (t.value === '(') {
       this.next();
@@ -335,7 +504,7 @@ function parsePyBlock(lines: PyLine[], start: number, baseIndent: number): { stm
         continue;
       }
       if (p.startsWith('raise ') || p.startsWith('assert ')) continue;
-      const am = p.match(/^([A-Za-z_][\w\.\[\]]*)\s*(\+=|-=|\*=|\/=|%=|=)\s*(.+)$/);
+      const am = p.match(/^([A-Za-z_][\w\.\[\]\-]*)\s*(\+=|-=|\*=|\/\/=|\/=|%=|\*\*=|&=|\|=|\^=|<<=|>>=|=(?!=))\s*(.+)$/);
       if (am) {
         const targetStr = am[1];
         const op = am[2];
@@ -399,6 +568,8 @@ export class MicroPythonEngine implements IMcuRuntime {
       this.loaded = false; this.haltedReason = 'no source';
       return [{ line: 1, column: 1, severity: 'warning', message: 'No Python source found.', file: 'main' }];
     }
+    this.functions.clear();
+    this.classes.clear();
     const lines = splitLines(pyFile.content);
     const parsed = parsePyBlock(lines, 0, -1);
     this.program = { type: 'Program', stmts: parsed.stmts };
@@ -435,13 +606,25 @@ export class MicroPythonEngine implements IMcuRuntime {
     const resolvePin = (raw: any) => self.resolvePin(raw);
 
     const makePin = (pin: any, mode?: any, pull?: any) => {
-      const obj: any = { pin: resolvePin(pin), mode, pull, _value: 0 };
+      const resolved = resolvePin(pin);
+      if (mode === Pin.OUT) {
+        self.pwmDuty.delete(resolved);
+        self.pinModes.set(resolved, 'OUTPUT');
+        if (!self.pinValues.has(resolved)) self.pinValues.set(resolved, 0);
+      } else if (mode === Pin.IN) {
+        self.pinValues.delete(resolved);
+        self.pwmDuty.delete(resolved);
+        self.pinModes.set(resolved, pull === Pin.PULL_UP ? 'INPUT_PULLUP' : 'INPUT');
+      }
+      const obj: any = { pin: resolved, mode, pull, _value: 0 };
       obj.value = (v?: any) => {
         if (v === undefined) {
           const ext = self.externalVoltages.get(obj.pin);
           if (ext !== undefined) return ext > self.specs.ioVoltage * 0.45 ? 1 : 0;
+          if (self.pinModes.get(obj.pin) === 'INPUT_PULLUP') return 1;
           return self.pinValues.get(obj.pin) ?? 0;
         }
+        self.pwmDuty.delete(obj.pin);
         self.pinValues.set(obj.pin, v ? 1 : 0);
         self.pinModes.set(obj.pin, 'OUTPUT');
         return v ? 1 : 0;
@@ -457,32 +640,50 @@ export class MicroPythonEngine implements IMcuRuntime {
     g['Pin'] = Pin;
 
     const ADC = (pin: any) => {
-      const obj: any = { pin: resolvePin(pin) };
+      let resolved: string;
+      if (typeof pin === 'number' && pin >= 0 && pin <= 3) {
+        const aAlias = self.specs?.pinAliases?.[`A${pin}`];
+        resolved = aAlias ? resolvePin(aAlias) : resolvePin(pin);
+      } else {
+        resolved = resolvePin(pin);
+      }
+      const obj: any = { pin: resolved };
       obj.read = () => {
         const ext = self.externalVoltages.get(obj.pin);
         const v = ext !== undefined ? ext : 0;
         const max = (1 << self.specs.adcBits) - 1;
-        return Math.round((v / self.specs.adcVref) * max);
+        return Math.max(0, Math.min(max, Math.round((v / self.specs.adcVref) * max)));
       };
       obj.read_u16 = () => {
         const ext = self.externalVoltages.get(obj.pin);
         const v = ext !== undefined ? ext : 0;
-        return Math.round((v / self.specs.adcVref) * 65535);
+        return Math.max(0, Math.min(65535, Math.round((v / self.specs.adcVref) * 65535)));
       };
       return obj;
     };
     g['ADC'] = ADC;
 
     const PWM = (pin: any, freq?: any, duty?: any) => {
-      const obj: any = { pin: resolvePin(pin), freq: freq ?? 1000 };
+      const obj: any = { pin: resolvePin(pin), _freq: freq ?? 1000 };
       obj.duty_u16 = (d: any) => {
         self.pwmDuty.set(obj.pin, Math.min(1, Math.max(0, d / 65535)));
-        self.pwmFreq.set(obj.pin, obj.freq);
+        self.pwmFreq.set(obj.pin, obj._freq);
         self.pinModes.set(obj.pin, 'PWM');
       };
-      obj.duty = (d: any) => obj.duty_u16(d * 655.35);
-      obj.freq = (f: any) => { obj.freq = f; };
-      obj.deinit = () => {};
+      obj.duty = (d: any) => obj.duty_u16((d / 1023) * 65535);
+      obj.freq = (f?: any) => {
+        if (f !== undefined) {
+          obj._freq = Number(f) || 1000;
+          self.pwmFreq.set(obj.pin, obj._freq);
+        }
+        return obj._freq;
+      };
+      obj.deinit = () => {
+        self.pwmDuty.delete(obj.pin);
+        self.pwmFreq.delete(obj.pin);
+        self.pinModes.set(obj.pin, 'INPUT');
+      };
+      if (duty !== undefined) obj.duty(duty);
       return obj;
     };
 
@@ -513,21 +714,65 @@ export class MicroPythonEngine implements IMcuRuntime {
       return obj;
     };
     const SPI = (id: any, baudrate?: any, polarity?: any, phase?: any, sck?: any, mosi?: any, miso?: any) => {
-      const obj: any = { id };
-      obj.write = (b: any) => self.hooks?.spiTransfer(self.specs.defaultSpi?.cs ?? 'GP17', b & 0xff);
-      obj.read = () => self.hooks?.spiTransfer(self.specs.defaultSpi?.cs ?? 'GP17', 0) ?? 0xff;
-      obj.write_readinto = () => {};
+      const csPin = self.specs.defaultSpi?.cs ?? 'GP5';
+      const obj: any = { id, baudrate, polarity, phase, sck, mosi, miso };
+      obj.write = (buf: any) => {
+        if (typeof buf === 'number') return self.hooks?.spiTransfer(csPin, buf & 0xff) ?? 0xff;
+        if (typeof buf === 'string') {
+          for (let i = 0; i < buf.length; i++) self.hooks?.spiTransfer(csPin, buf.charCodeAt(i) & 0xff);
+          return buf.length;
+        }
+        if (Array.isArray(buf) || buf instanceof Uint8Array) {
+          for (let i = 0; i < buf.length; i++) self.hooks?.spiTransfer(csPin, Number(buf[i]) & 0xff);
+          return buf.length;
+        }
+        return 0;
+      };
+      obj.read = (n?: any, writeByte = 0) => {
+        if (n === undefined) return self.hooks?.spiTransfer(csPin, writeByte & 0xff) ?? 0xff;
+        const count = Math.max(0, Math.trunc(Number(n) || 0));
+        const res: number[] = [];
+        for (let i = 0; i < count; i++) res.push(self.hooks?.spiTransfer(csPin, writeByte & 0xff) ?? 0xff);
+        return res;
+      };
+      obj.write_readinto = (tx: any, rx: any) => {
+        const len = Math.min(tx?.length ?? 0, rx?.length ?? 0);
+        for (let i = 0; i < len; i++) {
+          const b = typeof tx === 'string' ? tx.charCodeAt(i) : Number(tx[i]);
+          rx[i] = self.hooks?.spiTransfer(csPin, b & 0xff) ?? 0xff;
+        }
+      };
       return obj;
     };
     const UART = (id: any, baudrate?: any, tx?: any, rx?: any) => {
-      const obj: any = { id, baud: baudrate ?? 9600 };
+      const obj: any = { id, baud: baudrate ?? 9600, tx, rx };
       obj.write = (data: any) => {
-        const s = typeof data === 'string' ? data : String.fromCharCode(data);
+        let s = '';
+        if (typeof data === 'string') s = data;
+        else if (Array.isArray(data) || data instanceof Uint8Array) {
+          for (let i = 0; i < data.length; i++) s += String.fromCharCode(Number(data[i]) & 0xff);
+        } else s = String.fromCharCode(Number(data) & 0xff);
         self.serialTxBuffer += s; self.flushSerial();
+        return s.length;
       };
-      obj.read = () => self.serialRx.length ? self.serialRx.shift()! : -1;
+      obj.read = (n?: any) => {
+        if (n === undefined) return self.serialRx.length ? self.serialRx.shift()! : -1;
+        const count = Math.max(0, Math.trunc(Number(n) || 0));
+        let out = '';
+        for (let i = 0; i < count && self.serialRx.length; i++) out += String.fromCharCode(self.serialRx.shift()!);
+        return out;
+      };
       obj.any = () => self.serialRx.length;
-      obj.readline = () => '';
+      obj.readline = () => {
+        if (!self.serialRx.length) return '';
+        let out = '';
+        while (self.serialRx.length) {
+          const b = self.serialRx.shift()!;
+          out += String.fromCharCode(b);
+          if (b === 10) break;
+        }
+        return out;
+      };
       return obj;
     };
 
@@ -561,7 +806,7 @@ export class MicroPythonEngine implements IMcuRuntime {
 
     // print
     g['print'] = (...args: any[]) => {
-      const line = args.map((a) => (Array.isArray(a) ? '[' + a.join(', ') + ']' : String(a))).join(' ') + '\n';
+      const line = args.map(formatPyValue).join(' ') + '\n';
       self.serialTxBuffer += line;
       self.flushSerial();
     };
@@ -572,26 +817,40 @@ export class MicroPythonEngine implements IMcuRuntime {
       if (args.length === 1) { stop = args[0]; }
       else if (args.length === 2) { start = args[0]; stop = args[1]; }
       else if (args.length >= 3) { start = args[0]; stop = args[1]; step = args[2]; }
+      if (step === 0 || !Number.isFinite(step)) return [];
       const arr: number[] = [];
-      if (step > 0) for (let i = start; i < stop; i += step) arr.push(i);
-      else for (let i = start; i > stop; i += step) arr.push(i);
+      if (step > 0) for (let i = start; i < stop && arr.length < 100000; i += step) arr.push(i);
+      else for (let i = start; i > stop && arr.length < 100000; i += step) arr.push(i);
       return arr;
     };
-    g['int'] = (x: any) => parseInt(x, 10) || 0;
+    g['int'] = (x: any, base?: any) => {
+      if (typeof x === 'boolean') return x ? 1 : 0;
+      if (typeof x === 'number') return Math.trunc(x);
+      return parseInt(String(x), base ?? 10) || 0;
+    };
     g['float'] = (x: any) => parseFloat(x) || 0;
-    g['str'] = (x: any) => String(x);
+    g['str'] = (x: any) => formatPyValue(x);
     g['bool'] = (x: any) => !!x;
-    g['list'] = (x: any) => Array.isArray(x) ? [...x] : [];
+    g['list'] = (x: any) => Array.isArray(x) ? [...x] : (typeof x === 'string' ? [...x] : []);
+    g['bytes'] = (x: any) => {
+      if (Array.isArray(x) || x instanceof Uint8Array) return new Uint8Array(x);
+      if (typeof x === 'string') return new Uint8Array(Array.from(x, (c) => c.charCodeAt(0) & 0xff));
+      if (typeof x === 'number') return new Uint8Array(Math.max(0, Math.trunc(x)));
+      return new Uint8Array(0);
+    };
+    g['bytearray'] = g['bytes'];
     g['dict'] = () => ({});
-    g['min'] = (a: any, b: any) => Math.min(a, b);
-    g['max'] = (a: any, b: any) => Math.max(a, b);
+    g['min'] = (...a: any[]) => (a.length === 1 && Array.isArray(a[0]) ? Math.min(...a[0]) : Math.min(...a));
+    g['max'] = (...a: any[]) => (a.length === 1 && Array.isArray(a[0]) ? Math.max(...a[0]) : Math.max(...a));
     g['abs'] = (x: any) => Math.abs(x);
     g['round'] = (x: any, n?: any) => {
       const f = n ? Math.pow(10, n) : 1;
       return Math.round(x * f) / f;
     };
     g['sum'] = (x: any) => Array.isArray(x) ? x.reduce((a: any, b: any) => a + b, 0) : 0;
-    g['sorted'] = (x: any) => Array.isArray(x) ? [...x].sort() : [];
+    g['sorted'] = (x: any) => Array.isArray(x)
+      ? [...x].sort((a, b) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))))
+      : [];
     g['enumerate'] = (x: any) => Array.isArray(x) ? x.map((v: any, i: number) => [i, v]) : [];
     g['map'] = (fn: any, it: any) => Array.isArray(it) ? it.map((v: any) => self.callPyCallable(fn, [v])) : [];
     g['filter'] = (fn: any, it: any) => Array.isArray(it) ? it.filter((v: any) => self.callPyCallable(fn, [v])) : [];
@@ -729,9 +988,15 @@ export class MicroPythonEngine implements IMcuRuntime {
       let name = p;
       let defaultVal: any = undefined;
       if (p.includes('=')) {
-        const parts = p.split('=');
-        name = parts[0].trim();
-        try { defaultVal = parseFloat(parts[1]); } catch { defaultVal = undefined; }
+        const eqIdx = p.indexOf('=');
+        name = p.slice(0, eqIdx).trim();
+        const defSrc = p.slice(eqIdx + 1).trim();
+        try {
+          const defAst = new PyParser(pyTokenize(defSrc)).parseExpr();
+          defaultVal = yield* this.evalExpr(defAst, this.globalEnv);
+        } catch {
+          defaultVal = undefined;
+        }
       }
       if (kwargs[name] !== undefined) env[name] = kwargs[name];
       else if (i < args.length) env[name] = args[i];
@@ -747,16 +1012,15 @@ export class MicroPythonEngine implements IMcuRuntime {
   }
 
   private *execBlock(stmts: any[], env: any): Generator<PyYield, void, unknown> {
-    const scope = Object.create(env);
-    for (const s of stmts || []) yield* this.execStmt(s, scope);
+    // Python blocks (if/for/while/try/with) execute in the enclosing scope; only def creates a new scope.
+    for (const s of stmts || []) yield* this.execStmt(s, env);
   }
 
   private *execStmt(node: any, env: any): Generator<PyYield, void, unknown> {
     if (!node) return;
     switch (node.type) {
       case 'Block': {
-        const scope = Object.create(env);
-        for (const s of node.stmts || []) yield* this.execStmt(s, scope);
+        for (const s of node.stmts || []) yield* this.execStmt(s, env);
         return;
       }
       case 'FuncDef': {
@@ -786,13 +1050,12 @@ export class MicroPythonEngine implements IMcuRuntime {
         return;
       }
       case 'For': {
-        const scope = Object.create(env);
-        const iter = yield* this.evalExpr(node.iter, scope);
+        const iter = yield* this.evalExpr(node.iter, env);
         const arr = Array.isArray(iter) ? iter : (iter && typeof iter[Symbol.iterator] === 'function' ? [...iter] : []);
         for (const val of arr) {
-          scope[node.var] = val;
+          env[node.var] = val;
           try {
-            yield* this.execBlock(node.body, scope);
+            yield* this.execBlock(node.body, env);
           } catch (e: any) {
             if (e && e.__break) break;
             if (e && e.__continue) continue;
@@ -828,7 +1091,8 @@ export class MicroPythonEngine implements IMcuRuntime {
         }
         if (t.type === 'Index') {
           const base = yield* this.evalExpr(t.base, env);
-          const idx = yield* this.evalExpr(t.index, env);
+          let idx = yield* this.evalExpr(t.index, env);
+          if (typeof idx === 'number' && idx < 0 && base && typeof base.length === 'number') idx += base.length;
           const cur = base ? base[idx] : 0;
           const val = this.applyAssign(node.op, cur, rhs);
           if (base) base[idx] = val;
@@ -858,15 +1122,23 @@ export class MicroPythonEngine implements IMcuRuntime {
     if (op === '-=') return cur - rhs;
     if (op === '*=') return cur * rhs;
     if (op === '/=') return rhs === 0 ? cur : cur / rhs;
+    if (op === '//=') return rhs === 0 ? cur : Math.floor(cur / rhs);
     if (op === '%=') return rhs === 0 ? cur : cur % rhs;
+    if (op === '**=') return Math.pow(cur, rhs);
+    if (op === '&=') return cur & rhs;
+    if (op === '|=') return cur | rhs;
+    if (op === '^=') return cur ^ rhs;
+    if (op === '<<=') return cur << rhs;
+    if (op === '>>=') return cur >> rhs;
     return rhs;
   }
 
   private *evalExpr(node: any, env: any): Generator<PyYield, any, unknown> {
     if (!node) return undefined;
     switch (node.type) {
-      case 'Number': return parseFloat(node.value);
+      case 'Number': return parsePyNumberLiteral(node.value);
       case 'String': return node.value;
+      case 'Bytes': return new Uint8Array(Array.from(String(node.value ?? ''), (ch) => ch.charCodeAt(0) & 0xff));
       case 'FString': {
         const tmpl = String(node.value ?? '');
         let out = '';
@@ -875,25 +1147,31 @@ export class MicroPythonEngine implements IMcuRuntime {
           if (tmpl[idx] === '{' && tmpl[idx + 1] === '{') { out += '{'; idx += 2; continue; }
           if (tmpl[idx] === '}' && tmpl[idx + 1] === '}') { out += '}'; idx += 2; continue; }
           if (tmpl[idx] === '{') {
-            const end = tmpl.indexOf('}', idx + 1);
-            if (end > idx) {
-              const inner = tmpl.slice(idx + 1, end);
-              const colon = inner.indexOf(':');
-              const exprSrc = (colon >= 0 ? inner.slice(0, colon) : inner).trim();
-              const spec = colon >= 0 ? inner.slice(colon + 1).trim() : '';
+            let depth = 1;
+            let end = idx + 1;
+            let inQ: string | null = null;
+            let topColon = -1;
+            while (end < tmpl.length && depth > 0) {
+              const ch = tmpl[end];
+              if (inQ) {
+                if (ch === '\\') { end += 2; continue; }
+                if (ch === inQ) inQ = null;
+              } else {
+                if (ch === "'" || ch === '"') inQ = ch;
+                else if (ch === '{' || ch === '[' || ch === '(') depth++;
+                else if (ch === '}' || ch === ']' || ch === ')') depth--;
+                else if (ch === ':' && depth === 1 && topColon < 0) topColon = end;
+              }
+              end++;
+            }
+            if (depth === 0) {
+              const closeIdx = end - 1;
+              const exprSrc = (topColon >= 0 ? tmpl.slice(idx + 1, topColon) : tmpl.slice(idx + 1, closeIdx)).trim();
+              const spec = topColon >= 0 ? tmpl.slice(topColon + 1, closeIdx).trim() : '';
               const exprAst = new PyParser(pyTokenize(exprSrc)).parseExpr();
               const val = yield* this.evalExpr(exprAst, env);
-              if (spec) {
-                const fMatch = spec.match(/\.(\d+)f$/);
-                if (fMatch) out += Number(val).toFixed(parseInt(fMatch[1], 10));
-                else if (spec.endsWith('d')) out += String(Math.trunc(Number(val)));
-                else if (spec.endsWith('x')) out += (Number(val) >>> 0).toString(16);
-                else if (spec.endsWith('X')) out += (Number(val) >>> 0).toString(16).toUpperCase();
-                else out += String(val ?? '');
-              } else {
-                out += String(val ?? '');
-              }
-              idx = end + 1;
+              out += spec ? formatPySpec(val, spec) : formatPyValue(val);
+              idx = closeIdx + 1;
               continue;
             }
           }
@@ -930,6 +1208,7 @@ export class MicroPythonEngine implements IMcuRuntime {
         const v = yield* this.evalExpr(node.operand, env);
         if (node.op === '-') return -v;
         if (node.op === '+') return +v;
+        if (node.op === '~') return ~v;
         if (node.op === 'not') return !v;
         return v;
       }
@@ -948,26 +1227,60 @@ export class MicroPythonEngine implements IMcuRuntime {
         const l = yield* this.evalExpr(node.left, env);
         const r = yield* this.evalExpr(node.right, env);
         switch (op) {
-          case '+': return (typeof l === 'string' || typeof r === 'string') ? String(l) + String(r) : l + r;
+          case '+': return (typeof l === 'string' || typeof r === 'string') ? String(l) + String(r) : (Array.isArray(l) && Array.isArray(r) ? [...l, ...r] : l + r);
           case '-': return l - r;
-          case '*': return l * r;
+          case '*': return typeof l === 'string' && typeof r === 'number' ? l.repeat(Math.max(0, Math.trunc(r))) : l * r;
           case '/': return r === 0 ? 0 : l / r;
           case '//': return r === 0 ? 0 : Math.floor(l / r);
-          case '%': return r === 0 ? 0 : l % r;
+          case '%': return r === 0 ? 0 : ((l % r) + r) % r;
           case '**': return Math.pow(l, r);
+          case '&': return l & r;
+          case '|': return l | r;
+          case '^': return l ^ r;
+          case '<<': return l << r;
+          case '>>': return l >> r;
           case '==': return l == r;
           case '!=': return l != r;
           case '<': return l < r;
           case '>': return l > r;
           case '<=': return l <= r;
           case '>=': return l >= r;
-          case 'in': return Array.isArray(r) ? r.includes(l) : (typeof r === 'string' ? r.includes(l) : false);
+          case 'is': return l === r;
+          case 'in': return Array.isArray(r) ? r.includes(l) : (typeof r === 'string' ? r.includes(String(l)) : (r && typeof r === 'object' ? Object.prototype.hasOwnProperty.call(r, l) : false));
         }
         return 0;
       }
+      case 'Slice': {
+        const base = yield* this.evalExpr(node.base, env);
+        const rawStart = node.start !== null ? (yield* this.evalExpr(node.start, env)) : null;
+        const rawStop = node.stop !== null ? (yield* this.evalExpr(node.stop, env)) : null;
+        const rawStep = node.step !== null ? (yield* this.evalExpr(node.step, env)) : 1;
+        const step = Number(rawStep) || 1;
+        if (!base || typeof base.length !== 'number') return [];
+        const len = base.length;
+        const normIdx = (v: any, def: number) => {
+          if (v === null || v === undefined) return def;
+          let n = Math.trunc(Number(v));
+          if (n < 0) n += len;
+          return Math.max(step > 0 ? 0 : -1, Math.min(len, n));
+        };
+        const start = normIdx(rawStart, step > 0 ? 0 : len - 1);
+        const stop = normIdx(rawStop, step > 0 ? len : -1);
+        if (typeof base === 'string') {
+          let res = '';
+          if (step > 0) for (let k = start; k < stop; k += step) res += base[k];
+          else for (let k = start; k > stop; k += step) res += base[k];
+          return res;
+        }
+        const res: any[] = [];
+        if (step > 0) for (let k = start; k < stop; k += step) res.push(base[k]);
+        else for (let k = start; k > stop; k += step) res.push(base[k]);
+        return res;
+      }
       case 'Index': {
         const base = yield* this.evalExpr(node.base, env);
-        const idx = yield* this.evalExpr(node.index, env);
+        let idx = yield* this.evalExpr(node.index, env);
+        if (typeof idx === 'number' && idx < 0 && base && typeof base.length === 'number') idx += base.length;
         if (base && base[idx] !== undefined) return base[idx];
         return 0;
       }
@@ -991,6 +1304,13 @@ export class MicroPythonEngine implements IMcuRuntime {
           if (name === 'sleep') { const s = args[0] ?? 0; yield { type: 'delay', ms: s * 1000 }; return null; }
           if (name === 'sleep_ms') { const ms = args[0] ?? 0; yield { type: 'delay', ms }; return null; }
           if (name === 'sleep_us') { const us = args[0] ?? 0; yield { type: 'delay', us }; return null; }
+          if (name === 'print') {
+            const sep = kwargs['sep'] !== undefined ? String(kwargs['sep']) : ' ';
+            const end = kwargs['end'] !== undefined ? String(kwargs['end']) : '\n';
+            this.serialTxBuffer += args.map(formatPyValue).join(sep) + end;
+            this.flushSerial();
+            return null;
+          }
           if (Object.prototype.hasOwnProperty.call(this.globalEnv, name) && typeof this.globalEnv[name] === 'function') {
             return this.globalEnv[name].apply(null, args);
           }
@@ -1146,14 +1466,15 @@ export class MicroPythonEngine implements IMcuRuntime {
     for (const p of this.pwmDuty.keys()) pins.add(p);
     for (let i = 0; i <= 40; i++) pins.add(String(i));
     for (const p of pins) {
-      const isPwm = this.pwmDuty.has(p);
-      const isOutput = this.pinValues.has(p) || isPwm || (this.pinModes.get(p) === 'OUTPUT');
+      const m = this.pinModes.get(p);
+      const isPwm = m === 'PWM' || (m === undefined && this.pwmDuty.has(p));
+      const isOutput = isPwm || m === 'OUTPUT' || (m === undefined && this.pinValues.has(p));
       const duty = isPwm ? (this.pwmDuty.get(p) ?? 0) : (isOutput ? (this.pinValues.get(p) ?? 0) : 0);
       const freq = isPwm ? (this.pwmFreq.get(p) ?? 1000) : 0;
       let mode: PinElectricalState['mode'] = 'INPUT';
       if (isPwm) mode = 'PWM';
       else if (isOutput) mode = 'OUTPUT';
-      else if (this.pinModes.get(p) === 'INPUT_PULLUP') mode = 'INPUT_PULLUP';
+      else if (m === 'INPUT_PULLUP') mode = 'INPUT_PULLUP';
       const mo: McuPinOutput = {
         mode,
         voltage: isOutput ? this.specs.ioVoltage * duty : 0,

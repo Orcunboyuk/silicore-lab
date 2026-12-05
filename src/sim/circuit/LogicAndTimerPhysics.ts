@@ -149,7 +149,7 @@ export function stepDiscreteLogicAndTimers(
 
     /* ------------------------------- 555 -------------------------------- */
     if (type === 'ic-555' || type === 'ne555' || type === 'lm555') {
-      step555(part, pins, attrs, readV, voltageOf, drive, numState, state);
+      step555(part, pins, attrs, netlist, readV, voltageOf, drive, numState, state);
       continue;
     }
 
@@ -189,8 +189,10 @@ export function stepDiscreteLogicAndTimers(
       let shift = numState(`${part.id}:shift`, 0) & 0xff;
       let latch = numState(`${part.id}:latch`, 0) & 0xff;
 
-      if (mrPin && readV(part.id, mrPin.id) < vcc * 0.3) shift = 0;
-      if (lastSh === 0 && srclk === 1) {
+      const mrLow = Boolean(mrPin && readV(part.id, mrPin.id) < vcc * 0.3);
+      if (mrLow) {
+        shift = 0;
+      } else if (lastSh === 0 && srclk === 1) {
         shift = ((shift << 1) | (ser > vcc * 0.5 ? 1 : 0)) & 0xff;
       }
       if (lastSt === 0 && rclk === 1) latch = shift;
@@ -274,44 +276,23 @@ export function stepDiscreteLogicAndTimers(
     }
 
     /* ----------------------------- transistors --------------------------- */
-    if (type === 'npn-2n2222' || type === 'npn-transistor' || type === 'pnp-2n2222') {
+    // Electrical conduction for BJT/MOSFET is solved inside CircuitSolver's Newton-Raphson loop;
+    // here we only record UI/inspector conduction telemetry flags without conflicting PinDriveSource drives.
+    if (type === 'npn-2n2222' || type === 'npn-transistor' || type === 'pnp-2n2907' || type === 'pnp-transistor' || type === 'pnp-2n2222') {
       const bPin = pinOf(pins, ['B', 'BASE', '1']);
-      const cPin = pinOf(pins, ['C', 'COLLECTOR', '3']);
       const ePin = pinOf(pins, ['E', 'EMITTER', '2']);
       const vbe = readV(part.id, bPin?.id) - readV(part.id, ePin?.id);
       const isPnp = type.startsWith('pnp');
-      const on = isPnp ? vbe < -0.65 : vbe > 0.65;
-      state.logicStates.set(`${part.id}:on`, on);
-      if (on && cPin) {
-        drive(
-          part.id,
-          cPin,
-          readV(part.id, ePin?.id),
-          NPN_RON,
-          'pulldown',
-          `${part.id}.${cPin.id} (sat)`,
-        );
-      }
+      state.logicStates.set(`${part.id}:on`, isPnp ? vbe < -0.68 : vbe > 0.68);
       continue;
     }
 
-    if (type === 'nmos-irf540n' || type === 'nmos-transistor') {
+    if (type === 'nmos-irf540n' || type === 'nmos-transistor' || type === 'pmos-irf9540' || type === 'pmos-transistor') {
       const gPin = pinOf(pins, ['G', 'GATE', '1']);
-      const dPin = pinOf(pins, ['D', 'DRAIN', '2']);
       const sPin = pinOf(pins, ['S', 'SOURCE', '3']);
       const vgs = readV(part.id, gPin?.id) - readV(part.id, sPin?.id);
-      const on = vgs > 2.0;
-      state.logicStates.set(`${part.id}:on`, on);
-      if (on && dPin) {
-        drive(
-          part.id,
-          dPin,
-          readV(part.id, sPin?.id),
-          NMOS_RON,
-          'pulldown',
-          `${part.id}.${dPin.id} (Rds-on)`,
-        );
-      }
+      const isPmos = type.startsWith('pmos');
+      state.logicStates.set(`${part.id}:on`, isPmos ? vgs < -2.2 : vgs > 2.2);
       continue;
     }
 
@@ -324,9 +305,19 @@ export function stepDiscreteLogicAndTimers(
       for (const ch of channels) {
         const suffix = type === 'relay-4ch' ? String(ch) : '';
         const inPin = pinOf(pins, [`IN${suffix}`, 'IN', 'SIG']);
+        const inNet = inPin ? netlist.pinToNet.get(pinKey(part.id, inPin.id)) : undefined;
+        const inWired = Boolean(inNet && (netlist.nets.get(inNet)?.length ?? 0) > 1);
         const inVoltage = readV(part.id, inPin?.id);
         const activeLow = attrs.activeLow === true || attrs.activeLow === 'true';
-        const inputEnergized = activeLow ? inVoltage < 1.0 : inVoltage > 2.0;
+        const prevClosed = state.logicStates.get(`${part.id}:relayClosed${suffix}`) === true;
+        let inputEnergized = false;
+        if (inWired) {
+          if (activeLow) {
+            inputEnergized = prevClosed ? inVoltage < 1.4 : inVoltage < 0.9;
+          } else {
+            inputEnergized = prevClosed ? inVoltage > 1.2 : inVoltage > 2.0;
+          }
+        }
         const coilEnergized = coil > 3.5;
         const manualClosed = attrs.closed === true || attrs.closed === 'true';
         const closed = manualClosed ? true : inPin ? coil > 2.5 && inputEnergized : coilEnergized;
@@ -338,7 +329,7 @@ export function stepDiscreteLogicAndTimers(
     /* --------------------------- rotary encoder -------------------------- */
     if (type === 'rotary-encoder' || type.includes('rotary-encoder')) {
       const vcc = voltageOf(part, pins, ['VCC', '+'], 5);
-      const steps = Math.round(attrNumber(attrs, 'steps', 0));
+      const steps = Math.round(attrNumber(attrs, 'position', attrNumber(attrs, 'steps', 0)));
       const phase = ((steps % 4) + 4) % 4;
       const quad: Array<[number, number]> = [
         [1, 1],
@@ -369,12 +360,37 @@ export function stepDiscreteLogicAndTimers(
         if (!lv || !hv) continue;
         const lvV = readV(part.id, lv.id);
         const hvV = readV(part.id, hv.id);
-        const level: Logic = toLogic(lvV, lvRail);
-        state.logicStates.set(`${part.id}:ch${ch}`, level);
-        if (lvV > lvRail * 0.6 && hvV < hvRail * 0.35) {
-          drive(part.id, hv, hvRail, 500, 'voltage', `${part.id}.${hv.id}`);
-        } else if (lvV < lvRail * 0.3 && hvV > hvRail * 0.6) {
-          drive(part.id, hv, 0, 500, 'voltage', `${part.id}.${hv.id}`);
+        const dirKey = `${part.id}:dir${ch}`;
+        const prevDir = state.logicStates.get(dirKey) as 'lv2hv' | 'hv2lv' | undefined;
+        const lvLow = lvV < lvRail * 0.35;
+        const hvLow = hvV < hvRail * 0.35;
+        // Real BSS138 bidirectional translator: idle HIGH via 10k pull-ups; LOW propagates across without self-latching
+        if (prevDir === 'lv2hv') {
+          if (lvLow) {
+            drive(part.id, hv, 0.05, 50, 'pulldown', `${part.id}.${hv.id}`);
+            state.logicStates.set(`${part.id}:ch${ch}`, 0);
+          } else {
+            state.logicStates.delete(dirKey);
+            state.logicStates.set(`${part.id}:ch${ch}`, 1);
+          }
+        } else if (prevDir === 'hv2lv') {
+          if (hvLow) {
+            drive(part.id, lv, 0.05, 50, 'pulldown', `${part.id}.${lv.id}`);
+            state.logicStates.set(`${part.id}:ch${ch}`, 0);
+          } else {
+            state.logicStates.delete(dirKey);
+            state.logicStates.set(`${part.id}:ch${ch}`, 1);
+          }
+        } else if (lvLow && !hvLow) {
+          state.logicStates.set(dirKey, 'lv2hv');
+          drive(part.id, hv, 0.05, 50, 'pulldown', `${part.id}.${hv.id}`);
+          state.logicStates.set(`${part.id}:ch${ch}`, 0);
+        } else if (hvLow && !lvLow) {
+          state.logicStates.set(dirKey, 'hv2lv');
+          drive(part.id, lv, 0.05, 50, 'pulldown', `${part.id}.${lv.id}`);
+          state.logicStates.set(`${part.id}:ch${ch}`, 0);
+        } else {
+          state.logicStates.set(`${part.id}:ch${ch}`, lvLow || hvLow ? 0 : 1);
         }
       }
       continue;
@@ -392,6 +408,7 @@ function step555(
   part: PlacedComponent,
   pins: ResolvedPin[],
   attrs: Record<string, string | number | boolean>,
+  netlist: NetlistResult,
   readV: (partId: string, pinId: string | undefined) => number,
   voltageOf: (part: PlacedComponent, pins: ResolvedPin[], names: string[], fallback?: number) => number,
   drive: (
@@ -406,11 +423,14 @@ function step555(
   state: SolverPersistentState,
 ): void {
   const vcc = voltageOf(part, pins, ['VCC', '8'], attrNumber(attrs, 'vcc', 5));
-  if (vcc < 1) return;
+  const vgnd = voltageOf(part, pins, ['GND', '1'], 0);
+  const vSupply = vcc - vgnd;
+  if (vSupply < 1) return;
 
   const trigPin = findPin(pins, 'TRIG', 'TR', '2');
   const thresPin = findPin(pins, 'THRES', 'THR', '6');
   const resetPin = findPin(pins, 'RESET', 'RST', '4');
+  const cvPin = findPin(pins, 'CV', 'CTRL', '5');
   const outPin = findPin(pins, 'OUT', 'Q', '3');
   const dischPin = findPin(pins, 'DISCH', 'DIS', 'DISCHARGE', '7');
 
@@ -418,28 +438,33 @@ function step555(
   const thres = readV(part.id, thresPin?.id);
   const reset = resetPin ? readV(part.id, resetPin.id) : vcc;
 
+  const cvNet = cvPin ? netlist.pinToNet.get(pinKey(part.id, cvPin.id)) : undefined;
+  const cvWired = Boolean(cvNet && (netlist.nets.get(cvNet)?.length ?? 0) > 1);
+  const vHighTh = cvWired ? readV(part.id, cvPin!.id) : vgnd + (2 * vSupply) / 3;
+  const vLowTh = cvWired ? vgnd + (vHighTh - vgnd) / 2 : vgnd + vSupply / 3;
+
   let flipFlop = state.logicStates.get(`${part.id}:ff`) === true;
   void numState;
 
-  if (reset < 0.7) {
+  if (reset - vgnd < 0.7) {
     flipFlop = false;
-  } else if (trig < vcc / 3) {
+  } else if (trig < vLowTh) {
     flipFlop = true;
-  } else if (thres > (2 * vcc) / 3) {
+  } else if (thres > vHighTh) {
     flipFlop = false;
   }
 
   state.logicStates.set(`${part.id}:ff`, flipFlop);
 
-  // Output stage: high = VCC - 0.3 V, low = 0.1 V (push-pull, ~10 ohm)
-  drive(part.id, outPin, flipFlop ? Math.max(0, vcc - 0.3) : 0.1, TIMER_ROUT, 'voltage', `${part.id}.OUT`);
+  // Output stage: high = VCC - 0.3 V, low = GND + 0.1 V (push-pull, ~10 ohm)
+  drive(part.id, outPin, flipFlop ? Math.max(vgnd, vcc - 0.3) : vgnd + 0.1, TIMER_ROUT, 'voltage', `${part.id}.OUT`);
 
   // Discharge transistor: open drain, pulls to GND when the flip-flop is low.
   if (dischPin) {
     if (!flipFlop) {
-      drive(part.id, dischPin, 0.05, TIMER_ROUT, 'pulldown', `${part.id}.DISCH`);
+      drive(part.id, dischPin, vgnd + 0.05, TIMER_ROUT, 'pulldown', `${part.id}.DISCH`);
     } else {
-      drive(part.id, dischPin, 0, 1e9, 'highz', `${part.id}.DISCH`);
+      drive(part.id, dischPin, vgnd, 1e9, 'highz', `${part.id}.DISCH`);
     }
   }
 }

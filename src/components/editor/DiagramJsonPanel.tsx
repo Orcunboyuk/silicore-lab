@@ -14,6 +14,7 @@ export interface DiagramJsonPanelProps {
   theme: 'dark' | 'light';
   lang: Lang;
   onApplyDiagram: (parts: PlacedComponent[], wires: WireConnection[]) => void;
+  resetKey?: string | number;
 }
 
 export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
@@ -22,6 +23,7 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
   theme,
   lang,
   onApplyDiagram,
+  resetKey,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -29,17 +31,29 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
   const suppressDirtyRef = useRef(false);
 
   const generated = JSON.stringify(toWokwiDiagramJson(parts, wires), null, 2);
+  const lastGeneratedRef = useRef(generated);
   const [draft, setDraft] = useState(generated);
   const [dirty, setDirty] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!dirty) {
+    if (generated !== lastGeneratedRef.current) {
+      lastGeneratedRef.current = generated;
+      setDirty(false);
       setDraft(generated);
       setErrorMsg(null);
+      const view = viewRef.current;
+      if (view && view.state.doc.toString() !== generated) {
+        suppressDirtyRef.current = true;
+        try {
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: generated } });
+        } finally {
+          suppressDirtyRef.current = false;
+        }
+      }
     }
-  }, [generated, dirty]);
+  }, [generated, resetKey]);
 
   useEffect(() => {
     const host = hostRef.current;

@@ -54,3 +54,4 @@ export function searchCatalog(query: string, category?: ComponentCategory): Comp
 export * from './mcus';
 export * from './sensors';
 export * from './displaysAndActuators';
+export * from './pinAlias';

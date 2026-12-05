@@ -512,11 +512,11 @@ export function analogReading(
     };
   }
   if (t.includes('joystick')) {
-    const rawX = numericAttr(attrs, 'x', 0);
-    const rawY = numericAttr(attrs, 'y', 0);
-    const usesAdcScale = rawX > 1.001 || rawY > 1.001;
+    const rawX = attrs.x !== undefined ? numericAttr(attrs, 'x', 512) : 512;
+    const rawY = attrs.y !== undefined ? numericAttr(attrs, 'y', 512) : 512;
+    const isNormalized = Math.abs(rawX) <= 1 && Math.abs(rawY) <= 1;
     const normAxis = (v: number) =>
-      usesAdcScale ? clamp((v - 511.5) / 511.5, -1, 1) : clamp(v, -1, 1);
+      isNormalized ? clamp(v, -1, 1) : clamp((v - 511.5) / 511.5, -1, 1);
     const x = normAxis(rawX);
     const y = normAxis(rawY);
     const pressed = boolAttr(attrs, 'pressed', false);
@@ -577,8 +577,15 @@ export function analogReading(
     };
   }
   if (t.includes('potentiometer') || t.includes('pot')) {
-    const raw = numericAttr(attrs, 'position', numericAttr(attrs, 'value', 50));
-    const alpha = clamp(raw > 1 ? raw / 100 : raw, 0, 1);
+    const raw =
+      attrs.position !== undefined
+        ? numericAttr(attrs, 'position', 50)
+        : numericAttr(attrs, 'value', 50);
+    const alpha = clamp(
+      attrs.position !== undefined ? (raw >= 1 ? raw / 100 : raw) : raw > 1 ? raw / 100 : raw,
+      0,
+      1,
+    );
     return { voltage: potentiometerVoltage(alpha, vcc), extra: { position: alpha } };
   }
   if (t.includes('acs712')) {
@@ -673,6 +680,7 @@ export class SensorBank {
     this.encoders.clear();
     this.keypads.clear();
     this.irReceivers.clear();
+    this.pirHold.clear();
     for (const part of this.env.components) {
       const kind = classifySensor(part.type);
       if (kind === null) continue;
@@ -798,11 +806,17 @@ export class SensorBank {
       }
       case 'keypad-4x4': {
         const keypad = this.keypads.get(part.id);
-        const attrKey = stringAttr(attrs, 'key', '').trim();
+        const attrKey = (
+          stringAttr(attrs, 'key', '') || stringAttr(attrs, 'pressedKey', '')
+        ).trim();
         if (keypad) {
           if (attrKey.length > 0 && keypad.key !== attrKey[0]) {
             keypad.press(attrKey[0]);
-          } else if (attrKey.length === 0 && attrs.key !== undefined && keypad.key !== null) {
+          } else if (
+            attrKey.length === 0 &&
+            (attrs.key !== undefined || attrs.pressedKey !== undefined) &&
+            keypad.key !== null
+          ) {
             keypad.release();
           }
         }
@@ -920,8 +934,8 @@ export class SensorBank {
       if (keypad.pressed) {
         shorts.push({
           partId,
-          pinA: `R${keypad.pressed.row}`,
-          pinB: `C${keypad.pressed.col}`,
+          pinA: `R${keypad.pressed.row + 1}`,
+          pinB: `C${keypad.pressed.col + 1}`,
         });
       }
     }

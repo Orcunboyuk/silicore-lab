@@ -429,14 +429,22 @@ export class AvrRuntime implements IMcuRuntime {
       for (let i = 0; i < 8; i++) this.addPin(`A${i}`, portF, i, i);
       for (let i = 0; i < 8; i++) this.addPin(`A${8 + i}`, portK, i, i + 8);
     } else if (isTiny) {
-      portB = mkPort(portBConfig);
+      // ATtiny85 PORTB registers live at I/O 0x16/0x17/0x18 (data 0x36/0x37/0x38)
+      const tinyPortBConfig: AVRPortConfig = {
+        ...portBConfig,
+        PIN: 0x36,
+        DDR: 0x37,
+        PORT: 0x38,
+      };
+      portB = mkPort(tinyPortBConfig);
       this.ports.set('B', portB);
-      for (let i = 0; i < 6; i++) this.addPin(`D${i}`, portB, i);
-      // ATtiny85 ADC0..ADC3 = PB5, PB2, PB4, PB3
-      this.addPin('A0', portB, 5, 0);
-      this.addPin('A1', portB, 2, 1);
-      this.addPin('A2', portB, 4, 2);
-      this.addPin('A3', portB, 3, 3);
+      // ATtiny85 pins are PB0..PB5; ADC0..ADC3 = PB5, PB2, PB4, PB3
+      this.addPin('PB0', portB, 0);
+      this.addPin('PB1', portB, 1);
+      this.addPin('PB2', portB, 2, 1);
+      this.addPin('PB3', portB, 3, 3);
+      this.addPin('PB4', portB, 4, 2);
+      this.addPin('PB5', portB, 5, 0);
     } else {
       // ATmega328P / Uno / Nano / Pro Mini
       portB = mkPort(portBConfig);
@@ -450,14 +458,19 @@ export class AvrRuntime implements IMcuRuntime {
       for (let i = 0; i < 6; i++) this.addPin(`A${i}`, portC, i, i);
       this.addPin('A6', null, 0, 6);
       this.addPin('A7', null, 0, 7);
+      if (specs.defaultI2c?.sda === 'SDA') this.addPin('SDA', portC, 4);
+      if (specs.defaultI2c?.scl === 'SCL') this.addPin('SCL', portC, 5);
     }
 
     // Timers (real PWM generation + millis())
-    this.timers = [
-      new AVRTimer(this.cpu, timer0Config),
-      new AVRTimer(this.cpu, timer1Config),
-      new AVRTimer(this.cpu, timer2Config),
-    ];
+    // Note: ATmega328P TIFR1 (0x36) / TIFR2 (0x37) collide with ATtiny85 PINB (0x36) / DDRB (0x37).
+    this.timers = isTiny
+      ? [new AVRTimer(this.cpu, timer0Config)]
+      : [
+          new AVRTimer(this.cpu, timer0Config),
+          new AVRTimer(this.cpu, timer1Config),
+          new AVRTimer(this.cpu, timer2Config),
+        ];
 
     this.usart = new AVRUSART(this.cpu, usart0Config, specs.clockHz);
     this.usart.onByteTransmit = (value) => {
@@ -486,7 +499,7 @@ export class AvrRuntime implements IMcuRuntime {
 
     this.clock = new AVRClock(this.cpu, specs.clockHz, clockConfig);
 
-    this.buildPwmTable();
+    this.buildPwmTable(isMega, isTiny);
   }
 
   private addPin(name: string, port: AVRIOPort | null, bit: number, adcChannel?: number): void {
@@ -495,7 +508,7 @@ export class AvrRuntime implements IMcuRuntime {
     if (adcChannel !== undefined) this.adcPinByChannel[adcChannel] = name.toUpperCase();
   }
 
-  private buildPwmTable(): void {
+  private buildPwmTable(isMega: boolean, isTiny: boolean): void {
     const t0 = this.timers[0];
     const t1 = this.timers[1];
     const t2 = this.timers[2];
@@ -520,6 +533,21 @@ export class AvrRuntime implements IMcuRuntime {
     ) => {
       this.pwmByPin.set(pin, { timer, comReg, comShift, ocrReg, csReg, bits, top: bits === 8 ? top8 : top16 });
     };
+    if (isTiny) {
+      add('PB0', t0, timer0Config.TCCRA, 6, timer0Config.OCRA, timer0Config.TCCRB, 8);
+      add('PB1', t0, timer0Config.TCCRA, 4, timer0Config.OCRB, timer0Config.TCCRB, 8);
+      return;
+    }
+    if (isMega) {
+      // Mega 2560 Timer0/1/2 output compare pins (OC0A=D13, OC0B=D4, OC1A=D11, OC1B=D12, OC2A=D10, OC2B=D9)
+      add('D13', t0, timer0Config.TCCRA, 6, timer0Config.OCRA, timer0Config.TCCRB, 8);
+      add('D4', t0, timer0Config.TCCRA, 4, timer0Config.OCRB, timer0Config.TCCRB, 8);
+      add('D11', t1, timer1Config.TCCRA, 6, timer1Config.OCRA, timer1Config.TCCRB, 16);
+      add('D12', t1, timer1Config.TCCRA, 4, timer1Config.OCRB, timer1Config.TCCRB, 16);
+      add('D10', t2, timer2Config.TCCRA, 6, timer2Config.OCRA, timer2Config.TCCRB, 8);
+      add('D9', t2, timer2Config.TCCRA, 4, timer2Config.OCRB, timer2Config.TCCRB, 8);
+      return;
+    }
     add('D6', t0, timer0Config.TCCRA, 6, timer0Config.OCRA, timer0Config.TCCRB, 8);
     add('D5', t0, timer0Config.TCCRA, 4, timer0Config.OCRB, timer0Config.TCCRB, 8);
     add('D9', t1, timer1Config.TCCRA, 6, timer1Config.OCRA, timer1Config.TCCRB, 16);

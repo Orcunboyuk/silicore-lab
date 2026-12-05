@@ -908,14 +908,19 @@ export class SevenSegmentDisplay {
     const text = typeof value === 'number' ? value.toFixed(0) : value;
     this.clear();
     let pos = this.digits - 1;
+    let pendingDp = false;
     for (let i = text.length - 1; i >= 0 && pos >= 0; i -= 1) {
       const ch = text[i];
       if (ch === '.') {
-        if (pos + 1 < this.digits) this.segments[pos + 1] |= 0b10000000;
+        pendingDp = true;
         continue;
       }
       let mask = SEVEN_SEG_DIGITS[ch.toUpperCase()] ?? 0;
       if (ch === ' ' && !leadingZeros) mask = 0;
+      if (pendingDp) {
+        mask |= 0b10000000;
+        pendingDp = false;
+      }
       this.segments[pos] = mask;
       pos -= 1;
     }

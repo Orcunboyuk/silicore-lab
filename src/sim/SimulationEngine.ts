@@ -105,6 +105,14 @@ export class SimulationEngine {
     this.syncMcuRoster();
     this.solveOneElectricalSlice(1e-3);
     this.rebuildPeripherals();
+    this.peripherals?.sensors.update(this.simTimeNs, 0);
+    this.solveOneElectricalSlice(1e-3);
+  }
+
+  public setAmbientTemp(tempC: number): void {
+    this.ambientTempC = tempC;
+    this.peripherals?.sensors.update(this.simTimeNs, 0);
+    this.solveOneElectricalSlice(1e-4);
   }
 
   public setPartAttrs(partId: string, attrs: Record<string, string | number | boolean>): void {
@@ -149,9 +157,11 @@ export class SimulationEngine {
   }
 
   public reset(): void {
+    this.lastStepperStepPin.clear();
     this.simTimeNs = 0;
     this.sampleCounter = 0;
     this.serialLines = [];
+    this.serialSeq = 0;
     this.recorder.clear();
     this.solverState = createSolverState();
     this.solver.state = this.solverState;
@@ -260,6 +270,21 @@ export class SimulationEngine {
       if (this.peripherals) {
         const i2c = this.peripherals.i2c(id);
         if (i2c) tel.i2cScanAddrs = i2c.scan(false);
+      }
+      // Hydrate non-driven MCU pin states (INPUT / INPUT_PULLUP / ANALOG) from live MNA node voltages
+      const ioV = mcu.specs.ioVoltage || 5;
+      for (const [pinName, st] of Object.entries(tel.pinStates)) {
+        if (st.digitalOut) continue;
+        const canonical = mcu.specs.pinAliases[pinName] ?? pinName;
+        const v = this.lastPinVoltages.get(pinKey(id, canonical)) ?? this.lastPinVoltages.get(pinKey(id, pinName));
+        if (v !== undefined) {
+          st.voltage = v;
+          const netId = this.netlist.pinToNet.get(pinKey(id, canonical)) ?? this.netlist.pinToNet.get(pinKey(id, pinName));
+          const node = netId ? this.lastNodes.get(netId) : undefined;
+          if (node && !node.isFloating) {
+            st.logicLevel = v >= ioV * 0.5 ? 1 : v <= ioV * 0.25 ? 0 : 'Z';
+          }
+        }
       }
       mcuTelemetry.set(id, tel);
     }
@@ -470,7 +495,7 @@ export class SimulationEngine {
       for (const [pinId, state] of outputs) {
         const canonical = mcu.specs.pinAliases[pinId] ?? pinId;
         const key = pinKey(mcuId, canonical);
-        if (state.mode === 'INPUT') {
+        if (state.mode === 'INPUT' || state.mode === 'ANALOG') {
           if (!drives.has(key)) {
             drives.set(key, { voltage: 0, resistanceOhm: 1e8, mode: 'highz' });
           }
@@ -553,7 +578,7 @@ export class SimulationEngine {
       if (!reading) continue;
 
       if (reading.analogVoltage !== undefined) {
-        const analogPin = def.pins.find((p) => p.id === 'AO' || (p.id === 'OUT' && p.type === 'analog'));
+        const analogPin = def.pins.find((p) => p.id === 'AO' || p.id === 'SIG' || (p.id === 'OUT' && p.type === 'analog'));
         if (analogPin) {
           drives.set(pinKey(part.id, analogPin.id), {
             voltage: reading.analogVoltage,
@@ -618,9 +643,11 @@ export class SimulationEngine {
     // Pure analog / 555 fallback probes
     const timer = this.parts.find((p) => p.type === 'ic-555');
     if (timer && this.scopeProbes.length === 0) {
+      const timerDef = CATALOG_BY_TYPE.get(timer.type);
+      const thrPin = timerDef?.pins.some((p) => p.id === 'THR') ? 'THR' : 'THRES';
       this.scopeProbes = [
         { partId: timer.id, pinId: 'OUT' },
-        { partId: timer.id, pinId: 'THRES' },
+        { partId: timer.id, pinId: thrPin },
         { partId: timer.id, pinId: 'TRIG' },
         { partId: timer.id, pinId: 'VCC' },
       ];
@@ -782,9 +809,10 @@ export class SimulationEngine {
       } else if (part.type === 'buzzer-piezo') {
         const existing = visuals.get(part.id);
         if (!existing?.buzzerActive) {
-          const va = this.lastPinVoltages.get(pinKey(part.id, '+')) ?? this.lastPinVoltages.get(pinKey(part.id, '1')) ?? 0;
-          const vk = this.lastPinVoltages.get(pinKey(part.id, '-')) ?? this.lastPinVoltages.get(pinKey(part.id, '2')) ?? 0;
-          const diff = Math.abs(va - vk);
+          const vs = this.lastPinVoltages.get(pinKey(part.id, 'SIG'));
+          const vg = this.lastPinVoltages.get(pinKey(part.id, 'GND')) ?? this.lastPinVoltages.get(pinKey(part.id, '-')) ?? this.lastPinVoltages.get(pinKey(part.id, '2')) ?? 0;
+          const va = vs ?? this.lastPinVoltages.get(pinKey(part.id, '+')) ?? this.lastPinVoltages.get(pinKey(part.id, '1')) ?? 0;
+          const diff = Math.abs(va - vg);
           if (diff > 2.2) {
             visuals.set(part.id, {
               partId: part.id,

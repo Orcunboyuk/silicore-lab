@@ -31,7 +31,7 @@ import {
 } from './NetlistBuilder';
 
 const POWER_TYPE = /^(vcc-|battery|bench-psu|power-supply|vcc$)/i;
-const MCU_TYPE = /^(arduino|raspberry-pi|pico|esp32|esp8266|stm32|teensy|atmega|attiny|pic|mcs51|8051|mcu)/i;
+const MCU_TYPE = /^(arduino|raspberry-pi|rpi-pico|pico|esp32|esp8266|stm32|teensy|atmega|attiny|pic|mcs51|8051|mcu)/i;
 const LOGIC_TYPE = /^(ic-|74hc|74ls|cd40)/i;
 const LED_TYPE = /^(led|led-rgb|led-)/i;
 
@@ -160,7 +160,7 @@ function hasSeriesResistor(ctx: Ctx, anodeNet?: string, cathodeNet?: string): bo
   const isIntermediateTerminal = (netId: string): boolean => {
     const node = ctx.result.nodes.get(netId);
     if (!node) return false;
-    if (node.name === 'GND' || node.drivenBy.length > 0) return false;
+    if (node.name === 'GND' || /^GND_\d+$/i.test(node.name) || node.drivenBy.length > 0) return false;
     return true;
   };
   const anodeIsSeriesCandidate = isIntermediateTerminal(anodeNet);
@@ -201,16 +201,20 @@ function checkVoltageDomains(ctx: Ctx): void {
     const def = getCatalogDef(ctx.catalogMap, part.type);
     const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
     const mcuLimit = def?.mcu ? def.mcu.ioVoltage * 1.1 : undefined;
+    const partMaxV = def?.electrical?.maxVoltage;
 
     for (const pin of pins) {
+      if (pin.type === 'gnd') continue;
+      const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
+      const node = netId ? ctx.result.nodes.get(netId) : undefined;
+      if (node?.isFloating) continue;
       const voltage = ctx.result.pinVoltages.get(pinKey(part.id, pin.id));
       if (voltage === undefined) continue;
       const limit =
         pin.maxVoltage ??
-        (pin.type === 'power' && /^(vin|vbus|5v|vsys)$/i.test(pin.id) ? 12 : mcuLimit);
+        (pin.type === 'power' && /^(vin|vbus|5v|vsys|raw)$/i.test(pin.id) ? 12 : mcuLimit ?? partMaxV);
       if (limit === undefined) continue;
       if (voltage <= limit + 0.2) continue;
-      const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pin.id));
       emit(
         ctx,
         'ERC003',
@@ -286,14 +290,14 @@ function checkCommonGround(ctx: Ctx, partMap: Map<string, PlacedComponent>): voi
   if (mcuParts.length === 0) return;
 
   for (const part of ctx.parts) {
+    if (/^fuse/i.test(part.type)) continue;
     const def = getCatalogDef(ctx.catalogMap, part.type);
     const isPower = POWER_TYPE.test(part.type) || def?.category === 'power';
     if (!isPower) continue;
     if (mcuParts.some((m) => m.id === part.id)) continue;
 
     const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
-    const minus =
-      findPin(pins, '-', 'gnd', 'v-', 'vss', 'negative', 'neg') ?? pins[1];
+    const minus = findPin(pins, '-', 'gnd', 'v-', 'vss', 'negative', 'neg', 'in-', 'b-', 'out-');
     if (!minus) continue;
     const gndNet = ctx.netlist.pinToNet.get(pinKey(part.id, minus.id));
     if (!gndNet) continue;
@@ -369,7 +373,7 @@ function checkPolarity(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
       continue;
     }
 
-    if (part.type === 'led' || part.type === 'led-rgb') {
+    if (part.type === 'led' || part.type === 'led-rgb' || part.type === 'led-bargraph') {
       if (attrBool(part.attrs, 'reverse', false)) {
         const netId = ctx.netlist.pinToNet.get(pinKey(part.id, pins[0]?.id ?? 'A'));
         emit(
@@ -383,22 +387,43 @@ function checkPolarity(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
         );
         continue;
       }
-      const anode = findPin(pins, 'a', 'anode', '+') ?? pins[0];
-      const cathode = findPin(pins, 'k', 'cathode', '-') ?? pins[1];
-      if (!anode || !cathode) continue;
-      const vA = ctx.result.pinVoltages.get(pinKey(part.id, anode.id)) ?? 0;
-      const vK = ctx.result.pinVoltages.get(pinKey(part.id, cathode.id)) ?? 0;
-      if (vA - vK < -5) {
-        const netId = ctx.netlist.pinToNet.get(pinKey(part.id, anode.id));
-        emit(
-          ctx,
-          'ERC007',
-          'warning',
-          `LED "${part.label ?? part.id}" üzerinde ${(vA - vK).toFixed(1)} V ters gerilim var; LED ters bağlı olabilir.`,
-          `LED "${part.label ?? part.id}" sees ${(vA - vK).toFixed(1)} V reverse voltage; it may be connected backwards.`,
-          [part.id],
-          netId,
-        );
+      const pairs: Array<[ResolvedPin, ResolvedPin]> = [];
+      if (part.type === 'led') {
+        const anode = findPin(pins, 'a', 'anode', '+') ?? pins[0];
+        const cathode = findPin(pins, 'k', 'cathode', '-') ?? pins[1];
+        if (anode && cathode) pairs.push([anode, cathode]);
+      } else if (part.type === 'led-rgb') {
+        const commonAnode = attrBool(part.attrs, 'commonAnode', false);
+        const common = findPin(pins, 'k', 'cathode', 'common', 'com', '-') ?? pins[pins.length - 1];
+        for (const ch of ['r', 'g', 'b']) {
+          const p = findPin(pins, ch);
+          if (p && common) pairs.push(commonAnode ? [common, p] : [p, common]);
+        }
+      } else {
+        const common = findPin(pins, 'k', 'cathode', 'common', 'com', '-') ?? pins[pins.length - 1];
+        for (let i = 1; i <= 10; i++) {
+          const p = findPin(pins, `a${i}`, String(i));
+          if (p && common) pairs.push([p, common]);
+        }
+      }
+      for (const [anode, cathode] of pairs) {
+        const aNet = ctx.netlist.pinToNet.get(pinKey(part.id, anode.id));
+        const kNet = ctx.netlist.pinToNet.get(pinKey(part.id, cathode.id));
+        if ((aNet && ctx.result.nodes.get(aNet)?.isFloating) || (kNet && ctx.result.nodes.get(kNet)?.isFloating)) continue;
+        const vA = ctx.result.pinVoltages.get(pinKey(part.id, anode.id)) ?? 0;
+        const vK = ctx.result.pinVoltages.get(pinKey(part.id, cathode.id)) ?? 0;
+        if (vA - vK < -4.5) {
+          emit(
+            ctx,
+            'ERC007',
+            'warning',
+            `LED "${part.label ?? part.id}" üzerinde ${(vA - vK).toFixed(1)} V ters gerilim var; LED ters bağlı olabilir.`,
+            `LED "${part.label ?? part.id}" sees ${(vA - vK).toFixed(1)} V reverse voltage; it may be connected backwards.`,
+            [part.id],
+            aNet,
+          );
+          break;
+        }
       }
     }
   }
