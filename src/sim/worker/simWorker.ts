@@ -117,8 +117,22 @@ self.onmessage = (ev: MessageEvent<WorkerCommand>) => {
         engine.setProbes(cmd.logicProbes, cmd.scopeProbes);
         break;
       case 'runGrader': {
-        const result = runAutoGraderScenario(cmd.parts, cmd.wires, cmd.files, cmd.scenario);
-        emit({ type: 'graderResult', requestId: cmd.requestId, result });
+        try {
+          const result = runAutoGraderScenario(
+            cmd.parts,
+            cmd.wires,
+            cmd.files,
+            cmd.scenario,
+            cmd.filesByMcu,
+          );
+          emit({ type: 'graderResult', requestId: cmd.requestId, result });
+        } catch (err) {
+          emit({
+            type: 'graderError',
+            requestId: cmd.requestId,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
         break;
       }
     }

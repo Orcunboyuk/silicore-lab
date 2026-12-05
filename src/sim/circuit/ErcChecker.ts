@@ -154,9 +154,19 @@ function checkLeds(ctx: Ctx, partMap: Map<string, PlacedComponent>): void {
   }
 }
 
-/** Is there any resistor electrically between the two LED terminals? */
+/** Is there a current-limiting resistor in series on either the anode or cathode side of the LED? */
 function hasSeriesResistor(ctx: Ctx, anodeNet?: string, cathodeNet?: string): boolean {
   if (!anodeNet || !cathodeNet) return false;
+  const isIntermediateTerminal = (netId: string): boolean => {
+    const node = ctx.result.nodes.get(netId);
+    if (!node) return false;
+    if (node.name === 'GND' || node.drivenBy.length > 0) return false;
+    return true;
+  };
+  const anodeIsSeriesCandidate = isIntermediateTerminal(anodeNet);
+  const cathodeIsSeriesCandidate = isIntermediateTerminal(cathodeNet);
+  if (!anodeIsSeriesCandidate && !cathodeIsSeriesCandidate) return false;
+
   for (const [partId, part] of ctx.netlist.parts) {
     if (!/^resistor/.test(part.type) && part.type !== 'potentiometer' && part.type !== 'slide-pot') continue;
     const pins = getPartPins(part, ctx.netlist, ctx.catalogMap);
@@ -164,13 +174,16 @@ function hasSeriesResistor(ctx: Ctx, anodeNet?: string, cathodeNet?: string): bo
       for (let j = i + 1; j < pins.length; j++) {
         const a = ctx.netlist.pinToNet.get(pinKey(partId, pins[i].id));
         const b = ctx.netlist.pinToNet.get(pinKey(partId, pins[j].id));
-        if (!a || !b) continue;
-        if ((a === anodeNet && b === cathodeNet) || (a === cathodeNet && b === anodeNet)) return true;
-        // Resistor between the driven rail and the LED terminal also limits current.
-        if (a === anodeNet || b === anodeNet) {
+        if (!a || !b || a === b) continue;
+        // A resistor directly spanning anodeNet <-> cathodeNet is in PARALLEL, not series.
+        if ((a === anodeNet && b === cathodeNet) || (a === cathodeNet && b === anodeNet)) continue;
+        if (anodeIsSeriesCandidate && (a === anodeNet || b === anodeNet)) {
           const other = a === anodeNet ? b : a;
-          const node = ctx.result.nodes.get(other);
-          if (node && node.drivenBy.length > 0) return true;
+          if ((ctx.netlist.nets.get(other)?.length ?? 0) >= 2) return true;
+        }
+        if (cathodeIsSeriesCandidate && (a === cathodeNet || b === cathodeNet)) {
+          const other = a === cathodeNet ? b : a;
+          if ((ctx.netlist.nets.get(other)?.length ?? 0) >= 2) return true;
         }
       }
     }

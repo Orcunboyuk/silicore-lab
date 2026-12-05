@@ -56,6 +56,10 @@ function u16le(regs: Uint8Array, addr: number, value: number): void {
   regs[(addr + 1) & 0xff] = (v >> 8) & 0xff;
 }
 
+function s16le(regs: Uint8Array, addr: number, value: number): void {
+  u16le(regs, addr, value & 0xffff);
+}
+
 function s16be(regs: Uint8Array, addr: number, value: number): void {
   u16be(regs, addr, value & 0xffff);
 }
@@ -252,9 +256,12 @@ function bmeAdcForTemp(targetC: number): number {
 }
 
 class Bme280Model extends RegDevice {
+  private readonly chipId: number;
+
   constructor(part: PlacedComponent, address: number, env: BusEnvironment) {
     super(part, address, env);
-    this.regs[0xd0] = 0x60; // chip id
+    this.chipId = part.type.toLowerCase().includes('bmp280') ? 0x58 : 0x60;
+    this.regs[0xd0] = this.chipId; // chip id (0x60 BME280, 0x58 BMP280)
     this.regs[0xe0] = 0x00; // reset
     this.regs[0xf2] = 0x01; // ctrl_hum
     this.regs[0xf4] = 0x27; // ctrl_meas
@@ -268,29 +275,38 @@ class Bme280Model extends RegDevice {
   }
 
   private writeCalibration(): void {
-    u16be(this.regs, 0x88, BME_DIG_T1 & 0xffff);
-    s16be(this.regs, 0x8a, BME_DIG_T2);
-    s16be(this.regs, 0x8c, BME_DIG_T3);
-    u16be(this.regs, 0x8e, 37000);
-    s16be(this.regs, 0x90, -10500);
-    s16be(this.regs, 0x92, 3024);
-    s16be(this.regs, 0x94, 7000);
-    s16be(this.regs, 0x96, -150);
-    s16be(this.regs, 0x98, -7);
-    s16be(this.regs, 0x9a, 9900);
-    s16be(this.regs, 0x9c, -10230);
-    s16be(this.regs, 0x9e, 4285);
-    this.regs[0xa0] = 75; // dig_H1
-    s16be(this.regs, 0xa1, 360); // dig_H2
-    this.regs[0xe1] = 0x00; // dig_H3
-    this.regs[0xe2] = 0x4c; // dig_H4/H5 split
-    this.regs[0xe3] = 0x2a;
-    this.regs[0xe4] = 0x10; // dig_H6
+    // Bosch BME280 datasheet Table 16: calibration registers are LITTLE-ENDIAN
+    u16le(this.regs, 0x88, BME_DIG_T1 & 0xffff);
+    s16le(this.regs, 0x8a, BME_DIG_T2);
+    s16le(this.regs, 0x8c, BME_DIG_T3);
+    u16le(this.regs, 0x8e, 37000);
+    s16le(this.regs, 0x90, -10500);
+    s16le(this.regs, 0x92, 3024);
+    s16le(this.regs, 0x94, 7000);
+    s16le(this.regs, 0x96, -150);
+    s16le(this.regs, 0x98, -7);
+    s16le(this.regs, 0x9a, 9900);
+    s16le(this.regs, 0x9c, -10230);
+    s16le(this.regs, 0x9e, 4285);
+    this.regs[0xa1] = 75; // dig_H1 @ 0xA1
+    s16le(this.regs, 0xe1, 360); // dig_H2 @ 0xE1..0xE2 (LE)
+    this.regs[0xe3] = 0x00; // dig_H3 @ 0xE3
+    this.regs[0xe4] = 0x13; // dig_H4 MSB
+    this.regs[0xe5] = 0x24; // dig_H4/H5 shared
+    this.regs[0xe6] = 0x03; // dig_H5 MSB
+    this.regs[0xe7] = 0x1e; // dig_H6 @ 0xE7
+  }
+
+  private readTempAttr(ctx: I2CDeviceContext): number {
+    const attrs = this.attrs();
+    return attrs.tempC !== undefined
+      ? numericAttr(attrs, 'tempC', ctx.ambientTempC)
+      : numericAttr(attrs, 'temperature', ctx.ambientTempC);
   }
 
   private ensureData(ctx: I2CDeviceContext): void {
     const attrs = this.attrs();
-    const tempC = numericAttr(attrs, 'temperature', ctx.ambientTempC);
+    const tempC = this.readTempAttr(ctx);
     const pressureHpa = numericAttr(attrs, 'pressure', numericAttr(attrs, 'pressureHpa', 1013.25));
     const humidity = numericAttr(attrs, 'humidity', 45);
 
@@ -313,16 +329,19 @@ class Bme280Model extends RegDevice {
 
   protected readReg(addr: number, ctx: I2CDeviceContext): number {
     if (addr >= 0xf7 && addr <= 0xfe) this.ensureData(ctx);
-    if (addr === 0xd0) return 0x60;
+    if (addr === 0xd0) return this.chipId;
     return this.regs[addr & 0xff];
   }
 
   visual(): ComponentRuntimeVisual {
     const attrs = this.attrs();
+    const t = attrs.tempC !== undefined
+      ? numericAttr(attrs, 'tempC', this.env.ambientTempC())
+      : numericAttr(attrs, 'temperature', this.env.ambientTempC());
     return {
       partId: this.part.id,
-      tempC: numericAttr(attrs, 'temperature', this.env.ambientTempC()),
-      textOverlay: `${numericAttr(attrs, 'temperature', 24).toFixed(1)}°C ${numericAttr(attrs, 'pressure', 1013).toFixed(0)}hPa`,
+      tempC: t,
+      textOverlay: `${t.toFixed(1)}°C ${numericAttr(attrs, 'pressure', 1013).toFixed(0)}hPa`,
     };
   }
 }
@@ -354,11 +373,20 @@ class Mpu6050Model extends RegDevice {
     const gx = numericAttr(attrs, 'gx', 0);
     const gy = numericAttr(attrs, 'gy', 0);
     const gz = numericAttr(attrs, 'gz', 0);
-    const tempC = numericAttr(attrs, 'temperature', ctx.ambientTempC);
+    const tempC =
+      attrs.tempC !== undefined
+        ? numericAttr(attrs, 'tempC', ctx.ambientTempC)
+        : numericAttr(attrs, 'temperature', ctx.ambientTempC);
 
-    const accelRaw = (g: number) => clampInt((g / 9.80665) * 16384, -32768, 32767);
-    const gyroRaw = (dps: number) => clampInt(dps * 131, -32768, 32767);
-    const tempRaw = clampInt((tempC - 36.53) * 340, -32768, 32767);
+    // TDK MPU-6050 datasheet: AFS_SEL [4:3] -> 16384/8192/4096/2048 LSB/g; FS_SEL [4:3] -> 131/65.5/32.8/16.4 LSB/(°/s)
+    const afsSel = (this.regs[0x1c] >> 3) & 0x03;
+    const fsSel = (this.regs[0x1b] >> 3) & 0x03;
+    const accelLsbPerG = [16384, 8192, 4096, 2048][afsSel] ?? 16384;
+    const gyroLsbPerDps = [131, 65.5, 32.8, 16.4][fsSel] ?? 131;
+
+    const accelRaw = (g: number) => clampInt(Math.round(g * accelLsbPerG), -32768, 32767);
+    const gyroRaw = (dps: number) => clampInt(Math.round(dps * gyroLsbPerDps), -32768, 32767);
+    const tempRaw = clampInt(Math.round((tempC - 36.53) * 340), -32768, 32767);
 
     s16be(this.regs, 0x3b, accelRaw(ax));
     s16be(this.regs, 0x3d, accelRaw(ay));
@@ -425,11 +453,16 @@ class Ds3231Model extends RegDevice {
     };
   }
 
-  protected writeReg(addr: number, value: number, ctx: I2CDeviceContext): void {
+  protected writeReg(addr: number, value: number, _ctx: I2CDeviceContext): void {
     this.regs[addr & 0xff] = value & 0xff;
     if (addr >= 0x00 && addr <= 0x06) {
       this.writeBuf.set(addr, value & 0xff);
-      if (this.writeBuf.size >= 3) this.applyWrittenTime(ctx);
+    }
+  }
+
+  endTransaction(ctx: I2CDeviceContext): void {
+    if (this.writeBuf.size > 0) {
+      this.applyWrittenTime(ctx);
     }
   }
 
@@ -459,7 +492,11 @@ class Ds3231Model extends RegDevice {
     this.regs[0x05] = bcd(t.month);
     this.regs[0x06] = bcd(t.year % 100);
 
-    const tempC = numericAttr(this.attrs(), 'temperature', ctx.ambientTempC);
+    const attrs = this.attrs();
+    const tempC =
+      attrs.tempC !== undefined
+        ? numericAttr(attrs, 'tempC', ctx.ambientTempC)
+        : numericAttr(attrs, 'temperature', ctx.ambientTempC);
     const raw = clampInt(tempC * 4, -512, 511) & 0x3ff;
     this.regs[0x11] = (raw >> 2) & 0xff;
     this.regs[0x12] = (raw & 0x03) << 6;
@@ -540,17 +577,14 @@ class Hmc5883lModel extends RegDevice {
     const x = clampInt(Math.cos(heading) * magnitude, -32768, 32767);
     const y = clampInt(Math.sin(heading) * magnitude, -32768, 32767);
     const z = clampInt(numericAttr(attrs, 'mz', 0), -32768, 32767);
-    // HMC5883L data order: X, Z, Y
-    s16be(this.regs, 0x00, x);
-    s16be(this.regs, 0x02, z);
-    s16be(this.regs, 0x04, y);
-    this.regs[0x06] = 0;
-    this.regs[0x07] = 0;
-    this.regs[0x08] = 0;
+    // Honeywell HMC5883L datasheet Table 2: Output data registers are 0x03..0x08 (X, Z, Y big-endian)
+    s16be(this.regs, 0x03, x);
+    s16be(this.regs, 0x05, z);
+    s16be(this.regs, 0x07, y);
   }
 
   protected readReg(addr: number): number {
-    if (addr <= 0x08) this.ensureData();
+    if (addr >= 0x03 && addr <= 0x08) this.ensureData();
     return this.regs[addr & 0xff];
   }
 
@@ -628,16 +662,17 @@ class Apds9960Model extends RegDevice {
 
   private ensureData(): void {
     const attrs = this.attrs();
-    const color = stringAttr(attrs, 'color', '#c86432');
-    const parsed = /^#?([0-9a-f]{6})$/i.exec(color);
-    let r = numericAttr(attrs, 'r', 200);
-    let g = numericAttr(attrs, 'g', 100);
-    let b = numericAttr(attrs, 'b', 50);
-    if (parsed) {
-      const n = parseInt(parsed[1], 16);
-      r = (n >> 16) & 0xff;
-      g = (n >> 8) & 0xff;
-      b = n & 0xff;
+    let r = numericAttr(attrs, 'r', 128);
+    let g = numericAttr(attrs, 'g', 128);
+    let b = numericAttr(attrs, 'b', 128);
+    if (typeof attrs.color === 'string') {
+      const parsed = /^#?([0-9a-f]{6})$/i.exec(attrs.color.trim());
+      if (parsed) {
+        const n = parseInt(parsed[1], 16);
+        r = (n >> 16) & 0xff;
+        g = (n >> 8) & 0xff;
+        b = n & 0xff;
+      }
     }
     const clear = clampInt(numericAttr(attrs, 'clear', r + g + b), 0, 65535);
     u16le(this.regs, 0x94, clear);
@@ -970,19 +1005,23 @@ class Tcs34725Model extends RegDevice {
 
   private ensureData(): void {
     const attrs = this.attrs();
-    const color = stringAttr(attrs, 'color', '#c86432');
-    const parsed = /^#?([0-9a-f]{6})$/i.exec(color);
-    let r = numericAttr(attrs, 'r', 200);
-    let g = numericAttr(attrs, 'g', 100);
-    let b = numericAttr(attrs, 'b', 50);
-    if (parsed) {
-      const n = parseInt(parsed[1], 16);
-      r = (n >> 16) & 0xff;
-      g = (n >> 8) & 0xff;
-      b = n & 0xff;
+    let r = numericAttr(attrs, 'r', 128);
+    let g = numericAttr(attrs, 'g', 128);
+    let b = numericAttr(attrs, 'b', 128);
+    if (typeof attrs.color === 'string') {
+      const parsed = /^#?([0-9a-f]{6})$/i.exec(attrs.color.trim());
+      if (parsed) {
+        const n = parseInt(parsed[1], 16);
+        r = (n >> 16) & 0xff;
+        g = (n >> 8) & 0xff;
+        b = n & 0xff;
+      }
     }
     const scale = 256;
-    const clear = clampInt((r + g + b) * scale, 0, 65535);
+    const clear =
+      attrs.clear !== undefined
+        ? clampInt(numericAttr(attrs, 'clear', 1000), 0, 65535)
+        : clampInt((r + g + b) * scale, 0, 65535);
     // TCS34725 data registers are little-endian
     u16le(this.regs, 0x14, clear);
     u16le(this.regs, 0x16, clampInt(r * scale, 0, 65535));
@@ -1031,7 +1070,10 @@ class Sht31Model extends BaseI2CDevice {
 
   read(ctx: I2CDeviceContext): number {
     const attrs = this.attrs();
-    const tempC = numericAttr(attrs, 'temperature', ctx.ambientTempC);
+    const tempC =
+      attrs.tempC !== undefined
+        ? numericAttr(attrs, 'tempC', ctx.ambientTempC)
+        : numericAttr(attrs, 'temperature', ctx.ambientTempC);
     const humidity = numericAttr(attrs, 'humidity', 45);
     const tRaw = clampInt(((tempC + 45) / 175) * 65535, 0, 65535);
     const hRaw = clampInt((humidity / 100) * 65535, 0, 65535);
@@ -1077,7 +1119,10 @@ class Aht20Model extends BaseI2CDevice {
 
   read(ctx: I2CDeviceContext): number {
     const attrs = this.attrs();
-    const tempC = numericAttr(attrs, 'temperature', ctx.ambientTempC);
+    const tempC =
+      attrs.tempC !== undefined
+        ? numericAttr(attrs, 'tempC', ctx.ambientTempC)
+        : numericAttr(attrs, 'temperature', ctx.ambientTempC);
     const humidity = numericAttr(attrs, 'humidity', 45);
     const hRaw = clampInt((humidity / 100) * 0x100000, 0, 0xfffff);
     const tRaw = clampInt(((tempC + 50) / 200) * 0x100000, 0, 0xfffff);
@@ -1110,6 +1155,7 @@ class Mcp4725Model extends BaseI2CDevice {
   private cmd = -1;
   private expect = 0;
   private high = 0;
+  private readIdx = 0;
   value = 0;
 
   get kind(): string {
@@ -1153,10 +1199,22 @@ class Mcp4725Model extends BaseI2CDevice {
     this.cmd = -1;
   }
 
+  beginRead(): void {
+    this.readIdx = 0;
+  }
+
   read(): number {
-    // status, EEPROM MSB/LSB, DAC MSB/LSB
-    const data = [0x00, 0x00, (this.value >> 8) & 0x0f, this.value & 0xff, 0x00];
-    return data[0];
+    // Microchip MCP4725 datasheet Fig 6-3: [status(RDY=1), DAC_MSB(D11..D4), DAC_LSB(D3..D0<<4), EEPROM_MSB, EEPROM_LSB]
+    const data = [
+      0x80,
+      (this.value >> 4) & 0xff,
+      (this.value & 0x0f) << 4,
+      (this.value >> 8) & 0x0f,
+      this.value & 0xff,
+    ];
+    const out = data[this.readIdx % data.length];
+    this.readIdx = (this.readIdx + 1) % data.length;
+    return out;
   }
 
   visual(): ComponentRuntimeVisual {

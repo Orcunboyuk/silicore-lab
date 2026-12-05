@@ -128,15 +128,16 @@ class Mfrc522Model extends BaseSpiDevice {
   }
   transfer(byte: number, _ctx: SpiDeviceContext): number {
     const b = byte & 0xff;
-    if (this.addr === 0 && (b & 0x80) === 0x80) {
-      // address phase
-      this.addr = (b >> 1) & 0x3f;
-      this.writeMode = (b & 0x01) === 0; // 0 = write? MFRC: bit0=0 write
-      if (!this.writeMode) {
-        const val = this.addr === 0x04 ? 0 : this.regs[this.addr];
-        this.addr = 0;
-        return val & 0xff;
+    // NXP MFRC522 datasheet §8.1.2.3: address byte has bit7=1 for Read, bit7=0 for Write, bits[6:1]=addr, bit0=0
+    if (this.addr === 0) {
+      if (b === 0x00) return 0;
+      const isRead = (b & 0x80) !== 0;
+      const regAddr = (b >> 1) & 0x3f;
+      if (isRead) {
+        return (regAddr === 0x04 ? 0 : this.regs[regAddr]) & 0xff;
       }
+      this.addr = regAddr;
+      this.writeMode = true;
       return 0;
     }
     if (this.writeMode) {

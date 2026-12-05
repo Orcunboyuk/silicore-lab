@@ -3,19 +3,25 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/db.php';
 
+handle_cors();
+
 $pdo = db_connect();
 $claims = require_auth();
-$method = $_SERVER['REQUEST_METHOD'];
+$method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $body = read_json_body();
 
 if ($method === 'GET') {
     $cid = (int)($_GET['classroom_id'] ?? 0);
-    if ($cid <= 0) send_json(422, ['error' => 'classroom_id required']);
+    if ($cid <= 0) {
+        send_json(422, ['error' => 'classroom_id required']);
+    }
 
     $roomStmt = $pdo->prepare('SELECT instructor_id FROM classrooms WHERE id = :cid LIMIT 1');
     $roomStmt->execute([':cid' => $cid]);
     $room = $roomStmt->fetch();
-    if (!$room) send_json(404, ['error' => 'Classroom not found']);
+    if (!$room) {
+        send_json(404, ['error' => 'Classroom not found']);
+    }
 
     $isOwnerOrAdmin = ((int)$room['instructor_id'] === (int)$claims['uid']) || ($claims['role'] === 'admin');
     if (!$isOwnerOrAdmin) {
@@ -37,14 +43,32 @@ if ($method === 'POST') {
     }
     $cid = (int)($body['classroom_id'] ?? 0);
     $title = trim((string)($body['title'] ?? ''));
-    if ($cid <= 0 || $title === '') send_json(422, ['error' => 'classroom_id and title required']);
+    if ($cid <= 0 || $title === '') {
+        send_json(422, ['error' => 'classroom_id and title required']);
+    }
 
     $roomStmt = $pdo->prepare('SELECT instructor_id FROM classrooms WHERE id = :cid LIMIT 1');
     $roomStmt->execute([':cid' => $cid]);
     $room = $roomStmt->fetch();
-    if (!$room) send_json(404, ['error' => 'Classroom not found']);
+    if (!$room) {
+        send_json(404, ['error' => 'Classroom not found']);
+    }
     if ($claims['role'] !== 'admin' && (int)$room['instructor_id'] !== (int)$claims['uid']) {
         send_json(403, ['error' => 'Forbidden: not classroom instructor']);
+    }
+
+    $maxScore = (float)($body['max_score'] ?? 100);
+    if (!is_finite($maxScore) || $maxScore < 0 || $maxScore > 9999.99) {
+        send_json(422, ['error' => 'max_score must be between 0 and 9999.99']);
+    }
+
+    $dueAt = null;
+    if (isset($body['due_at']) && trim((string)$body['due_at']) !== '') {
+        $parsedDue = strtotime((string)$body['due_at']);
+        if ($parsedDue === false) {
+            send_json(422, ['error' => 'Invalid due_at datetime format']);
+        }
+        $dueAt = gmdate('Y-m-d H:i:s', $parsedDue);
     }
 
     $stmt = $pdo->prepare(
@@ -58,8 +82,8 @@ if ($method === 'POST') {
         ':diag' => json_encode($body['starter_diagram'] ?? new stdClass(), JSON_UNESCAPED_UNICODE),
         ':files' => json_encode($body['starter_files'] ?? [], JSON_UNESCAPED_UNICODE),
         ':scen' => json_encode($body['autograder_scenario'] ?? new stdClass(), JSON_UNESCAPED_UNICODE),
-        ':maxs' => (float)($body['max_score'] ?? 100),
-        ':due' => $body['due_at'] ?? null,
+        ':maxs' => round($maxScore, 2),
+        ':due' => $dueAt,
     ]);
     send_json(201, ['id' => (int)$pdo->lastInsertId()]);
 }

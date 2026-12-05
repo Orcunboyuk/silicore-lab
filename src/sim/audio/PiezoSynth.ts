@@ -153,7 +153,7 @@ export class PiezoSynth {
 
   /** Subtle mechanical click when an electromechanical relay toggles. */
   public playRelayClick(): void {
-    if (this.muted) return;
+    if (this.muted || this.masterVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const osc = ctx.createOscillator();
@@ -161,26 +161,44 @@ export class PiezoSynth {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(1400, ctx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + 0.012);
-    gain.gain.setValueAtTime(0.05 * this.masterVolume, ctx.currentTime);
+    const startGain = Math.max(0.001, 0.05 * this.masterVolume);
+    gain.gain.setValueAtTime(startGain, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0005, ctx.currentTime + 0.014);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start();
     osc.stop(ctx.currentTime + 0.016);
   }
 
   public beepContinuity(): void {
-    if (this.muted) return;
+    if (this.muted || this.masterVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(2150, ctx.currentTime);
-    gain.gain.setValueAtTime(0.04 * this.masterVolume, ctx.currentTime);
+    const startGain = Math.max(0.002, 0.04 * this.masterVolume);
+    gain.gain.setValueAtTime(startGain, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start();
     osc.stop(ctx.currentTime + 0.15);
   }

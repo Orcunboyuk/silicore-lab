@@ -32,6 +32,7 @@ import { SerialMonitorPanel } from './components/instruments/SerialMonitorPanel'
 import { SiliconInspectorPanel } from './components/instruments/SiliconInspectorPanel';
 import { ComponentPalette } from './components/layout/ComponentPalette';
 import { CommandPaletteModal } from './components/layout/CommandPaletteModal';
+import { DatasheetViewerModal } from './components/layout/DatasheetViewerModal';
 import { InspectorSidebar } from './components/layout/InspectorSidebar';
 import { KeyboardShortcutsModal } from './components/layout/KeyboardShortcutsModal';
 import { TemplateGalleryModal } from './components/layout/TemplateGalleryModal';
@@ -248,6 +249,7 @@ export const App: React.FC = () => {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [graderOpen, setGraderOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const [datasheetPartType, setDatasheetPartType] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [muted, setMuted] = useState(true);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
@@ -353,8 +355,16 @@ export const App: React.FC = () => {
       if (snap.running && !snap.paused) {
         snap.visuals.forEach((v, partId) => {
           if (v.buzzerActive && (v.buzzerFreqHz ?? 0) > 0) {
-            const timbre = partId.toLowerCase().includes('spk') || partId.toLowerCase().includes('speaker') ? 'speaker' : 'piezo';
-            channels.push({ id: partId, freqHz: v.buzzerFreqHz ?? 2000, timbre });
+            const matchedPart = latestCircuitRef.current.parts.find((p) => p.id === partId);
+            const isSpeaker =
+              matchedPart?.type === 'speaker-8ohm' ||
+              partId.toLowerCase().includes('spk') ||
+              partId.toLowerCase().includes('speaker');
+            channels.push({
+              id: partId,
+              freqHz: v.buzzerFreqHz ?? 2000,
+              timbre: isSpeaker ? 'speaker' : 'piezo',
+            });
           }
           if (typeof v.relayClosed === 'boolean') {
             nextRelayStates.set(partId, v.relayClosed);
@@ -374,6 +384,14 @@ export const App: React.FC = () => {
       setBuildStatus(diags.some((d) => d.severity === 'error') ? 'error' : 'ok');
     });
 
+    const unsubError = client.onError((message) => {
+      setCompileDiags((prev) => [
+        ...prev,
+        { line: 1, column: 1, severity: 'error', message: `Worker error: ${message}`, file: 'runtime' },
+      ]);
+      setBuildStatus('error');
+    });
+
     client.send({
       type: 'load',
       parts: initialProject.parts,
@@ -389,6 +407,7 @@ export const App: React.FC = () => {
     return () => {
       unsubSnap();
       unsubCompile();
+      unsubError();
       piezo.stopTone();
       client.dispose();
     };
@@ -961,6 +980,7 @@ export const App: React.FC = () => {
         }}
         onOpenTemplates={() => setTemplatesOpen(true)}
         onOpenGrader={() => setGraderOpen(true)}
+        onOpenDatasheets={() => setDatasheetPartType(selectedPart?.type ?? 'arduino-uno')}
         onExportJson={handleExportJson}
         onExportSvg={handleExportSvg}
         onImportJsonClick={() => fileInputRef.current?.click()}
@@ -981,6 +1001,7 @@ export const App: React.FC = () => {
             onDeletePart={handleDeletePart}
             onDuplicatePart={() => handleDuplicateSelected()}
             onSetPartLabel={handleSetPartLabel}
+            onOpenDatasheet={(partType) => setDatasheetPartType(partType)}
             onDeleteWire={handleDeleteWire}
             onUpdateWireColor={handleUpdateWireColor}
             onClearWireWaypoints={handleClearWireWaypoints}
@@ -1382,6 +1403,10 @@ export const App: React.FC = () => {
       <ClassroomGraderModal
         open={graderOpen}
         lang={lang}
+        parts={parts}
+        wires={wires}
+        files={files}
+        activeTemplateId={activeTemplateId}
         onRunScenario={handleRunScenario}
         onClose={() => setGraderOpen(false)}
       />
@@ -1412,6 +1437,13 @@ export const App: React.FC = () => {
         open={shortcutsOpen}
         lang={lang}
         onClose={() => setShortcutsOpen(false)}
+      />
+
+      <DatasheetViewerModal
+        open={datasheetPartType !== null}
+        initialPartType={datasheetPartType}
+        lang={lang}
+        onClose={() => setDatasheetPartType(null)}
       />
     </div>
   );

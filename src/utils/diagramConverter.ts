@@ -16,6 +16,7 @@ export function toWokwiDiagramJson(
       left: Math.round(p.x),
       rotate: p.rotation || undefined,
       scale: p.scale && Math.abs(p.scale - 1) > 0.001 ? Number(p.scale.toFixed(2)) : undefined,
+      label: p.label && p.label.trim() ? p.label.trim() : undefined,
       attrs: Object.keys(p.attrs).length ? { ...p.attrs } : undefined,
     })),
     connections: wires.map((w) => [
@@ -43,17 +44,21 @@ export function fromWokwiDiagramJson(jsonText: string): {
         Number.isFinite(rawScale) && rawScale > 0
           ? Math.round(Math.max(0.5, Math.min(2.5, rawScale)) * 100) / 100
           : 1;
+      const rawX = Number(p.left);
+      const rawY = Number(p.top);
+      const cleanLabel = typeof p.label === 'string' && p.label.trim() ? p.label.trim() : undefined;
       return {
         id: String(p.id || `part_${idx}`),
         type: String(p.type || 'resistor'),
-        x: Number(p.left ?? 100),
-        y: Number(p.top ?? 100),
+        x: Number.isFinite(rawX) ? rawX : 100,
+        y: Number.isFinite(rawY) ? rawY : 100,
         rotation: ([0, 90, 180, 270].includes(Number(p.rotate)) ? Number(p.rotate) : 0) as
           | 0
           | 90
           | 180
           | 270,
         ...(Math.abs(clampedScale - 1) > 0.001 ? { scale: clampedScale } : {}),
+        ...(cleanLabel ? { label: cleanLabel } : {}),
         attrs: p.attrs ? { ...p.attrs } : {},
       };
     });

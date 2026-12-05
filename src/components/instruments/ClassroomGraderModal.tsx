@@ -1,10 +1,35 @@
 import React, { useState } from 'react';
 import type { Lang } from '../../i18n';
-import type { AutoGraderResult, AutoGraderScenario } from '../../types/simulator';
+import type {
+  AutoGraderResult,
+  AutoGraderScenario,
+  PlacedComponent,
+  ProjectFile,
+  WireConnection,
+} from '../../types/simulator';
+import {
+  joinClassroom,
+  listAssignments,
+  listClassrooms,
+  loadStoredAuth,
+  loginAccount,
+  pingBackendApi,
+  registerAccount,
+  saveCloudProject,
+  saveStoredAuth,
+  submitAssignmentResult,
+  type BackendAssignment,
+  type BackendClassroom,
+  type StoredAuthSession,
+} from '../../utils/backendApi';
 
 export interface ClassroomGraderModalProps {
   open: boolean;
   lang: Lang;
+  parts?: PlacedComponent[];
+  wires?: WireConnection[];
+  files?: ProjectFile[];
+  activeTemplateId?: string;
   onRunScenario: (scenario: AutoGraderScenario) => Promise<AutoGraderResult>;
   onClose: () => void;
 }
@@ -139,6 +164,10 @@ export function buildGraderReportJson(
 export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
   open,
   lang,
+  parts = [],
+  wires = [],
+  files = [],
+  activeTemplateId = 'custom',
   onRunScenario,
   onClose,
 }) => {
@@ -148,6 +177,15 @@ export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
   const [apiUrl, setApiUrl] = useState('/backend/api');
   const [joinCode, setJoinCode] = useState('');
   const [apiStatus, setApiStatus] = useState<string | null>(null);
+  const [authSession, setAuthSession] = useState<StoredAuthSession | null>(() => loadStoredAuth());
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPass, setAuthPass] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [classrooms, setClassrooms] = useState<BackendClassroom[]>([]);
+  const [assignments, setAssignments] = useState<BackendAssignment[]>([]);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<number>(0);
+  const [apiBusy, setApiBusy] = useState(false);
   const [useCustomJson, setUseCustomJson] = useState(false);
   const [customJsonText, setCustomJsonText] = useState('');
   const [customJsonError, setCustomJsonError] = useState<string | null>(null);
@@ -196,19 +234,163 @@ export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
   };
 
   const handlePingClass = async () => {
+    setApiBusy(true);
     try {
-      const resp = await fetch(`${apiUrl}/sponsors.php`);
+      const resp = await pingBackendApi(apiUrl);
       if (resp.ok) {
         setApiStatus(lang === 'tr' ? 'PHP/MySQL API bağlantısı doğrulandı.' : 'PHP/MySQL API connected.');
-      } else {
+        if (authSession) {
+          const roomsRes = await listClassrooms(apiUrl, authSession.token);
+          if (roomsRes.ok && roomsRes.data) {
+            setClassrooms(roomsRes.data.classrooms);
+          }
+        }
+      } else if (resp.status > 0) {
         setApiStatus(`HTTP ${resp.status} — ${lang === 'tr' ? 'yerel çevrimdışı mod aktif.' : 'local offline mode active.'}`);
+      } else {
+        setApiStatus(
+          lang === 'tr'
+            ? 'Statik tarayıcı modu: AutoGrader sonuçları yerel tarayıcıda çalıştırıldı.'
+            : 'Static browser mode: AutoGrader runs 100% locally in Web Worker.',
+        );
       }
-    } catch {
+    } finally {
+      setApiBusy(false);
+    }
+  };
+
+  const handleAuthSubmit = async () => {
+    if (!authEmail.trim() || !authPass) {
+      setApiStatus(lang === 'tr' ? 'E-posta ve şifre gerekli.' : 'Email and password required.');
+      return;
+    }
+    setApiBusy(true);
+    try {
+      const res =
+        authMode === 'login'
+          ? await loginAccount(apiUrl, authEmail.trim(), authPass)
+          : await registerAccount(apiUrl, {
+              email: authEmail.trim(),
+              password: authPass,
+              full_name: authName.trim() || authEmail.split('@')[0],
+            });
+      if (!res.ok || !res.data) {
+        setApiStatus(res.error || (lang === 'tr' ? 'Oturum açılamadı.' : 'Authentication failed.'));
+        return;
+      }
+      const nextSession: StoredAuthSession = { token: res.data.token, user: res.data.user };
+      saveStoredAuth(nextSession);
+      setAuthSession(nextSession);
+      setAuthPass('');
       setApiStatus(
         lang === 'tr'
-          ? 'Statik tarayıcı modu: AutoGrader sonuçları yerel tarayıcıda çalıştırıldı.'
-          : 'Static browser mode: AutoGrader runs 100% locally in Web Worker.',
+          ? `Giriş yapıldı: ${res.data.user.full_name} (${res.data.user.role})`
+          : `Signed in as ${res.data.user.full_name} (${res.data.user.role})`,
       );
+      const roomsRes = await listClassrooms(apiUrl, nextSession.token);
+      if (roomsRes.ok && roomsRes.data) {
+        setClassrooms(roomsRes.data.classrooms);
+      }
+    } finally {
+      setApiBusy(false);
+    }
+  };
+
+  const handleJoinClass = async () => {
+    if (!authSession) {
+      setApiStatus(lang === 'tr' ? 'Sınıfa katılmak için önce oturum açın.' : 'Sign in first to join a classroom.');
+      return;
+    }
+    if (!joinCode.trim()) {
+      setApiStatus(lang === 'tr' ? 'Sınıf kodu girin.' : 'Enter a classroom join code.');
+      return;
+    }
+    setApiBusy(true);
+    try {
+      const res = await joinClassroom(apiUrl, authSession.token, joinCode.trim());
+      if (!res.ok || !res.data) {
+        setApiStatus(res.error || (lang === 'tr' ? 'Sınıfa katılınamadı.' : 'Failed to join classroom.'));
+        return;
+      }
+      setApiStatus(
+        lang === 'tr'
+          ? `Sınıfa katılındı (#${res.data.classroom_id}${res.data.title ? ` · ${res.data.title}` : ''}).`
+          : `Joined classroom (#${res.data.classroom_id}${res.data.title ? ` · ${res.data.title}` : ''}).`,
+      );
+      const [roomsRes, assignRes] = await Promise.all([
+        listClassrooms(apiUrl, authSession.token),
+        listAssignments(apiUrl, authSession.token, res.data.classroom_id),
+      ]);
+      if (roomsRes.ok && roomsRes.data) setClassrooms(roomsRes.data.classrooms);
+      if (assignRes.ok && assignRes.data) {
+        setAssignments(assignRes.data.assignments);
+        if (assignRes.data.assignments[0]) {
+          setSelectedAssignmentId(assignRes.data.assignments[0].id);
+        }
+      }
+    } finally {
+      setApiBusy(false);
+    }
+  };
+
+  const handleSubmitGrade = async () => {
+    if (!authSession || !result || selectedAssignmentId <= 0) {
+      setApiStatus(
+        lang === 'tr'
+          ? 'Ödev göndermek için oturum açın, ödev seçin ve testi çalıştırın.'
+          : 'Sign in, select an assignment, and run the grader before submitting.',
+      );
+      return;
+    }
+    setApiBusy(true);
+    try {
+      const res = await submitAssignmentResult(apiUrl, authSession.token, {
+        assignmentId: selectedAssignmentId,
+        parts,
+        wires,
+        files,
+        result,
+      });
+      if (!res.ok || !res.data) {
+        setApiStatus(res.error || (lang === 'tr' ? 'Gönderim başarısız.' : 'Submission failed.'));
+        return;
+      }
+      setApiStatus(
+        lang === 'tr'
+          ? `Ödev kaydedildi: ${res.data.score}/${res.data.max_score} (${res.data.passed ? 'GEÇTİ' : 'KALDI'})`
+          : `Submission saved: ${res.data.score}/${res.data.max_score} (${res.data.passed ? 'PASS' : 'FAIL'})`,
+      );
+    } finally {
+      setApiBusy(false);
+    }
+  };
+
+  const handleSaveCloud = async () => {
+    if (!authSession) {
+      setApiStatus(lang === 'tr' ? 'Buluta kaydetmek için oturum açın.' : 'Sign in to save to cloud.');
+      return;
+    }
+    setApiBusy(true);
+    try {
+      const mcu = parts.find((p) => p.type.includes('arduino') || p.type.includes('esp32') || p.type.includes('pico') || p.type.includes('stm32'));
+      const res = await saveCloudProject(apiUrl, authSession.token, {
+        title: activeTemplateId || 'SILICORE Circuit',
+        mcuType: mcu?.type ?? 'arduino-uno',
+        parts,
+        wires,
+        files,
+      });
+      if (!res.ok || !res.data) {
+        setApiStatus(res.error || (lang === 'tr' ? 'Proje kaydedilemedi.' : 'Failed to save project.'));
+        return;
+      }
+      setApiStatus(
+        lang === 'tr'
+          ? `Buluta kaydedildi (slug: ${res.data.slug}).`
+          : `Saved to cloud (slug: ${res.data.slug}).`,
+      );
+    } finally {
+      setApiBusy(false);
     }
   };
 
@@ -436,10 +618,124 @@ export const ClassroomGraderModal: React.FC<ClassroomGraderModalProps> = ({
                 onChange={(e) => setJoinCode(e.target.value)}
                 placeholder={lang === 'tr' ? 'Sınıf Kodu' : 'Class Code'}
               />
-              <button type="button" className="wb-btn" onClick={handlePingClass}>
+              <button type="button" className="wb-btn" disabled={apiBusy} onClick={handlePingClass}>
                 {lang === 'tr' ? 'API Kontrol' : 'Check API'}
               </button>
+              <button type="button" className="wb-btn" disabled={apiBusy || !joinCode.trim()} onClick={handleJoinClass}>
+                {lang === 'tr' ? 'Sınıfa Katıl' : 'Join Class'}
+              </button>
             </div>
+            {!authSession ? (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  type="email"
+                  className="wb-input"
+                  style={{ flex: 1, minWidth: 140 }}
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="email@okul.edu.tr"
+                />
+                {authMode === 'register' && (
+                  <input
+                    type="text"
+                    className="wb-input"
+                    style={{ width: 120 }}
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder={lang === 'tr' ? 'Ad Soyad' : 'Full Name'}
+                  />
+                )}
+                <input
+                  type="password"
+                  className="wb-input"
+                  style={{ width: 120 }}
+                  value={authPass}
+                  onChange={(e) => setAuthPass(e.target.value)}
+                  placeholder={lang === 'tr' ? 'Şifre (8+)' : 'Password (8+)'}
+                />
+                <button type="button" className="wb-btn" disabled={apiBusy} onClick={handleAuthSubmit}>
+                  {authMode === 'login'
+                    ? (lang === 'tr' ? 'Giriş' : 'Sign In')
+                    : (lang === 'tr' ? 'Kayıt Ol' : 'Register')}
+                </button>
+                <button
+                  type="button"
+                  className="wb-mini-btn"
+                  onClick={() => setAuthMode((m) => (m === 'login' ? 'register' : 'login'))}
+                >
+                  {authMode === 'login'
+                    ? (lang === 'tr' ? 'Yeni Hesap' : 'New Account')
+                    : (lang === 'tr' ? 'Girişe Dön' : 'Back to Login')}
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                  {authSession.user.full_name} ({authSession.user.role})
+                </span>
+                {classrooms.length > 0 && (
+                  <select
+                    className="wb-select"
+                    style={{ maxWidth: 170 }}
+                    onChange={async (e) => {
+                      const cid = Number(e.target.value);
+                      if (cid > 0) {
+                        const res = await listAssignments(apiUrl, authSession.token, cid);
+                        if (res.ok && res.data) {
+                          setAssignments(res.data.assignments);
+                          setSelectedAssignmentId(res.data.assignments[0]?.id ?? 0);
+                        }
+                      }
+                    }}
+                  >
+                    <option value={0}>{lang === 'tr' ? 'Sınıf Seç' : 'Select Class'}</option>
+                    {classrooms.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.join_code})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {assignments.length > 0 && (
+                  <select
+                    className="wb-select"
+                    style={{ maxWidth: 170 }}
+                    value={selectedAssignmentId}
+                    onChange={(e) => setSelectedAssignmentId(Number(e.target.value))}
+                  >
+                    {assignments.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="wb-btn"
+                  disabled={apiBusy || !result || selectedAssignmentId <= 0}
+                  onClick={handleSubmitGrade}
+                >
+                  {lang === 'tr' ? 'Ödevi Gönder' : 'Submit Grade'}
+                </button>
+                <button type="button" className="wb-btn" disabled={apiBusy} onClick={handleSaveCloud}>
+                  {lang === 'tr' ? 'Buluta Kaydet' : 'Save Cloud'}
+                </button>
+                <button
+                  type="button"
+                  className="wb-mini-btn"
+                  onClick={() => {
+                    saveStoredAuth(null);
+                    setAuthSession(null);
+                    setClassrooms([]);
+                    setAssignments([]);
+                    setSelectedAssignmentId(0);
+                  }}
+                >
+                  {lang === 'tr' ? 'Çıkış' : 'Sign Out'}
+                </button>
+              </div>
+            )}
             {apiStatus && (
               <div className="mono" style={{ fontSize: 11, color: 'var(--accent-cyan)' }}>
                 {apiStatus}

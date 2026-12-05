@@ -317,7 +317,8 @@ export class SimulationEngine {
       const in2 = pinVoltages.get(pinKey(part.id, 'IN2')) ?? 0;
       const enaNetId = this.netlist.pinToNet.get(pinKey(part.id, 'ENA'));
       const enaNode = enaNetId ? this.lastNodes.get(enaNetId) : undefined;
-      const duty = enaNode && !enaNode.isFloating ? Math.min(1, Math.max(0, enaNode.voltage / 5)) : 1;
+      const ioRef = Math.max(3.3, this.peripherals.env.ioVoltage || 5);
+      const duty = enaNode && !enaNode.isFloating ? Math.min(1, Math.max(0, enaNode.voltage / ioRef)) : 1;
       let dir: -1 | 0 | 1 = 0;
       let rpm = 0;
       if (vcc - gnd >= 3.0) {
@@ -348,8 +349,8 @@ export class SimulationEngine {
 
   private rebuildTopologyAndMcus(): void {
     this.netlist = buildNetlist(this.parts, this.wires, CATALOG_BY_TYPE);
-    this.syncMcuRoster();
     this.compileDiagnostics = [];
+    this.syncMcuRoster(false);
 
     for (const [mcuId, mcu] of this.mcus) {
       const mcuFiles = this.resolveFilesForMcu(mcuId);
@@ -364,7 +365,7 @@ export class SimulationEngine {
     this.solveOneElectricalSlice(1e-3);
   }
 
-  private syncMcuRoster(): void {
+  private syncMcuRoster(autoLoadNew = true): void {
     const activeIds = new Set<string>();
     for (const part of this.parts) {
       const def = CATALOG_BY_TYPE.get(part.type);
@@ -372,8 +373,10 @@ export class SimulationEngine {
       activeIds.add(part.id);
       if (!this.mcus.has(part.id)) {
         const mgr = new McuRuntimeManager(part.id, def.mcu);
-        const diags = mgr.load(this.resolveFilesForMcu(part.id), def.mcu);
-        this.compileDiagnostics.push(...diags);
+        if (autoLoadNew) {
+          const diags = mgr.load(this.resolveFilesForMcu(part.id), def.mcu);
+          this.compileDiagnostics.push(...diags);
+        }
         this.mcus.set(part.id, mgr);
       }
     }
@@ -437,6 +440,8 @@ export class SimulationEngine {
     this.lastNodes = solved.nodes;
     this.lastBranches = solved.branches;
     this.lastPinVoltages = solved.pinVoltages;
+    this.lastMcuPinCurrentsMa = solved.mcuPinCurrentsMa ?? new Map();
+    this.lastMcuPackageCurrentsMa = solved.mcuPackageCurrentsMa ?? new Map();
     this.totalCurrentMa = solved.totalCurrentMa;
     this.totalPowerMw = solved.totalPowerMw;
     this.peripherals?.updateNodes(solved.nodes);

@@ -19,6 +19,7 @@ export interface InspectorSidebarProps {
   onClearWireWaypoints?: (wireId: string) => void;
   onDuplicatePart?: (partId: string) => void;
   onSetPartLabel?: (partId: string, label: string) => void;
+  onOpenDatasheet?: (partType: string) => void;
 }
 
 export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
@@ -35,6 +36,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   onClearWireWaypoints,
   onDuplicatePart,
   onSetPartLabel,
+  onOpenDatasheet,
 }) => {
   const t = UI_TEXT[lang];
 
@@ -136,6 +138,17 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       <div className="wb-inspector-box" data-testid="inspector-panel">
         <div className="wb-section-head">
           <span>{t.inspector}</span>
+          {onOpenDatasheet && (
+            <button
+              type="button"
+              className="wb-mini-btn"
+              data-testid="btn-open-datasheet-library"
+              style={{ color: 'var(--accent-cyan)' }}
+              onClick={() => onOpenDatasheet('arduino-uno')}
+            >
+              Datasheets
+            </button>
+          )}
         </div>
         <div style={{ padding: 10, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
           {t.noPartSelected}
@@ -155,6 +168,18 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           {selectedPart.id} · {def?.shortName ?? selectedPart.type}
         </span>
         <div style={{ display: 'flex', gap: 4 }}>
+          {onOpenDatasheet && (
+            <button
+              type="button"
+              className="wb-mini-btn"
+              data-testid="btn-inspector-datasheet"
+              style={{ color: 'var(--accent-cyan)' }}
+              title={lang === 'tr' ? 'Bileşen Datasheet’ini Aç' : 'Open Component Datasheet'}
+              onClick={() => onOpenDatasheet(selectedPart.type)}
+            >
+              DS
+            </button>
+          )}
           {onDuplicatePart && (
             <button type="button" className="wb-mini-btn" data-testid="btn-inspector-dup" title="Ctrl+D" onClick={() => onDuplicatePart(selectedPart.id)}>Dup</button>
           )}

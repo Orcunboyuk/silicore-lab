@@ -8,6 +8,7 @@ export interface WokwiDiagramPart {
   left: number;
   rotate?: number;
   scale?: number;
+  label?: string;
   attrs?: Record<string, string | number | boolean>;
 }
 

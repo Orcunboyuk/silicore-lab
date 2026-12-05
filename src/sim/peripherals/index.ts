@@ -7,7 +7,7 @@ import { I2CBusRouter } from '../bus/I2CBusRouter';
 import { SpiBusRouter } from '../bus/SpiBusRouter';
 import { UartBusRouter } from '../bus/UartBusRouter';
 import { VirtualCommsFabric } from '../bus/VirtualCommsFabric';
-import { SensorBank, classifySensor } from './SensorDevices';
+import { SensorBank, classifySensor, ds18b20Rom, ds18b20Scratchpad } from './SensorDevices';
 import { ActuatorBank } from './ActuatorDevices';
 import { NeoPixelStrip, SevenSegmentDisplay } from './DisplayDevices';
 
@@ -228,11 +228,40 @@ export class PeripheralCoordinator {
       spiTransfer(csPin: string, byte: number) {
         return spi?.spiTransfer(csPin, byte) ?? 0;
       },
-      oneWireReset(_pin: string) {
+      oneWireReset(pin: string) {
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        for (const part of coord.env.components) {
+          if (classifySensor(part.type) !== 'ds18b20') continue;
+          if (!mcuNet) return true;
+          const dqNet =
+            coord.env.netlist.netOf(part.id, 'DATA') ?? coord.env.netlist.netOf(part.id, 'DQ');
+          if (!dqNet || dqNet === mcuNet) return true;
+        }
         return false;
       },
-      oneWireTransfer(_pin: string, _txBytes: number[], rxLen: number) {
-        return new Array<number>(rxLen).fill(0);
+      oneWireTransfer(pin: string, txBytes: number[], rxLen: number) {
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        let target: PlacedComponent | undefined;
+        for (const part of coord.env.components) {
+          if (classifySensor(part.type) !== 'ds18b20') continue;
+          const dqNet =
+            coord.env.netlist.netOf(part.id, 'DATA') ?? coord.env.netlist.netOf(part.id, 'DQ');
+          if (!mcuNet || !dqNet || dqNet === mcuNet) {
+            target = part;
+            break;
+          }
+        }
+        if (!target || rxLen <= 0) return new Array<number>(Math.max(0, rxLen)).fill(0xff);
+        const cmd = txBytes[txBytes.length - 1] ?? 0;
+        if (cmd === 0x33) {
+          return ds18b20Rom(0x123456).slice(0, rxLen);
+        }
+        if (cmd === 0xbe) {
+          const r = coord.sensors.get(target.id);
+          const tempC = r?.temperatureC ?? coord.env.ambientTempC();
+          return ds18b20Scratchpad(tempC).slice(0, rxLen);
+        }
+        return new Array<number>(rxLen).fill(0xff);
       },
       dhtRead(pin: string, kind: 'DHT11' | 'DHT22') {
         const sensorKind = kind === 'DHT11' ? 'dht11' : 'dht22';
@@ -362,12 +391,28 @@ export class PeripheralCoordinator {
         }
       },
       servoWrite(pin: string, angleOrUs: number) {
-        for (const part of coord.env.components) {
-          if (part.type.toLowerCase().includes('servo') || part.type.toLowerCase().includes('sg90') || part.type.toLowerCase().includes('mg996')) {
+        const servoParts = coord.env.components.filter((p) => {
+          const pt = p.type.toLowerCase();
+          return pt.includes('servo') || pt.includes('sg90') || pt.includes('mg996');
+        });
+        const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        let matched = false;
+        if (mcuNet) {
+          for (const part of servoParts) {
+            for (const pName of ['SIG', 'PWM', 'IN', 'CTRL']) {
+              if (coord.env.netlist.netOf(part.id, pName) === mcuNet) {
+                coord.actuators.servos.write(part.id, angleOrUs);
+                matched = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!matched) {
+          for (const part of servoParts) {
             coord.actuators.servos.write(part.id, angleOrUs);
           }
         }
-        void pin;
       },
       tm1637Show(clkPin: string, _dioPin: string, value: number, _colon = false) {
         let targetId: string | undefined;

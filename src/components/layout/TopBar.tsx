@@ -38,6 +38,7 @@ export interface TopBarProps {
   onDeleteSelected: () => void;
   onOpenTemplates: () => void;
   onOpenGrader: () => void;
+  onOpenDatasheets?: () => void;
   onExportJson: () => void;
   onExportSvg: () => void;
   onImportJsonClick: () => void;
@@ -191,6 +192,20 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
                 <span>{lang === 'tr' ? 'Şema Dışa Aktar' : 'Export Schematic'}</span>
                 <span className="mono" style={{ opacity: 0.6 }}>.svg</span>
               </button>
+              {props.onOpenDatasheets && (
+                <button
+                  type="button"
+                  className="wb-popover-item"
+                  data-testid="btn-open-datasheets-menu"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    props.onOpenDatasheets?.();
+                  }}
+                >
+                  <span>{lang === 'tr' ? 'Datasheet Kütüphanesi' : 'Datasheet Library'}</span>
+                  <span className="mono" style={{ opacity: 0.6 }}>134</span>
+                </button>
+              )}
               {props.onResetTemplate && (
                 <button
                   type="button"

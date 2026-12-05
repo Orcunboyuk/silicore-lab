@@ -293,8 +293,9 @@ export class AvrRuntime implements IMcuRuntime {
         this.progMem[i >> 1] = parsed.bytes[i] | (parsed.bytes[i + 1] << 8);
       }
       this.flashUsedBytes = parsed.used;
-      this.loaded = true;
-      this.running = true;
+      this.loaded = diagnostics.every((d) => d.severity !== 'error') && parsed.used > 0;
+      this.running = this.loaded;
+      if (!this.loaded) this.haltedReason = parsed.error ? 'hex parse error' : 'empty hex';
     } else if (asmFile) {
       const pre = preprocessAvrAsm(asmFile.content);
       const result = assemble(pre);
@@ -391,15 +392,40 @@ export class AvrRuntime implements IMcuRuntime {
       this.ports.set('K', portK);
       this.ports.set('L', portL);
 
-      // Arduino Mega 2560 header mapping
-      for (let i = 0; i < 8; i++) this.addPin(`D${i}`, portE, i);
-      for (let i = 0; i < 6; i++) this.addPin(`D${8 + i}`, portB, i);
-      for (let i = 0; i < 8; i++) this.addPin(`D${14 + i}`, portD, i);
-      for (let i = 0; i < 8; i++) this.addPin(`D${22 + i}`, portA, i, i);
-      for (let i = 0; i < 8; i++) this.addPin(`D${30 + i}`, portC, i, i + 8);
-      for (let i = 0; i < 8; i++) this.addPin(`D${38 + i}`, portL, i);
-      for (let i = 0; i < 4; i++) this.addPin(`D${46 + i}`, portG, i);
-      for (let i = 0; i < 4; i++) this.addPin(`D${50 + i}`, portB, 3 + i);
+      // Arduino Mega 2560 authentic pin-to-port header mapping
+      this.addPin('D0', portE, 0);
+      this.addPin('D1', portE, 1);
+      this.addPin('D2', portE, 4);
+      this.addPin('D3', portE, 5);
+      this.addPin('D4', portG, 5);
+      this.addPin('D5', portE, 3);
+      this.addPin('D6', portH, 3);
+      this.addPin('D7', portH, 4);
+      this.addPin('D8', portH, 5);
+      this.addPin('D9', portH, 6);
+      this.addPin('D10', portB, 4);
+      this.addPin('D11', portB, 5);
+      this.addPin('D12', portB, 6);
+      this.addPin('D13', portB, 7);
+      this.addPin('D14', portJ, 1);
+      this.addPin('D15', portJ, 0);
+      this.addPin('D16', portH, 1);
+      this.addPin('D17', portH, 0);
+      this.addPin('D18', portD, 3);
+      this.addPin('D19', portD, 2);
+      this.addPin('D20', portD, 1);
+      this.addPin('D21', portD, 0);
+      for (let i = 0; i < 8; i++) this.addPin(`D${22 + i}`, portA, i);
+      for (let i = 0; i < 8; i++) this.addPin(`D${30 + i}`, portC, 7 - i);
+      this.addPin('D38', portD, 7);
+      this.addPin('D39', portG, 2);
+      this.addPin('D40', portG, 1);
+      this.addPin('D41', portG, 0);
+      for (let i = 0; i < 8; i++) this.addPin(`D${42 + i}`, portL, 7 - i);
+      this.addPin('D50', portB, 3);
+      this.addPin('D51', portB, 2);
+      this.addPin('D52', portB, 1);
+      this.addPin('D53', portB, 0);
       for (let i = 0; i < 8; i++) this.addPin(`A${i}`, portF, i, i);
       for (let i = 0; i < 8; i++) this.addPin(`A${8 + i}`, portK, i, i + 8);
     } else if (isTiny) {
@@ -570,6 +596,7 @@ export class AvrRuntime implements IMcuRuntime {
 
     const voltages = this.normaliseVoltages(externalPinVoltages);
     this.updateInputs(voltages);
+    this.drainSerialRx();
 
     const cyclesTarget = Math.min(400_000, Math.max(32, Math.round((dt * this.specs.clockHz) / 1e9)));
     const start = nowMs();
@@ -578,9 +605,11 @@ export class AvrRuntime implements IMcuRuntime {
       avrInstruction(this.cpu);
       this.cpu.tick();
       executed++;
+      if ((executed & 0x3f) === 0 && this.serialRx.length > 0) this.drainSerialRx();
       if ((executed & 0x3ff) === 0 && nowMs() - start > 8) break;
     }
 
+    this.drainSerialRx();
     this.flushSerial();
 
     // instructions/sec estimate (real measured, smoothed)
@@ -724,6 +753,11 @@ export class AvrRuntime implements IMcuRuntime {
 
   pushSerialRx(text: string): void {
     for (let i = 0; i < text.length; i++) this.serialRx.push(text.charCodeAt(i) & 0xff);
+    this.drainSerialRx();
+  }
+
+  private drainSerialRx(): void {
+    if (!this.usart || this.serialRx.length === 0) return;
     // AVR USART pulls bytes from the FIFO as the CPU reads RXC.
     while (this.serialRx.length) {
       const byte = this.serialRx[0];
@@ -769,8 +803,12 @@ class BusTwiHandler implements TWIEventHandler {
     const hooks = this.getHooks();
     let ack = false;
     if (hooks) {
-      if (write) ack = hooks.i2cBeginTransmission(this.addr);
-      else this.rx = hooks.i2cRequestFrom(this.addr, 32) ?? [];
+      if (write) {
+        ack = hooks.i2cBeginTransmission(this.addr);
+      } else {
+        this.rx = hooks.i2cRequestFrom(this.addr, 32) ?? [];
+        ack = this.rx.length > 0;
+      }
     }
     this.twi.completeConnect(ack);
   }

@@ -26,6 +26,7 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onApplyRef = useRef<() => void>(() => {});
+  const suppressDirtyRef = useRef(false);
 
   const generated = JSON.stringify(toWokwiDiagramJson(parts, wires), null, 2);
   const [draft, setDraft] = useState(generated);
@@ -68,8 +69,11 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
           ]),
           EditorView.updateListener.of((upd) => {
             if (upd.docChanged) {
-              setDirty(true);
-              setDraft(upd.state.doc.toString());
+              const nextDoc = upd.state.doc.toString();
+              setDraft(nextDoc);
+              if (!suppressDirtyRef.current) {
+                setDirty(true);
+              }
             }
           }),
         ],
@@ -89,7 +93,12 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
     if (!view || dirty) return;
     const cur = view.state.doc.toString();
     if (cur !== generated) {
-      view.dispatch({ changes: { from: 0, to: cur.length, insert: generated } });
+      suppressDirtyRef.current = true;
+      try {
+        view.dispatch({ changes: { from: 0, to: cur.length, insert: generated } });
+      } finally {
+        suppressDirtyRef.current = false;
+      }
     }
   }, [generated, dirty]);
 
@@ -112,7 +121,12 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
     const view = viewRef.current;
     if (view) {
       const cur = view.state.doc.toString();
-      view.dispatch({ changes: { from: 0, to: cur.length, insert: generated } });
+      suppressDirtyRef.current = true;
+      try {
+        view.dispatch({ changes: { from: 0, to: cur.length, insert: generated } });
+      } finally {
+        suppressDirtyRef.current = false;
+      }
     }
   };
 
@@ -135,7 +149,12 @@ export const DiagramJsonPanel: React.FC<DiagramJsonPanelProps> = ({
       setDirty(formatted !== generated);
       const view = viewRef.current;
       if (view) {
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: formatted } });
+        suppressDirtyRef.current = true;
+        try {
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: formatted } });
+        } finally {
+          suppressDirtyRef.current = false;
+        }
       }
     } catch (err: any) {
       setErrorMsg(err?.message ?? 'Invalid JSON');

@@ -112,10 +112,18 @@ export function readDht22(temperatureC: number, humidity: number): DhtReading {
   };
 }
 
-/** 40-bit DHT wire frame (humidity 16, temperature 16, checksum 8). */
-export function dhtFrameBytes(temperatureC: number, humidity: number): number[] {
-  const hRaw = clampInt(humidity * 10, 0, 0xffff);
-  const tRaw = clampInt(temperatureC * 10, -0x8000, 0x7fff) & 0xffff;
+/** 40-bit DHT wire frame (humidity 16, temperature 16, checksum 8).
+ *  Per Aosong AM2302/DHT22 datasheet: negative temperature uses bit 15 sign-magnitude. */
+export function dhtFrameBytes(temperatureC: number, humidity: number, kind: 'dht11' | 'dht22' = 'dht22'): number[] {
+  if (kind === 'dht11') {
+    const hInt = clampInt(Math.round(humidity), 0, 100);
+    const tInt = clampInt(Math.round(temperatureC), 0, 50);
+    const bytes = [hInt & 0xff, 0, tInt & 0xff, 0];
+    return [...bytes, (bytes[0] + bytes[1] + bytes[2] + bytes[3]) & 0xff];
+  }
+  const hRaw = clampInt(Math.round(humidity * 10), 0, 1000);
+  const absT = clampInt(Math.round(Math.abs(temperatureC) * 10), 0, 0x7fff);
+  const tRaw = temperatureC < 0 ? (0x8000 | absT) : absT;
   const bytes = [(hRaw >> 8) & 0xff, hRaw & 0xff, (tRaw >> 8) & 0xff, tRaw & 0xff];
   const checksum = (bytes[0] + bytes[1] + bytes[2] + bytes[3]) & 0xff;
   return [...bytes, checksum];
@@ -457,16 +465,18 @@ export function analogReading(
 
   if (t.includes('mq2')) {
     const ppm = numericAttr(attrs, 'ppm', 200);
-    return { voltage: mqVoltage(ppm, vcc, 10, 10, 0.7), extra: { ppm } };
+    const threshold = numericAttr(attrs, 'threshold', 1000);
+    return { voltage: mqVoltage(ppm, vcc, 10, 10, 0.7), digital: ppm >= threshold ? 0 : 1, extra: { ppm, threshold } };
   }
   if (t.includes('mq135')) {
     const ppm = numericAttr(attrs, 'ppm', 400);
-    return { voltage: mqVoltage(ppm, vcc, 10, 20, 0.6), extra: { ppm } };
+    const threshold = numericAttr(attrs, 'threshold', 1000);
+    return { voltage: mqVoltage(ppm, vcc, 10, 20, 0.6), digital: ppm >= threshold ? 0 : 1, extra: { ppm, threshold } };
   }
   if (t.includes('soil')) {
     const moisture = clamp(numericAttr(attrs, 'moisture', 40), 0, 100);
     // capacitive probe: dry ~3.0 V, wet ~1.2 V
-    return { voltage: clamp(3.0 - 1.8 * (moisture / 100), 0, vcc), extra: { moisture } };
+    return { voltage: clamp(3.0 - 1.8 * (moisture / 100), 0, vcc), digital: moisture < 30 ? 1 : 0, extra: { moisture } };
   }
   if (t.includes('water-level')) {
     const levelPct = clamp(numericAttr(attrs, 'levelPct', 35), 0, 100);
@@ -475,24 +485,53 @@ export function analogReading(
     return { voltage, digital: levelPct >= 50 ? 1 : 0, extra: { levelPct } };
   }
   if (t.includes('rain')) {
-    const wetness = clamp(numericAttr(attrs, 'wetness', 30), 0, 100);
-    return { voltage: clamp(vcc - (wetness / 100) * (vcc - 0.4), 0, vcc), extra: { wetness } };
+    const wetness = clamp(
+      attrs.level !== undefined ? numericAttr(attrs, 'level', 0) : numericAttr(attrs, 'wetness', 30),
+      0,
+      100,
+    );
+    return {
+      voltage: clamp(vcc - (wetness / 100) * (vcc - 0.4), 0, vcc),
+      digital: wetness >= 50 ? 0 : 1,
+      extra: { wetness, level: wetness },
+    };
   }
   if (t.includes('ky037') || t.includes('sound')) {
-    const level = clamp(numericAttr(attrs, 'level', 30), 0, 100);
+    const clap = boolAttr(attrs, 'clap', false);
+    const db = attrs.db !== undefined ? clamp(numericAttr(attrs, 'db', 40), 0, 120) : undefined;
+    const level = clap
+      ? 100
+      : db !== undefined
+        ? clamp((db / 120) * 100, 0, 100)
+        : clamp(numericAttr(attrs, 'level', 30), 0, 100);
     const rms = (level / 100) * (vcc / 2);
-    return { voltage: clamp(vcc / 2 + rms, 0, vcc), extra: { level } };
+    return {
+      voltage: clamp(vcc / 2 + rms, 0, vcc),
+      digital: clap || level >= 62 ? 1 : 0,
+      extra: { level, db: db ?? Math.round((level / 100) * 120) },
+    };
   }
   if (t.includes('joystick')) {
-    const x = clamp(numericAttr(attrs, 'x', 0), -1, 1);
-    const y = clamp(numericAttr(attrs, 'y', 0), -1, 1);
+    const rawX = numericAttr(attrs, 'x', 0);
+    const rawY = numericAttr(attrs, 'y', 0);
+    const usesAdcScale = rawX > 1.001 || rawY > 1.001;
+    const normAxis = (v: number) =>
+      usesAdcScale ? clamp((v - 511.5) / 511.5, -1, 1) : clamp(v, -1, 1);
+    const x = normAxis(rawX);
+    const y = normAxis(rawY);
+    const pressed = boolAttr(attrs, 'pressed', false);
     return {
       voltage: clamp(vcc / 2 + x * (vcc / 2), 0, vcc),
+      digital: pressed ? 0 : 1,
       extra: { x, y, vy: clamp(vcc / 2 + y * (vcc / 2), 0, vcc) },
     };
   }
   if (t.includes('flame')) {
-    const flame = clamp(numericAttr(attrs, 'flame', 20), 0, 100);
+    const rawFlame = attrs.flame;
+    const flame =
+      typeof rawFlame === 'boolean'
+        ? (rawFlame ? 100 : 0)
+        : clamp(numericAttr(attrs, 'flame', 0), 0, 100);
     return {
       voltage: clamp(4.5 - (flame / 100) * 4.0, 0, vcc),
       digital: flame > 50 ? 0 : 1,
@@ -500,7 +539,10 @@ export function analogReading(
     };
   }
   if (t.includes('hall') || t.includes('a3144')) {
-    const magnet = boolAttr(attrs, 'magnet', false);
+    const magnet =
+      attrs.magnetic !== undefined
+        ? boolAttr(attrs, 'magnetic', false)
+        : boolAttr(attrs, 'magnet', false);
     return { voltage: magnet ? 0.1 : 4.9, digital: magnet ? 0 : 1 };
   }
   if (t.includes('sw420') || t.includes('vibration')) {
@@ -524,11 +566,14 @@ export function analogReading(
     };
   }
   if (t.includes('ntc') || t.includes('thermistor')) {
-    const temp = numericAttr(attrs, 'temperature', ambientTempC);
+    const temp =
+      attrs.tempC !== undefined
+        ? numericAttr(attrs, 'tempC', ambientTempC)
+        : numericAttr(attrs, 'temperature', ambientTempC);
     const rNtc = thermistorResistance(temp);
     return {
       voltage: dividerVoltage(10000, rNtc, vcc),
-      extra: { temperature: temp, resistance: rNtc },
+      extra: { temperature: temp, tempC: temp, resistance: rNtc },
     };
   }
   if (t.includes('potentiometer') || t.includes('pot')) {
@@ -663,7 +708,8 @@ export class SensorBank {
     switch (kind) {
       case 'hcsr04': {
         const distanceCm = clamp(numericAttr(attrs, 'distanceCm', 50), 2, 400);
-        const echoUs = hcsr04EchoUs(distanceCm, ambient);
+        const localTemp = attrs.tempC !== undefined ? numericAttr(attrs, 'tempC', ambient) : ambient;
+        const echoUs = hcsr04EchoUs(distanceCm, localTemp);
         return {
           ...base,
           distanceCm,
@@ -737,9 +783,11 @@ export class SensorBank {
         };
       }
       case 'rotary-encoder': {
-        const step = Number.isFinite(Number(attrs.steps))
-          ? Math.trunc(Number(attrs.steps))
-          : (this.encoders.get(part.id) ?? 0);
+        const step = Number.isFinite(Number(attrs.position))
+          ? Math.trunc(Number(attrs.position))
+          : Number.isFinite(Number(attrs.steps))
+            ? Math.trunc(Number(attrs.steps))
+            : (this.encoders.get(part.id) ?? 0);
         const q = quadraturePhase(step);
         return {
           ...base,
@@ -751,8 +799,12 @@ export class SensorBank {
       case 'keypad-4x4': {
         const keypad = this.keypads.get(part.id);
         const attrKey = stringAttr(attrs, 'key', '').trim();
-        if (keypad && attrKey.length > 0 && keypad.key !== attrKey[0]) {
-          keypad.press(attrKey[0]);
+        if (keypad) {
+          if (attrKey.length > 0 && keypad.key !== attrKey[0]) {
+            keypad.press(attrKey[0]);
+          } else if (attrKey.length === 0 && attrs.key !== undefined && keypad.key !== null) {
+            keypad.release();
+          }
         }
         const key = keypad?.key ?? (attrKey ? attrKey[0] : null);
         return {
@@ -785,13 +837,14 @@ export class SensorBank {
         const analog = analogReading(part.type, attrs, ambient, this.env.ioVoltage);
         if (!analog) return base;
 
-        // PIR hold timer
+        // PIR hold timer (honors catalog holdMs slider, default 5000 ms)
         let digital = analog.digital;
         const t = part.type.toLowerCase();
         if (t.includes('pir') || t.includes('hcsr501')) {
-          if (analog.digital === 1) this.pirHold.set(part.id, nowNs + 2.5e9);
+          const holdNs = Math.max(0, numericAttr(attrs, 'holdMs', 5000)) * 1e6;
+          if (analog.digital === 1) this.pirHold.set(part.id, nowNs + holdNs);
           const holdUntil = this.pirHold.get(part.id) ?? 0;
-          digital = nowNs < holdUntil ? 1 : 0;
+          digital = analog.digital === 1 || nowNs < holdUntil ? 1 : 0;
         }
 
         return {

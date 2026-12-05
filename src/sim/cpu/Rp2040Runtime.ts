@@ -175,8 +175,12 @@ export class Rp2040Runtime implements IMcuRuntime {
         state.writing = mode === I2CMode.Write;
         let ack = false;
         if (this.hooks) {
-          if (state.writing) ack = this.hooks.i2cBeginTransmission(state.addr);
-          else state.rx = this.hooks.i2cRequestFrom(state.addr, 32) ?? [];
+          if (state.writing) {
+            ack = this.hooks.i2cBeginTransmission(state.addr);
+          } else {
+            state.rx = this.hooks.i2cRequestFrom(state.addr, 32) ?? [];
+            ack = state.rx.length > 0;
+          }
         }
         bus.completeConnect(ack);
       };
@@ -329,23 +333,28 @@ export class Rp2040Runtime implements IMcuRuntime {
       let freq = 0;
       let isPwm = false;
       if (pin.functionSelect === 4) {
-        const slice = i % 8;
+        const slice = (i >> 1) & 7;
+        const isChannelB = (i & 1) === 1;
         const channel = this.rp2040.pwm.channels[slice];
-        if (channel && channel.csr & 1) {
+        if (channel && (channel.csr & 1)) {
           const top = Math.max(1, channel.top || 0xffff);
-          duty = Math.min(1, Math.max(0, (channel.cc & 0xffff) / top));
-          const div = channel.div || 1;
-          freq = this.rp2040.clkSys / (div * (top + 1));
+          const compare = isChannelB ? (channel.cc >>> 16) & 0xffff : channel.cc & 0xffff;
+          duty = Math.min(1, Math.max(0, compare / (top + 1)));
+          const intDiv = (channel.div >> 4) & 0xff;
+          const fracDiv = channel.div & 0xf;
+          const prescaler = (intDiv || 256) + fracDiv / 16;
+          freq = this.rp2040.clkSys / (prescaler * (top + 1));
           isPwm = true;
         }
       }
+      const driven = isPwm || isOutput;
       const mode: PinElectricalState['mode'] = isPwm ? 'PWM' : isOutput ? 'OUTPUT' : 'INPUT';
       out.set(`GP${i}`, {
         mode,
-        voltage: isOutput ? this.specs.ioVoltage * duty : 0,
+        voltage: driven ? this.specs.ioVoltage * duty : 0,
         pwmDuty: duty,
         pwmFreqHz: freq,
-        digitalOut: isOutput,
+        digitalOut: driven,
       });
     }
     return out;

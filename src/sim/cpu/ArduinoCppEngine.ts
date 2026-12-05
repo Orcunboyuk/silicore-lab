@@ -1804,6 +1804,15 @@ export class ArduinoCppEngine implements IMcuRuntime {
       if (gyPtr && gyPtr.set) gyPtr.set(gy);
       if (gzPtr && gzPtr.set) gzPtr.set(gz);
     };
+    MPU6050.prototype.getTemperature = function() {
+      const h = self.hooks; if (!h) return 0;
+      h.i2cBeginTransmission(this.addr);
+      h.i2cWriteByte(this.addr, 0x41);
+      h.i2cEndTransmission(this.addr);
+      const data = h.i2cRequestFrom(this.addr, 2);
+      const raw = ((data[0] ?? 0) << 8) | (data[1] ?? 0);
+      return (raw & 0x8000) ? raw - 0x10000 : raw;
+    };
     g['MPU6050'] = MPU6050;
 
     // Adafruit_BME280
@@ -1836,6 +1845,11 @@ export class ArduinoCppEngine implements IMcuRuntime {
       const data = this._readBytes();
       const adcH = ((data[6] ?? 0) << 8) | (data[7] ?? 0);
       return (adcH / 65535) * 100;
+    };
+    Adafruit_BME280.prototype.readAltitude = function(seaLevelHpa?: any) {
+      const p0 = Number(seaLevelHpa ?? 1013.25) || 1013.25;
+      const pHpa = this.readPressure() / 100;
+      return 44330 * (1 - Math.pow(Math.max(0.01, pHpa / p0), 0.1903));
     };
     g['Adafruit_BME280'] = Adafruit_BME280;
     g['Adafruit_BMP280'] = Adafruit_BME280;

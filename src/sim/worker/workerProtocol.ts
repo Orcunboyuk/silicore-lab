@@ -43,6 +43,7 @@ export interface SerializedSnapshot {
   totalPowerMw: number;
   totalCurrentMa: number;
   compileDiagnostics: CompileDiagnostic[];
+  sdFiles?: SimStateSnapshot['sdFiles'];
 }
 
 export type WorkerCommand =
@@ -72,6 +73,7 @@ export type WorkerCommand =
       parts: PlacedComponent[];
       wires: WireConnection[];
       files: ProjectFile[];
+      filesByMcu?: Record<string, ProjectFile[]>;
       scenario: AutoGraderScenario;
     };
 
@@ -79,6 +81,7 @@ export type WorkerEvent =
   | { type: 'snapshot'; payload: SerializedSnapshot }
   | { type: 'compiled'; diagnostics: CompileDiagnostic[] }
   | { type: 'graderResult'; requestId: string; result: AutoGraderResult }
+  | { type: 'graderError'; requestId: string; message: string }
   | { type: 'error'; message: string };
 
 export function serializeSnapshot(snap: SimStateSnapshot): SerializedSnapshot {
@@ -113,6 +116,7 @@ export function serializeSnapshot(snap: SimStateSnapshot): SerializedSnapshot {
     totalPowerMw: snap.totalPowerMw,
     totalCurrentMa: snap.totalCurrentMa,
     compileDiagnostics: snap.compileDiagnostics,
+    sdFiles: snap.sdFiles,
   };
 }
 
@@ -145,5 +149,6 @@ export function deserializeSnapshot(raw: SerializedSnapshot): SimStateSnapshot {
     totalPowerMw: raw.totalPowerMw,
     totalCurrentMa: raw.totalCurrentMa,
     compileDiagnostics: raw.compileDiagnostics,
+    sdFiles: raw.sdFiles ?? [],
   };
 }
