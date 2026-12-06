@@ -201,4 +201,70 @@ describe('Wave 30 — Per-MCU Power/Run Controls, Multi-MCU Isolation, Bus Pin L
     expect(regs.NEO_GRB).toBeUndefined();
     expect(regs.counter).toBeGreaterThanOrEqual(7);
   });
+
+  it('matches authentic physical pinouts with zero duplicate pin coordinates across all 16 MCU boards', () => {
+    const mcus = Object.values(CATALOG_MAP).filter((d) => d.category === 'mcu');
+    expect(mcus.length).toBeGreaterThanOrEqual(16);
+
+    for (const mcu of mcus) {
+      const coords = new Set<string>();
+      for (const p of mcu.pins) {
+        const key = `${p.x},${p.y}`;
+        expect(coords.has(key), `Duplicate pin coordinate ${key} on ${mcu.type} (${p.id})`).toBe(false);
+        coords.add(key);
+        expect(p.x).toBeGreaterThanOrEqual(0);
+        expect(p.x).toBeLessThanOrEqual(mcu.width);
+        expect(p.y).toBeGreaterThanOrEqual(0);
+        expect(p.y).toBeLessThanOrEqual(mcu.height);
+      }
+    }
+
+    // Arduino Uno R3: SCL/SDA top-left, D0 top-right; IOREF..VIN bottom-left, A0..A5 bottom-right
+    const uno = CATALOG_MAP['arduino-uno'];
+    expect(uno.pins.find((p) => p.id === 'SCL')!.y).toBe(0);
+    expect(uno.pins.find((p) => p.id === 'D13')!.x).toBeLessThan(uno.pins.find((p) => p.id === 'D0')!.x);
+    expect(uno.pins.find((p) => p.id === '5V')!.x).toBeLessThan(uno.pins.find((p) => p.id === 'A0')!.x);
+
+    // Arduino Nano V3: 2x15 header (D12..D1 top, D13..VIN bottom)
+    const nano = CATALOG_MAP['arduino-nano'];
+    expect(nano.pins.length).toBe(30);
+    expect(nano.pins.find((p) => p.id === 'D12')!.y).toBe(0);
+    expect(nano.pins.find((p) => p.id === 'D13')!.y).toBe(nano.height);
+
+    // ATtiny85 DIP-8: right column top-to-bottom is VCC (8), PB2 (7), PB1 (6), PB0 (5)
+    const tiny = CATALOG_MAP['attiny85'];
+    expect(tiny.pins.find((p) => p.id === 'VCC')!.y).toBeLessThan(tiny.pins.find((p) => p.id === 'PB2')!.y);
+    expect(tiny.pins.find((p) => p.id === 'PB2')!.y).toBeLessThan(tiny.pins.find((p) => p.id === 'PB1')!.y);
+    expect(tiny.pins.find((p) => p.id === 'PB1')!.y).toBeLessThan(tiny.pins.find((p) => p.id === 'PB0')!.y);
+
+    // ESP32-DevKitC V4: authentic 38 pins (19 left + 19 right), no non-existent GPIO20/24/28..31
+    const esp32 = CATALOG_MAP['esp32-devkit'];
+    expect(esp32.pins.length).toBe(38);
+    expect(esp32.pins.some((p) => p.id === 'GPIO20')).toBe(false);
+    expect(esp32.pins.find((p) => p.id === '3V3')!.x).toBe(0);
+    expect(esp32.pins.find((p) => p.id === 'GPIO23')!.x).toBe(esp32.width);
+
+    // ESP32-S3 (44 pins), ESP32-C3 SuperMini (16 pins), NodeMCU v3 (30 pins)
+    expect(CATALOG_MAP['esp32-s3'].pins.length).toBe(44);
+    expect(CATALOG_MAP['esp32-c3'].pins.length).toBe(16);
+    expect(CATALOG_MAP['esp8266-nodemcu'].pins.length).toBe(30);
+
+    // Raspberry Pi Pico & Pico W: authentic 40-pin DIP (20 left + 20 right), VBUS top-right
+    for (const id of ['rpi-pico', 'rpi-pico-w']) {
+      const pico = CATALOG_MAP[id];
+      expect(pico.pins.length).toBe(40);
+      expect(pico.pins.find((p) => p.id === 'GP0')!.x).toBe(0);
+      expect(pico.pins.find((p) => p.id === 'VBUS')!.x).toBe(pico.width);
+      expect(pico.pins.find((p) => p.id === 'VBUS')!.y).toBe(35);
+    }
+
+    // STM32 Blue Pill & Black Pill: authentic 40-pin layout (20 left + 20 right)
+    expect(CATALOG_MAP['stm32-bluepill'].pins.length).toBe(40);
+    expect(CATALOG_MAP['stm32-blackpill'].pins.length).toBe(40);
+    expect(CATALOG_MAP['stm32-bluepill'].pins.find((p) => p.id === 'PC13')!.x).toBe(0);
+    expect(CATALOG_MAP['stm32-bluepill'].pins.find((p) => p.id === 'PB6')!.x).toBe(CATALOG_MAP['stm32-bluepill'].width);
+
+    // Teensy 4.1: authentic 2x24 PJRC layout
+    expect(CATALOG_MAP['teensy-41'].pins.length).toBe(48);
+  });
 });

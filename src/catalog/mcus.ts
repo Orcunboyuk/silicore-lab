@@ -42,6 +42,11 @@ function row(specs: PinSpec[], y: number, width: number, spacing = 40): Pin[] {
   return specs.map((spec, i) => pin(spec, start + i * spacing, y));
 }
 
+/** Lay pins along a horizontal edge starting at an exact x coordinate. */
+function rowAt(specs: PinSpec[], startX: number, y: number, spacing = 28): Pin[] {
+  return specs.map((spec, i) => pin(spec, startX + i * spacing, y));
+}
+
 /** Lay pins down a vertical edge, starting at `startY` with a fixed pitch. */
 function column(specs: PinSpec[], x: number, startY = 30, spacing = 30): Pin[] {
   return specs.map((spec, i) => pin(spec, x, startY + i * spacing));
@@ -50,7 +55,12 @@ function column(specs: PinSpec[], x: number, startY = 30, spacing = 30): Pin[] {
 const gpio = (id: string, extra: Partial<PinSpec> = {}): PinSpec => ({ id, type: 'gpio', ...extra });
 const power = (id: string, name?: string): PinSpec => ({ id, name, type: 'power' });
 const gnd = (id: string, name = 'GND'): PinSpec => ({ id, name, type: 'gnd' });
-const analog = (id: string, ch: number): PinSpec => ({ id, type: 'analog', adcChannel: ch });
+const analog = (id: string, ch: number, extra: Partial<PinSpec> = {}): PinSpec => ({
+  id,
+  type: 'analog',
+  adcChannel: ch,
+  ...extra,
+});
 
 function numericAliases(from: number, to: number, prefix: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -78,7 +88,9 @@ function arduinoUnoAliases(): Record<string, string> {
     'GND': 'GND1',
     'GND.1': 'GND1',
     'GND.2': 'GND2',
+    'GND.3': 'GND3',
     '3.3V': '3V3',
+    'RST': 'RESET',
     'SS': 'D10',
     'MOSI': 'D11',
     'MISO': 'D12',
@@ -137,7 +149,7 @@ const mkMcu = (
 
 export const MCUS: ComponentDefinition[] = [
   /* ------------------------------------------------------------------ */
-  /* 1. Arduino Uno R3                                                   */
+  /* 1. Arduino Uno R3 (68.6 × 53.3 mm -> 600 × 430, authentic R3 order) */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'arduino-uno',
@@ -168,57 +180,75 @@ export const MCUS: ComponentDefinition[] = [
       pinAliases: arduinoUnoAliases(),
     },
     600,
-    300,
+    430,
     [
-      ...row(
+      // Official Uno R3 Top Header (left to right from USB-B): SCL, SDA, AREF, GND, 13..8 | gap | 7..0
+      ...rowAt(
         [
-          { ...gpio('D0', { uartBus: 0 }), name: 'D0/RX' },
-          { ...gpio('D1', { uartBus: 0 }), name: 'D1/TX' },
-          gpio('D2'),
-          gpio('D3', { pwmCapable: true }),
-          gpio('D4'),
-          gpio('D5', { pwmCapable: true }),
-          gpio('D6', { pwmCapable: true }),
-          gpio('D7'),
-          gpio('D8'),
-          gpio('D9', { pwmCapable: true }),
-          gpio('D10', { pwmCapable: true, spiBus: 0 }),
-          gpio('D11', { pwmCapable: true, spiBus: 0 }),
-          gpio('D12', { spiBus: 0 }),
-          gpio('D13', { spiBus: 0 }),
+          { id: 'SCL', name: 'SCL', type: 'i2c_scl', i2cBus: 0 },
+          { id: 'SDA', name: 'SDA', type: 'i2c_sda', i2cBus: 0 },
+          analog('AREF', 0, { name: 'AREF' }),
+          gnd('GND1', 'GND'),
+          gpio('D13', { name: '13', spiBus: 0 }),
+          gpio('D12', { name: '12', spiBus: 0 }),
+          gpio('D11', { name: '~11', pwmCapable: true, spiBus: 0 }),
+          gpio('D10', { name: '~10', pwmCapable: true, spiBus: 0 }),
+          gpio('D9', { name: '~9', pwmCapable: true }),
+          gpio('D8', { name: '8' }),
         ],
+        70,
         0,
-        600,
-        40
+        28
       ),
-      ...row(
+      ...rowAt(
+        [
+          gpio('D7', { name: '7' }),
+          gpio('D6', { name: '~6', pwmCapable: true }),
+          gpio('D5', { name: '~5', pwmCapable: true }),
+          gpio('D4', { name: '4' }),
+          gpio('D3', { name: '~3', pwmCapable: true }),
+          gpio('D2', { name: '2' }),
+          gpio('D1', { name: '1', uartBus: 0 }),
+          gpio('D0', { name: '0', uartBus: 0 }),
+        ],
+        366,
+        0,
+        28
+      ),
+      // Official Uno R3 Bottom Header (left to right from DC Jack): IOREF, RST, 3.3V, 5V, GND, GND, VIN | gap | A0..A5
+      ...rowAt(
+        [
+          power('IOREF', 'IOREF'),
+          gpio('RESET', { name: 'RST' }),
+          power('3V3', '3.3V'),
+          power('5V', '5V'),
+          gnd('GND2', 'GND'),
+          gnd('GND3', 'GND'),
+          power('VIN', 'VIN'),
+        ],
+        130,
+        430,
+        30
+      ),
+      ...rowAt(
         [
           analog('A0', 0),
           analog('A1', 1),
           analog('A2', 2),
           analog('A3', 3),
-          analog('A4', 4),
-          analog('A5', 5),
-          power('5V'),
-          power('3V3', '3.3V'),
-          power('VIN'),
-          gnd('GND1'),
-          gnd('GND2'),
-          gpio('RESET'),
-          analog('AREF', 0),
-          { id: 'SDA', type: 'i2c_sda', i2cBus: 0 },
-          { id: 'SCL', type: 'i2c_scl', i2cBus: 0 },
+          analog('A4', 4, { name: 'A4', i2cBus: 0, aliases: ['SDA'] }),
+          analog('A5', 5, { name: 'A5', i2cBus: 0, aliases: ['SCL'] }),
         ],
-        300,
-        600,
-        40
+        370,
+        430,
+        30
       ),
     ],
     ['arduino', 'avr', 'atmega328p']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 2. Arduino Nano V3                                                  */
+  /* 2. Arduino Nano V3 (45 × 18 mm -> 560 × 220, authentic 2×15 order)  */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'arduino-nano',
@@ -272,6 +302,8 @@ export const MCUS: ComponentDefinition[] = [
         'SCK': 'D13',
         'RX': 'D0',
         'TX': 'D1',
+        'RST': 'RST1',
+        'RESET': 'RST1',
         'GND': 'GND1',
         'GND.1': 'GND1',
         'GND.2': 'GND2',
@@ -280,55 +312,60 @@ export const MCUS: ComponentDefinition[] = [
       },
     },
     560,
-    240,
+    220,
     [
-      ...row(
+      // Official Arduino Nano V3 Top Row (left to right from Mini-USB): D12..D2, GND, RST, RX0, TX1
+      ...rowAt(
         [
-          { ...gpio('D0', { uartBus: 0 }), name: 'D0/RX' },
-          { ...gpio('D1', { uartBus: 0 }), name: 'D1/TX' },
-          gpio('D2'),
-          gpio('D3', { pwmCapable: true }),
-          gpio('D4'),
-          gpio('D5', { pwmCapable: true }),
-          gpio('D6', { pwmCapable: true }),
-          gpio('D7'),
-          gpio('D8'),
-          gpio('D9', { pwmCapable: true }),
-          gpio('D10', { pwmCapable: true, spiBus: 0 }),
-          gpio('D11', { pwmCapable: true, spiBus: 0 }),
-          gpio('D12', { spiBus: 0 }),
-          gpio('D13', { spiBus: 0 }),
+          gpio('D12', { name: 'D12', spiBus: 0 }),
+          gpio('D11', { name: '~D11', pwmCapable: true, spiBus: 0 }),
+          gpio('D10', { name: '~D10', pwmCapable: true, spiBus: 0 }),
+          gpio('D9', { name: '~D9', pwmCapable: true }),
+          gpio('D8', { name: 'D8' }),
+          gpio('D7', { name: 'D7' }),
+          gpio('D6', { name: '~D6', pwmCapable: true }),
+          gpio('D5', { name: '~D5', pwmCapable: true }),
+          gpio('D4', { name: 'D4' }),
+          gpio('D3', { name: '~D3', pwmCapable: true }),
+          gpio('D2', { name: 'D2' }),
+          gnd('GND1', 'GND'),
+          gpio('RST1', { name: 'RST' }),
+          gpio('D0', { name: 'D0', uartBus: 0 }),
+          gpio('D1', { name: 'D1', uartBus: 0 }),
         ],
+        60,
         0,
-        560,
-        40
+        30
       ),
-      ...row(
+      // Official Arduino Nano V3 Bottom Row (left to right from Mini-USB): D13, 3V3, REF, A0..A7, 5V, RST, GND, VIN
+      ...rowAt(
         [
+          gpio('D13', { name: 'D13', spiBus: 0 }),
+          power('3V3', '3.3V'),
+          analog('AREF', 0, { name: 'REF' }),
           analog('A0', 0),
           analog('A1', 1),
           analog('A2', 2),
           analog('A3', 3),
-          analog('A4', 4),
-          analog('A5', 5),
+          analog('A4', 4, { i2cBus: 0 }),
+          analog('A5', 5, { i2cBus: 0 }),
           analog('A6', 6),
           analog('A7', 7),
-          power('5V'),
-          power('3V3', '3.3V'),
-          power('VIN'),
-          gnd('GND1'),
-          gnd('GND2'),
+          power('5V', '5V'),
+          gpio('RST2', { name: 'RST' }),
+          gnd('GND2', 'GND'),
+          power('VIN', 'VIN'),
         ],
-        240,
-        560,
-        40
+        60,
+        220,
+        30
       ),
     ],
     ['arduino', 'avr', 'atmega328p']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 3. Arduino Mega 2560                                                */
+  /* 3. Arduino Mega 2560 R3 (101.5 × 53.3 mm -> 820 × 400, dual right)  */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'arduino-mega',
@@ -383,6 +420,7 @@ export const MCUS: ComponentDefinition[] = [
         'SCK': 'D52',
         'RX': 'D0',
         'TX': 'D1',
+        'RST': 'RESET',
         'GND': 'GND1',
         'GND.1': 'GND1',
         'GND.2': 'GND2',
@@ -395,53 +433,120 @@ export const MCUS: ComponentDefinition[] = [
     820,
     400,
     [
-      ...row(
-        Array.from({ length: 27 }, (_, i) => {
-          const n = i;
-          return gpio(`D${n}`, {
-            pwmCapable: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 44, 45, 46].includes(n),
-            spiBus: [50, 51, 52, 53].includes(n) ? 0 : undefined,
-            uartBus: [0, 1, 2, 3].includes(n) ? 0 : undefined,
-          });
-        }),
+      // Official Mega 2560 R3 Top Header (left to right): SCL, SDA, AREF, GND, 13..8 | 7..0 | 14..21
+      ...rowAt(
+        [
+          { id: 'SCL', name: 'SCL', type: 'i2c_scl', i2cBus: 0 },
+          { id: 'SDA', name: 'SDA', type: 'i2c_sda', i2cBus: 0 },
+          analog('AREF', 0, { name: 'AREF' }),
+          gnd('GND1', 'GND'),
+          gpio('D13', { name: '13', pwmCapable: true }),
+          gpio('D12', { name: '12', pwmCapable: true }),
+          gpio('D11', { name: '11', pwmCapable: true }),
+          gpio('D10', { name: '10', pwmCapable: true }),
+          gpio('D9', { name: '9', pwmCapable: true }),
+          gpio('D8', { name: '8', pwmCapable: true }),
+        ],
+        64,
         0,
-        820,
-        30
+        26
       ),
-      ...row(
-        Array.from({ length: 27 }, (_, i) => gpio(`D${i + 27}`)),
+      ...rowAt(
+        [
+          gpio('D7', { name: '7', pwmCapable: true }),
+          gpio('D6', { name: '6', pwmCapable: true }),
+          gpio('D5', { name: '5', pwmCapable: true }),
+          gpio('D4', { name: '4', pwmCapable: true }),
+          gpio('D3', { name: '3', pwmCapable: true }),
+          gpio('D2', { name: '2', pwmCapable: true }),
+          gpio('D1', { name: '1', uartBus: 0 }),
+          gpio('D0', { name: '0', uartBus: 0 }),
+        ],
+        334,
+        0,
+        26
+      ),
+      ...rowAt(
+        [
+          gpio('D14', { name: '14', uartBus: 3 }),
+          gpio('D15', { name: '15', uartBus: 3 }),
+          gpio('D16', { name: '16', uartBus: 2 }),
+          gpio('D17', { name: '17', uartBus: 2 }),
+          gpio('D18', { name: '18', uartBus: 1 }),
+          gpio('D19', { name: '19', uartBus: 1 }),
+          gpio('D20', { name: '20', i2cBus: 0, aliases: ['SDA'] }),
+          gpio('D21', { name: '21', i2cBus: 0, aliases: ['SCL'] }),
+        ],
+        552,
+        0,
+        26
+      ),
+      // Official Mega 2560 R3 Bottom Header (left to right): IOREF, RST, 3.3V, 5V, GND, GND, VIN | A0..A7 | A8..A15
+      ...rowAt(
+        [
+          power('IOREF', 'IOREF'),
+          gpio('RESET', { name: 'RST' }),
+          power('3V3', '3.3V'),
+          power('5V', '5V'),
+          gnd('GND2', 'GND'),
+          gnd('GND3', 'GND'),
+          power('VIN', 'VIN'),
+        ],
+        104,
         400,
-        820,
-        30
+        26
+      ),
+      ...rowAt(
+        Array.from({ length: 8 }, (_, i) => analog(`A${i}`, i)),
+        304,
+        400,
+        26
+      ),
+      ...rowAt(
+        Array.from({ length: 8 }, (_, i) => analog(`A${i + 8}`, i + 8)),
+        526,
+        400,
+        26
+      ),
+      // Official Mega 2560 R3 Right-Side 2×18 Dual-Row Header: 5V / D22..D53 / GND
+      ...column(
+        [
+          power('5V_2', '5V'),
+          ...Array.from({ length: 16 }, (_, i) => {
+            const n = 22 + i * 2;
+            return gpio(`D${n}`, {
+              name: String(n),
+              pwmCapable: [44, 46].includes(n),
+              spiBus: [50, 52].includes(n) ? 0 : undefined,
+            });
+          }),
+        ],
+        776,
+        32,
+        21
       ),
       ...column(
         [
-          power('5V'),
-          power('3V3', '3.3V'),
-          power('VIN'),
-          gnd('GND1'),
-          gnd('GND2'),
-          gnd('GND3'),
-          gnd('GND4'),
-          { id: 'SDA', type: 'i2c_sda', i2cBus: 0 },
-          { id: 'SCL', type: 'i2c_scl', i2cBus: 0 },
+          ...Array.from({ length: 16 }, (_, i) => {
+            const n = 23 + i * 2;
+            return gpio(`D${n}`, {
+              name: String(n),
+              pwmCapable: n === 45,
+              spiBus: [51, 53].includes(n) ? 0 : undefined,
+            });
+          }),
+          gnd('GND4', 'GND'),
         ],
-        0,
-        40,
-        35
-      ),
-      ...column(
-        Array.from({ length: 16 }, (_, i) => analog(`A${i}`, i)),
         820,
-        40,
-        20
+        53,
+        21
       ),
     ],
     ['arduino', 'avr', 'atmega2560', 'mega']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 4. Arduino Pro Mini 3.3V                                            */
+  /* 4. Arduino Pro Mini 3.3V (33 × 18 mm -> 440 × 230, authentic order) */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'arduino-promini',
@@ -489,60 +594,78 @@ export const MCUS: ComponentDefinition[] = [
         'A7': 'A7',
         'SDA': 'A4',
         'SCL': 'A5',
+        'SS': 'D10',
+        'MOSI': 'D11',
+        'MISO': 'D12',
+        'SCK': 'D13',
         'RX': 'D0',
         'TX': 'D1',
+        'GND.1': 'GND',
+        'GND.2': 'GND2',
         'LED_BUILTIN': 'D13',
       },
     },
-    480,
-    240,
+    440,
+    230,
     [
-      ...row(
+      // Official Pro Mini Top Row (left to right from 6-pin FTDI): TX0(D1), RXI(D0), RST, GND, D2..D9
+      ...rowAt(
         [
-          { ...gpio('D0', { uartBus: 0 }), name: 'D0/RX' },
-          { ...gpio('D1', { uartBus: 0 }), name: 'D1/TX' },
-          gpio('D2'),
-          gpio('D3', { pwmCapable: true }),
-          gpio('D4'),
-          gpio('D5', { pwmCapable: true }),
-          gpio('D6', { pwmCapable: true }),
-          gpio('D7'),
-          gpio('D8'),
-          gpio('D9', { pwmCapable: true }),
-          gpio('D10', { pwmCapable: true, spiBus: 0 }),
-          gpio('D11', { pwmCapable: true, spiBus: 0 }),
-          gpio('D12', { spiBus: 0 }),
-          gpio('D13', { spiBus: 0 }),
+          gpio('D1', { name: 'TXO', uartBus: 0 }),
+          gpio('D0', { name: 'RXI', uartBus: 0 }),
+          gpio('RST', { name: 'RST' }),
+          gnd('GND', 'GND'),
+          gpio('D2', { name: '2' }),
+          gpio('D3', { name: '~3', pwmCapable: true }),
+          gpio('D4', { name: '4' }),
+          gpio('D5', { name: '~5', pwmCapable: true }),
+          gpio('D6', { name: '~6', pwmCapable: true }),
+          gpio('D7', { name: '7' }),
+          gpio('D8', { name: '8' }),
+          gpio('D9', { name: '~9', pwmCapable: true }),
         ],
+        70,
         0,
-        480,
         30
       ),
-      ...row(
+      // Official Pro Mini Bottom Row (left to right from FTDI): RAW, GND, RST, VCC, A3..A0, 13..10
+      ...rowAt(
         [
-          analog('A0', 0),
-          analog('A1', 1),
-          analog('A2', 2),
+          power('RAW', 'RAW'),
+          gnd('GND2', 'GND'),
+          gpio('RST2', { name: 'RST' }),
+          power('VCC', 'VCC'),
           analog('A3', 3),
-          analog('A4', 4),
-          analog('A5', 5),
+          analog('A2', 2),
+          analog('A1', 1),
+          analog('A0', 0),
+          gpio('D13', { name: '13', spiBus: 0 }),
+          gpio('D12', { name: '12', spiBus: 0 }),
+          gpio('D11', { name: '~11', pwmCapable: true, spiBus: 0 }),
+          gpio('D10', { name: '~10', pwmCapable: true, spiBus: 0 }),
+        ],
+        70,
+        230,
+        30
+      ),
+      // Pro Mini interior/right auxiliary analog pads A4..A7
+      ...column(
+        [
+          analog('A4', 4, { i2cBus: 0 }),
+          analog('A5', 5, { i2cBus: 0 }),
           analog('A6', 6),
           analog('A7', 7),
-          power('VCC'),
-          gnd('GND'),
-          power('RAW'),
-          gpio('RST'),
         ],
-        240,
-        480,
-        30
+        440,
+        65,
+        32
       ),
     ],
     ['arduino', 'avr', '3v3', 'low-power']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 5. Arduino Leonardo                                                 */
+  /* 5. Arduino Leonardo (68.6 × 53.3 mm -> 600 × 430, authentic R3)     */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'arduino-leonardo',
@@ -592,38 +715,67 @@ export const MCUS: ComponentDefinition[] = [
         'SCK': 'D15',
         'RX': 'D0',
         'TX': 'D1',
+        'RST': 'RESET',
         'GND': 'GND1',
         'GND.1': 'GND1',
         'GND.2': 'GND2',
+        'GND.3': 'GND3',
         '3.3V': '3V3',
         'LED_BUILTIN': 'D13',
       },
     },
     600,
-    300,
+    430,
     [
-      ...row(
+      // Official Leonardo R3 Top Header: SCL, SDA, AREF, GND, 13..8 | gap | 7..0
+      ...rowAt(
         [
-          { ...gpio('D0', { uartBus: 0 }), name: 'D0/RX' },
-          { ...gpio('D1', { uartBus: 0 }), name: 'D1/TX' },
-          gpio('D2', { i2cBus: 0 }),
-          gpio('D3', { pwmCapable: true, i2cBus: 0 }),
-          gpio('D4'),
-          gpio('D5', { pwmCapable: true }),
-          gpio('D6', { pwmCapable: true }),
-          gpio('D7'),
-          gpio('D8'),
-          gpio('D9', { pwmCapable: true }),
-          gpio('D10', { pwmCapable: true }),
-          gpio('D11', { pwmCapable: true }),
-          gpio('D12'),
-          gpio('D13', { pwmCapable: true }),
+          { id: 'SCL', name: 'SCL', type: 'i2c_scl', i2cBus: 0 },
+          { id: 'SDA', name: 'SDA', type: 'i2c_sda', i2cBus: 0 },
+          analog('AREF', 0, { name: 'AREF' }),
+          gnd('GND1', 'GND'),
+          gpio('D13', { name: '~13', pwmCapable: true }),
+          gpio('D12', { name: '12' }),
+          gpio('D11', { name: '~11', pwmCapable: true }),
+          gpio('D10', { name: '~10', pwmCapable: true }),
+          gpio('D9', { name: '~9', pwmCapable: true }),
+          gpio('D8', { name: '8' }),
         ],
+        70,
         0,
-        600,
-        40
+        28
       ),
-      ...row(
+      ...rowAt(
+        [
+          gpio('D7', { name: '7' }),
+          gpio('D6', { name: '~6', pwmCapable: true }),
+          gpio('D5', { name: '~5', pwmCapable: true }),
+          gpio('D4', { name: '4' }),
+          gpio('D3', { name: '~3', pwmCapable: true, i2cBus: 0 }),
+          gpio('D2', { name: '2', i2cBus: 0 }),
+          gpio('D1', { name: '1', uartBus: 0 }),
+          gpio('D0', { name: '0', uartBus: 0 }),
+        ],
+        366,
+        0,
+        28
+      ),
+      // Official Leonardo R3 Bottom Header: IOREF, RST, 3.3V, 5V, GND, GND, VIN | gap | A0..A5
+      ...rowAt(
+        [
+          power('IOREF', 'IOREF'),
+          gpio('RESET', { name: 'RST' }),
+          power('3V3', '3.3V'),
+          power('5V', '5V'),
+          gnd('GND2', 'GND'),
+          gnd('GND3', 'GND'),
+          power('VIN', 'VIN'),
+        ],
+        130,
+        430,
+        30
+      ),
+      ...rowAt(
         [
           analog('A0', 0),
           analog('A1', 1),
@@ -631,36 +783,29 @@ export const MCUS: ComponentDefinition[] = [
           analog('A3', 3),
           analog('A4', 4),
           analog('A5', 5),
-          power('5V'),
-          power('3V3', '3.3V'),
-          power('VIN'),
-          gnd('GND1'),
-          gnd('GND2'),
-          gpio('RESET'),
-          { id: 'SDA', type: 'i2c_sda', i2cBus: 0 },
-          { id: 'SCL', type: 'i2c_scl', i2cBus: 0 },
         ],
-        300,
-        600,
-        40
+        370,
+        430,
+        30
       ),
+      // Right-edge ICSP SPI breakout (D14 MISO, D15 SCK, D16 MOSI, D17 SS)
       ...column(
         [
-          gpio('D14', { name: 'D14/MISO', spiBus: 0 }),
-          gpio('D15', { name: 'D15/SCK', spiBus: 0 }),
-          gpio('D16', { name: 'D16/MOSI', spiBus: 0 }),
-          gpio('D17', { name: 'D17/SS', spiBus: 0 }),
+          gpio('D14', { name: 'D14', spiBus: 0 }),
+          gpio('D15', { name: 'D15', spiBus: 0 }),
+          gpio('D16', { name: 'D16', spiBus: 0 }),
+          gpio('D17', { name: 'D17', spiBus: 0 }),
         ],
         600,
-        60,
-        60
+        150,
+        42
       ),
     ],
     ['arduino', 'avr', 'atmega32u4', 'usb-hid']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 6. ATtiny85 DIP-8                                                   */
+  /* 6. ATtiny85 DIP-8 (authentic DIP-8 pin order: 1-4 left, 8-5 right) */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'attiny85',
@@ -695,6 +840,10 @@ export const MCUS: ComponentDefinition[] = [
         '3': 'PB3',
         '4': 'PB4',
         '5': 'PB5',
+        'A0': 'PB5',
+        'A1': 'PB2',
+        'A2': 'PB4',
+        'A3': 'PB3',
         'PB0': 'PB0',
         'PB1': 'PB1',
         'PB2': 'PB2',
@@ -709,37 +858,39 @@ export const MCUS: ComponentDefinition[] = [
         'LED_BUILTIN': 'PB5',
       },
     },
-    160,
+    180,
     220,
     [
+      // Left side: DIP-8 Pins 1, 2, 3, 4 (top to bottom)
       ...column(
         [
-          gpio('PB5', { pwmCapable: true }),
-          gpio('PB3'),
-          gpio('PB4'),
-          gnd('GND'),
+          gpio('PB5', { name: '1:PB5/RST', adcChannel: 0 }),
+          gpio('PB3', { name: '2:PB3/A3', adcChannel: 3 }),
+          gpio('PB4', { name: '3:PB4/A2', adcChannel: 2, pwmCapable: true }),
+          gnd('GND', '4:GND'),
         ],
         0,
-        30,
-        50
+        40,
+        46
       ),
+      // Right side: DIP-8 Pins 8, 7, 6, 5 (top to bottom — authentic DIP-8!)
       ...column(
         [
-          power('VCC'),
-          gpio('PB0', { pwmCapable: true }),
-          gpio('PB1', { pwmCapable: true }),
-          gpio('PB2', { pwmCapable: true }),
+          power('VCC', '8:VCC'),
+          gpio('PB2', { name: '7:PB2', adcChannel: 1, i2cBus: 0, spiBus: 0 }),
+          gpio('PB1', { name: '6:PB1', pwmCapable: true, spiBus: 0, uartBus: 0 }),
+          gpio('PB0', { name: '5:PB0', pwmCapable: true, i2cBus: 0, spiBus: 0, uartBus: 0 }),
         ],
-        160,
-        30,
-        50
+        180,
+        40,
+        46
       ),
     ],
     ['avr', 'tiny', 'dip8']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 7. ESP32 DevKit V1 38-pin                                           */
+  /* 7. ESP32-DevKitC V4 38-pin (55 × 27.9 mm -> 310 × 620, real 19+19) */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'esp32-devkit',
@@ -785,41 +936,80 @@ export const MCUS: ComponentDefinition[] = [
         'A5': 'GPIO33',
         'A6': 'GPIO25',
         'A7': 'GPIO26',
+        'VP': 'GPIO36',
+        'VN': 'GPIO39',
+        '5V': 'VIN',
         'GND': 'GND1',
         'GND.1': 'GND1',
         'GND.2': 'GND2',
+        'GND.3': 'GND3',
         '3.3V': '3V3',
         'LED_BUILTIN': 'GPIO2',
       },
     },
-    320,
-    760,
+    310,
+    620,
     [
+      // Official ESP32-DevKitC V4 Left Column (19 pins, top to bottom from antenna)
       ...column(
-        Array.from({ length: 20 }, (_, i) => gpio(`GPIO${i}`, { pwmCapable: true })),
+        [
+          power('3V3', '3.3V'),
+          gpio('EN', { name: 'EN' }),
+          analog('GPIO36', 0, { name: '36/VP', aliases: ['VP', '36'] }),
+          analog('GPIO39', 3, { name: '39/VN', aliases: ['VN', '39'] }),
+          analog('GPIO34', 6, { name: '34', aliases: ['34'] }),
+          analog('GPIO35', 7, { name: '35', aliases: ['35'] }),
+          gpio('GPIO32', { name: '32', pwmCapable: true, adcChannel: 4 }),
+          gpio('GPIO33', { name: '33', pwmCapable: true, adcChannel: 5 }),
+          gpio('GPIO25', { name: '25/DAC1', pwmCapable: true }),
+          gpio('GPIO26', { name: '26/DAC2', pwmCapable: true }),
+          gpio('GPIO27', { name: '27', pwmCapable: true }),
+          gpio('GPIO14', { name: '14', pwmCapable: true }),
+          gpio('GPIO12', { name: '12', pwmCapable: true }),
+          gnd('GND1', 'GND'),
+          gpio('GPIO13', { name: '13', pwmCapable: true }),
+          gpio('GPIO9', { name: '9/D2' }),
+          gpio('GPIO10', { name: '10/D3' }),
+          gpio('GPIO11', { name: '11/CMD' }),
+          power('VIN', '5V/VIN'),
+        ],
         0,
-        30,
+        40,
         30
       ),
+      // Official ESP32-DevKitC V4 Right Column (19 pins, top to bottom from antenna)
       ...column(
-        Array.from({ length: 20 }, (_, i) => gpio(`GPIO${i + 20}`, { pwmCapable: true })),
-        320,
-        30,
+        [
+          gnd('GND2', 'GND'),
+          gpio('GPIO23', { name: '23', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO22', { name: '22', pwmCapable: true, i2cBus: 0 }),
+          gpio('GPIO1', { name: '1', uartBus: 0 }),
+          gpio('GPIO3', { name: '3', uartBus: 0 }),
+          gpio('GPIO21', { name: '21', pwmCapable: true, i2cBus: 0 }),
+          gnd('GND3', 'GND'),
+          gpio('GPIO19', { name: '19', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO18', { name: '18', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO5', { name: '5', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO17', { name: '17/TX2', pwmCapable: true, uartBus: 2 }),
+          gpio('GPIO16', { name: '16/RX2', pwmCapable: true, uartBus: 2 }),
+          gpio('GPIO4', { name: '4', pwmCapable: true }),
+          gpio('GPIO0', { name: '0/BOOT', pwmCapable: true }),
+          gpio('GPIO2', { name: '2/LED', pwmCapable: true }),
+          gpio('GPIO15', { name: '15', pwmCapable: true }),
+          gpio('GPIO8', { name: '8/D1' }),
+          gpio('GPIO7', { name: '7/D0' }),
+          gpio('GPIO6', { name: '6/CLK' }),
+        ],
+        310,
+        40,
         30
       ),
-      ...row(
-        [power('3V3', '3.3V'), gnd('GND1'), gnd('GND2'), power('VIN')],
-        760,
-        320,
-        70
-      ),
-      pin(gpio('EN'), 160, 0),
     ],
     ['esp32', 'xtensa', 'wifi', 'ble']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 8. ESP32-S3-DevKitC-1                                               */
+  /* 8. ESP32-S3-DevKitC-1 (62.7 × 25.4 mm -> 320 × 690, real 22+22)     */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'esp32-s3',
@@ -849,8 +1039,7 @@ export const MCUS: ComponentDefinition[] = [
       defaultUart: { tx: 'GPIO43', rx: 'GPIO44' },
       pinAliases: {
         ...numericAliases(0, 21, 'GPIO'),
-        '43': 'GPIO43',
-        '44': 'GPIO44',
+        ...numericAliases(35, 48, 'GPIO'),
         'SDA': 'GPIO8',
         'SCL': 'GPIO9',
         'TX': 'GPIO43',
@@ -863,43 +1052,81 @@ export const MCUS: ComponentDefinition[] = [
         'GND': 'GND1',
         'GND.1': 'GND1',
         'GND.2': 'GND2',
+        'GND.3': 'GND3',
+        'GND.4': 'GND4',
         '3.3V': '3V3',
         'LED_BUILTIN': 'GPIO48',
       },
     },
-    360,
-    680,
+    320,
+    690,
     [
+      // Official ESP32-S3-DevKitC-1 Left Column (22 pins, top to bottom)
       ...column(
-        Array.from({ length: 11 }, (_, i) => gpio(`GPIO${i}`, { pwmCapable: true })),
+        [
+          power('3V3', '3.3V'),
+          power('3V3_2', '3.3V'),
+          gpio('EN', { name: 'RST' }),
+          gpio('GPIO4', { name: '4', pwmCapable: true, adcChannel: 3 }),
+          gpio('GPIO5', { name: '5', pwmCapable: true, adcChannel: 4 }),
+          gpio('GPIO6', { name: '6', pwmCapable: true, adcChannel: 5 }),
+          gpio('GPIO7', { name: '7', pwmCapable: true, adcChannel: 6 }),
+          gpio('GPIO15', { name: '15', pwmCapable: true }),
+          gpio('GPIO16', { name: '16', pwmCapable: true }),
+          gpio('GPIO17', { name: '17', pwmCapable: true }),
+          gpio('GPIO18', { name: '18', pwmCapable: true }),
+          gpio('GPIO8', { name: '8', pwmCapable: true, i2cBus: 0 }),
+          gpio('GPIO3', { name: '3', pwmCapable: true }),
+          gpio('GPIO46', { name: '46' }),
+          gpio('GPIO9', { name: '9', pwmCapable: true, i2cBus: 0 }),
+          gpio('GPIO10', { name: '10', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO11', { name: '11', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO12', { name: '12', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO13', { name: '13', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO14', { name: '14', pwmCapable: true }),
+          power('5V', '5V'),
+          gnd('GND1', 'GND'),
+        ],
         0,
         30,
         30
       ),
+      // Official ESP32-S3-DevKitC-1 Right Column (22 pins, top to bottom)
       ...column(
         [
-          ...Array.from({ length: 11 }, (_, i) => gpio(`GPIO${i + 11}`, { pwmCapable: true })),
-          gpio('GPIO43', { uartBus: 0 }),
-          gpio('GPIO44', { uartBus: 0 }),
-          gpio('GPIO48', { name: 'GPIO48/NeoPixel' }),
+          gnd('GND2', 'GND'),
+          gpio('GPIO43', { name: '43', uartBus: 0 }),
+          gpio('GPIO44', { name: '44', uartBus: 0 }),
+          gpio('GPIO1', { name: '1', pwmCapable: true, adcChannel: 0 }),
+          gpio('GPIO2', { name: '2', pwmCapable: true, adcChannel: 1 }),
+          gpio('GPIO42', { name: '42', pwmCapable: true }),
+          gpio('GPIO41', { name: '41', pwmCapable: true }),
+          gpio('GPIO40', { name: '40', pwmCapable: true }),
+          gpio('GPIO39', { name: '39', pwmCapable: true }),
+          gpio('GPIO38', { name: '38', pwmCapable: true }),
+          gpio('GPIO37', { name: '37', pwmCapable: true }),
+          gpio('GPIO36', { name: '36', pwmCapable: true }),
+          gpio('GPIO35', { name: '35', pwmCapable: true }),
+          gpio('GPIO0', { name: '0/BOOT', pwmCapable: true }),
+          gpio('GPIO45', { name: '45' }),
+          gpio('GPIO48', { name: '48/RGB', pwmCapable: true }),
+          gpio('GPIO47', { name: '47', pwmCapable: true }),
+          gpio('GPIO21', { name: '21', pwmCapable: true }),
+          gpio('GPIO20', { name: '20/D+' }),
+          gpio('GPIO19', { name: '19/D-' }),
+          gnd('GND3', 'GND'),
+          gnd('GND4', 'GND'),
         ],
-        360,
+        320,
         30,
         30
       ),
-      ...row(
-        [power('3V3', '3.3V'), gnd('GND1'), gnd('GND2'), power('5V')],
-        680,
-        360,
-        80
-      ),
-      pin(gpio('EN'), 180, 0),
     ],
     ['esp32', 's3', 'xtensa', 'usb-otg', 'neopixel']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 9. ESP32-C3 SuperMini                                               */
+  /* 9. ESP32-C3 SuperMini (22.5 × 18 mm -> 240 × 300, real 8+8 pins)    */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'esp32-c3',
@@ -951,33 +1178,46 @@ export const MCUS: ComponentDefinition[] = [
       },
     },
     240,
-    360,
+    300,
     [
-      ...column(
-        Array.from({ length: 11 }, (_, i) => gpio(`GPIO${i}`, { pwmCapable: true })),
-        0,
-        30,
-        30
-      ),
+      // Official ESP32-C3 SuperMini Left Column (8 pins, top to bottom from USB-C)
       ...column(
         [
-          gpio('GPIO18', { pwmCapable: true }),
-          gpio('GPIO19', { pwmCapable: true }),
-          gpio('GPIO20', { uartBus: 0 }),
-          gpio('GPIO21', { uartBus: 0 }),
+          gpio('GPIO5', { name: '5/A5', pwmCapable: true, adcChannel: 5 }),
+          gpio('GPIO6', { name: '6', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO7', { name: '7', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO8', { name: '8/LED', pwmCapable: true, i2cBus: 0 }),
+          gpio('GPIO9', { name: '9/BOOT', pwmCapable: true, i2cBus: 0 }),
+          gpio('GPIO10', { name: '10', pwmCapable: true, spiBus: 0 }),
+          gpio('GPIO20', { name: '20', uartBus: 0 }),
+          gpio('GPIO21', { name: '21', uartBus: 0 }),
         ],
-        240,
-        30,
+        0,
+        45,
         30
       ),
-      ...row([power('3V3', '3.3V'), gnd('GND'), power('5V')], 360, 240, 70),
-      pin(gpio('EN'), 120, 0),
+      // Official ESP32-C3 SuperMini Right Column (8 pins, top to bottom from USB-C)
+      ...column(
+        [
+          power('5V', '5V'),
+          gnd('GND', 'GND'),
+          power('3V3', '3.3V'),
+          gpio('GPIO4', { name: '4/A4', pwmCapable: true, adcChannel: 4 }),
+          gpio('GPIO3', { name: '3/A3', pwmCapable: true, adcChannel: 3 }),
+          gpio('GPIO2', { name: '2/A2', pwmCapable: true, adcChannel: 2, spiBus: 0 }),
+          gpio('GPIO1', { name: '1/A1', pwmCapable: true, adcChannel: 1 }),
+          gpio('GPIO0', { name: '0/A0', pwmCapable: true, adcChannel: 0 }),
+        ],
+        240,
+        45,
+        30
+      ),
     ],
     ['esp32', 'c3', 'riscv', 'wifi']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 10. ESP8266 NodeMCU v3                                              */
+  /* 10. ESP8266 NodeMCU v3 LoLin (58 × 31 mm -> 300 × 500, real 15+15)  */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'esp8266-nodemcu',
@@ -1007,6 +1247,13 @@ export const MCUS: ComponentDefinition[] = [
       defaultUart: { tx: 'TX', rx: 'RX' },
       pinAliases: {
         ...numericAliases(0, 8, 'D'),
+        '16': 'D0',
+        '5': 'D1',
+        '4': 'D2',
+        '14': 'D5',
+        '12': 'D6',
+        '13': 'D7',
+        '15': 'D8',
         'A0': 'A0',
         'SDA': 'D2',
         'SCL': 'D1',
@@ -1017,39 +1264,67 @@ export const MCUS: ComponentDefinition[] = [
         'MISO': 'D6',
         'SCK': 'D5',
         '3.3V': '3V3',
+        '5V': 'VIN',
         'GND.1': 'GND',
+        'GND.2': 'GND1',
         'LED_BUILTIN': 'D4',
       },
     },
-    320,
-    460,
+    300,
+    500,
     [
-      ...row(
-        Array.from({ length: 9 }, (_, i) => gpio(`D${i}`, { pwmCapable: true })),
+      // Official NodeMCU v3 LoLin Left Column (15 pins, top to bottom from antenna)
+      ...column(
+        [
+          analog('A0', 0, { name: 'A0' }),
+          gnd('GND1', 'GND'),
+          power('VU', 'VU/5V'),
+          gpio('SD3', { name: 'S3' }),
+          gpio('SD2', { name: 'S2' }),
+          gpio('SD1', { name: 'S1' }),
+          gpio('CMD', { name: 'SC' }),
+          gpio('SD0', { name: 'S0' }),
+          gpio('CLK', { name: 'SK' }),
+          gnd('GND2', 'GND'),
+          power('3V3', '3.3V'),
+          gpio('EN', { name: 'EN' }),
+          gpio('RST', { name: 'RST' }),
+          gnd('GND3', 'GND'),
+          power('VIN', 'VIN'),
+        ],
         0,
-        320,
+        40,
         30
       ),
-      ...row(
+      // Official NodeMCU v3 LoLin Right Column (15 pins, top to bottom from antenna)
+      ...column(
         [
-          analog('A0', 0),
-          { id: 'RX', type: 'uart_rx', uartBus: 0 },
-          { id: 'TX', type: 'uart_tx', uartBus: 0 },
-          power('3V3', '3.3V'),
-          power('VIN'),
-          gnd('GND'),
+          gpio('D0', { name: 'D0/16', pwmCapable: true }),
+          gpio('D1', { name: 'D1/5', pwmCapable: true, i2cBus: 0 }),
+          gpio('D2', { name: 'D2/4', pwmCapable: true, i2cBus: 0 }),
+          gpio('D3', { name: 'D3/0', pwmCapable: true }),
+          gpio('D4', { name: 'D4/2', pwmCapable: true }),
+          power('3V3_2', '3.3V'),
+          gnd('GND', 'GND'),
+          gpio('D5', { name: 'D5/14', pwmCapable: true, spiBus: 0 }),
+          gpio('D6', { name: 'D6/12', pwmCapable: true, spiBus: 0 }),
+          gpio('D7', { name: 'D7/13', pwmCapable: true, spiBus: 0 }),
+          gpio('D8', { name: 'D8/15', pwmCapable: true, spiBus: 0 }),
+          { id: 'RX', name: 'RX/3', type: 'uart_rx', uartBus: 0 },
+          { id: 'TX', name: 'TX/1', type: 'uart_tx', uartBus: 0 },
+          gnd('GND4', 'GND'),
+          power('3V3_3', '3.3V'),
         ],
-        460,
-        320,
-        50
+        300,
+        40,
+        30
       ),
-      pin(gpio('EN'), 160, 0),
     ],
     ['esp8266', 'wifi', 'nodemcu']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 11. Raspberry Pi Pico                                               */
+  /* 11. Raspberry Pi Pico (51 × 21 mm -> 270 × 640, real 40-pin DIP)    */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'rpi-pico',
@@ -1095,45 +1370,79 @@ export const MCUS: ComponentDefinition[] = [
         'GND.2': 'GND2',
         'GND.3': 'GND3',
         'GND.4': 'GND4',
+        'GND.5': 'GND5',
+        'GND.6': 'GND6',
+        'GND.7': 'GND7',
+        'GND.8': 'GND8',
         '3.3V': '3V3',
         'LED_BUILTIN': 'GP25',
       },
     },
-    300,
-    560,
+    270,
+    640,
     [
+      // Official Raspberry Pi Pico Left Column (Pins 1–20, top to bottom from Micro-USB)
       ...column(
-        Array.from({ length: 15 }, (_, i) => gpio(`GP${i}`, { pwmCapable: true })),
-        0,
-        30,
-        30
-      ),
-      ...column(
-        Array.from({ length: 14 }, (_, i) => gpio(`GP${i + 15}`, { pwmCapable: true })),
-        300,
-        30,
-        30
-      ),
-      ...row(
         [
-          power('3V3', '3.3V'),
-          power('VSYS'),
-          power('VBUS'),
-          gnd('GND1'),
-          gnd('GND2'),
-          gnd('GND3'),
-          gnd('GND4'),
+          gpio('GP0', { name: 'GP0', pwmCapable: true, i2cBus: 0, uartBus: 0 }),
+          gpio('GP1', { name: 'GP1', pwmCapable: true, i2cBus: 0, uartBus: 0 }),
+          gnd('GND1', 'GND'),
+          gpio('GP2', { name: 'GP2', pwmCapable: true, spiBus: 0 }),
+          gpio('GP3', { name: 'GP3', pwmCapable: true, spiBus: 0 }),
+          gpio('GP4', { name: 'GP4', pwmCapable: true, spiBus: 0 }),
+          gpio('GP5', { name: 'GP5', pwmCapable: true, spiBus: 0 }),
+          gnd('GND2', 'GND'),
+          gpio('GP6', { name: 'GP6', pwmCapable: true }),
+          gpio('GP7', { name: 'GP7', pwmCapable: true }),
+          gpio('GP8', { name: 'GP8', pwmCapable: true }),
+          gpio('GP9', { name: 'GP9', pwmCapable: true }),
+          gnd('GND3', 'GND'),
+          gpio('GP10', { name: 'GP10', pwmCapable: true }),
+          gpio('GP11', { name: 'GP11', pwmCapable: true }),
+          gpio('GP12', { name: 'GP12', pwmCapable: true }),
+          gpio('GP13', { name: 'GP13', pwmCapable: true }),
+          gnd('GND4', 'GND'),
+          gpio('GP14', { name: 'GP14', pwmCapable: true }),
+          gpio('GP15', { name: 'GP15', pwmCapable: true }),
         ],
-        560,
-        300,
-        40
+        0,
+        35,
+        30
+      ),
+      // Official Raspberry Pi Pico Right Column (Pins 40–21, top to bottom from Micro-USB)
+      ...column(
+        [
+          power('VBUS', 'VBUS'),
+          power('VSYS', 'VSYS'),
+          gnd('GND5', 'GND'),
+          gpio('3V3_EN', { name: '3V3_EN' }),
+          power('3V3', '3.3V'),
+          analog('ADC_VREF', 3, { name: 'VREF' }),
+          gpio('GP28', { name: 'GP28/A2', pwmCapable: true, adcChannel: 2 }),
+          gnd('GND6', 'AGND'),
+          gpio('GP27', { name: 'GP27/A1', pwmCapable: true, adcChannel: 1 }),
+          gpio('GP26', { name: 'GP26/A0', pwmCapable: true, adcChannel: 0 }),
+          gpio('RUN', { name: 'RUN' }),
+          gpio('GP22', { name: 'GP22', pwmCapable: true }),
+          gnd('GND7', 'GND'),
+          gpio('GP21', { name: 'GP21', pwmCapable: true }),
+          gpio('GP20', { name: 'GP20', pwmCapable: true }),
+          gpio('GP19', { name: 'GP19', pwmCapable: true }),
+          gpio('GP18', { name: 'GP18', pwmCapable: true }),
+          gnd('GND8', 'GND'),
+          gpio('GP17', { name: 'GP17', pwmCapable: true }),
+          gpio('GP16', { name: 'GP16', pwmCapable: true }),
+        ],
+        270,
+        35,
+        30
       ),
     ],
     ['rp2040', 'pico', 'arm']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 12. Raspberry Pi Pico W                                             */
+  /* 12. Raspberry Pi Pico W (51 × 21 mm -> 270 × 640, real 40-pin DIP)  */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'rpi-pico-w',
@@ -1179,45 +1488,79 @@ export const MCUS: ComponentDefinition[] = [
         'GND.2': 'GND2',
         'GND.3': 'GND3',
         'GND.4': 'GND4',
+        'GND.5': 'GND5',
+        'GND.6': 'GND6',
+        'GND.7': 'GND7',
+        'GND.8': 'GND8',
         '3.3V': '3V3',
         'LED_BUILTIN': 'GP25',
       },
     },
-    300,
-    560,
+    270,
+    640,
     [
+      // Official Raspberry Pi Pico W Left Column (Pins 1–20)
       ...column(
-        Array.from({ length: 15 }, (_, i) => gpio(`GP${i}`, { pwmCapable: true })),
-        0,
-        30,
-        30
-      ),
-      ...column(
-        Array.from({ length: 14 }, (_, i) => gpio(`GP${i + 15}`, { pwmCapable: true })),
-        300,
-        30,
-        30
-      ),
-      ...row(
         [
-          power('3V3', '3.3V'),
-          power('VSYS'),
-          power('VBUS'),
-          gnd('GND1'),
-          gnd('GND2'),
-          gnd('GND3'),
-          gnd('GND4'),
+          gpio('GP0', { name: 'GP0', pwmCapable: true, i2cBus: 0, uartBus: 0 }),
+          gpio('GP1', { name: 'GP1', pwmCapable: true, i2cBus: 0, uartBus: 0 }),
+          gnd('GND1', 'GND'),
+          gpio('GP2', { name: 'GP2', pwmCapable: true, spiBus: 0 }),
+          gpio('GP3', { name: 'GP3', pwmCapable: true, spiBus: 0 }),
+          gpio('GP4', { name: 'GP4', pwmCapable: true, spiBus: 0 }),
+          gpio('GP5', { name: 'GP5', pwmCapable: true, spiBus: 0 }),
+          gnd('GND2', 'GND'),
+          gpio('GP6', { name: 'GP6', pwmCapable: true }),
+          gpio('GP7', { name: 'GP7', pwmCapable: true }),
+          gpio('GP8', { name: 'GP8', pwmCapable: true }),
+          gpio('GP9', { name: 'GP9', pwmCapable: true }),
+          gnd('GND3', 'GND'),
+          gpio('GP10', { name: 'GP10', pwmCapable: true }),
+          gpio('GP11', { name: 'GP11', pwmCapable: true }),
+          gpio('GP12', { name: 'GP12', pwmCapable: true }),
+          gpio('GP13', { name: 'GP13', pwmCapable: true }),
+          gnd('GND4', 'GND'),
+          gpio('GP14', { name: 'GP14', pwmCapable: true }),
+          gpio('GP15', { name: 'GP15', pwmCapable: true }),
         ],
-        560,
-        300,
-        40
+        0,
+        35,
+        30
+      ),
+      // Official Raspberry Pi Pico W Right Column (Pins 40–21)
+      ...column(
+        [
+          power('VBUS', 'VBUS'),
+          power('VSYS', 'VSYS'),
+          gnd('GND5', 'GND'),
+          gpio('3V3_EN', { name: '3V3_EN' }),
+          power('3V3', '3.3V'),
+          analog('ADC_VREF', 3, { name: 'VREF' }),
+          gpio('GP28', { name: 'GP28/A2', pwmCapable: true, adcChannel: 2 }),
+          gnd('GND6', 'AGND'),
+          gpio('GP27', { name: 'GP27/A1', pwmCapable: true, adcChannel: 1 }),
+          gpio('GP26', { name: 'GP26/A0', pwmCapable: true, adcChannel: 0 }),
+          gpio('RUN', { name: 'RUN' }),
+          gpio('GP22', { name: 'GP22', pwmCapable: true }),
+          gnd('GND7', 'GND'),
+          gpio('GP21', { name: 'GP21', pwmCapable: true }),
+          gpio('GP20', { name: 'GP20', pwmCapable: true }),
+          gpio('GP19', { name: 'GP19', pwmCapable: true }),
+          gpio('GP18', { name: 'GP18', pwmCapable: true }),
+          gnd('GND8', 'GND'),
+          gpio('GP17', { name: 'GP17', pwmCapable: true }),
+          gpio('GP16', { name: 'GP16', pwmCapable: true }),
+        ],
+        270,
+        35,
+        30
       ),
     ],
     ['rp2040', 'pico', 'wifi', 'arm']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 13. STM32F103C8T6 Blue Pill                                         */
+  /* 13. STM32F103C8T6 Blue Pill (53.3 × 22.9 mm -> 270 × 640, 20+20)    */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'stm32-bluepill',
@@ -1248,6 +1591,9 @@ export const MCUS: ComponentDefinition[] = [
       pinAliases: {
         ...numericAliases(0, 15, 'PA'),
         ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`PB${i}`, `PB${i}`])),
+        'PC13': 'PC13',
+        'PC14': 'PC14',
+        'PC15': 'PC15',
         'A0': 'PA0',
         'A1': 'PA1',
         'A2': 'PA2',
@@ -1266,36 +1612,75 @@ export const MCUS: ComponentDefinition[] = [
         'SCK': 'PA5',
         '3.3V': '3V3',
         'GND.1': 'GND',
+        'GND.2': 'GND1',
         'LED_BUILTIN': 'PC13',
       },
     },
-    300,
-    620,
+    270,
+    640,
     [
+      // Official STM32F103C8T6 Blue Pill Left Column (20 pins, top to bottom from Micro-USB)
       ...column(
-        Array.from({ length: 16 }, (_, i) => gpio(`PA${i}`, { pwmCapable: true })),
+        [
+          power('VBAT', 'VBAT'),
+          gpio('PC13', { name: 'PC13/LED' }),
+          gpio('PC14', { name: 'PC14' }),
+          gpio('PC15', { name: 'PC15' }),
+          gpio('PA0', { name: 'PA0/A0', pwmCapable: true, adcChannel: 0 }),
+          gpio('PA1', { name: 'PA1/A1', pwmCapable: true, adcChannel: 1 }),
+          gpio('PA2', { name: 'PA2/A2', pwmCapable: true, adcChannel: 2 }),
+          gpio('PA3', { name: 'PA3/A3', pwmCapable: true, adcChannel: 3 }),
+          gpio('PA4', { name: 'PA4', adcChannel: 4, spiBus: 0 }),
+          gpio('PA5', { name: 'PA5', adcChannel: 5, spiBus: 0 }),
+          gpio('PA6', { name: 'PA6', pwmCapable: true, adcChannel: 6, spiBus: 0 }),
+          gpio('PA7', { name: 'PA7', pwmCapable: true, adcChannel: 7, spiBus: 0 }),
+          gpio('PB0', { name: 'PB0', pwmCapable: true, adcChannel: 8 }),
+          gpio('PB1', { name: 'PB1', pwmCapable: true, adcChannel: 9 }),
+          gpio('PB10', { name: 'PB10' }),
+          gpio('PB11', { name: 'PB11' }),
+          gpio('NRST', { name: 'NRST' }),
+          power('3V3', '3.3V'),
+          gnd('GND1', 'GND'),
+          gnd('GND2', 'GND'),
+        ],
         0,
-        30,
+        35,
         30
       ),
+      // Official STM32F103C8T6 Blue Pill Right Column (20 pins, top to bottom from Micro-USB)
       ...column(
-        Array.from({ length: 16 }, (_, i) => gpio(`PB${i}`, { pwmCapable: true })),
-        300,
-        30,
+        [
+          gpio('PB12', { name: 'PB12' }),
+          gpio('PB13', { name: 'PB13' }),
+          gpio('PB14', { name: 'PB14' }),
+          gpio('PB15', { name: 'PB15' }),
+          gpio('PA8', { name: 'PA8', pwmCapable: true }),
+          gpio('PA9', { name: 'PA9', pwmCapable: true, uartBus: 0 }),
+          gpio('PA10', { name: 'PA10', pwmCapable: true, uartBus: 0 }),
+          gpio('PA11', { name: 'PA11/D-' }),
+          gpio('PA12', { name: 'PA12/D+' }),
+          gpio('PA15', { name: 'PA15' }),
+          gpio('PB3', { name: 'PB3' }),
+          gpio('PB4', { name: 'PB4' }),
+          gpio('PB5', { name: 'PB5' }),
+          gpio('PB6', { name: 'PB6', pwmCapable: true, i2cBus: 0 }),
+          gpio('PB7', { name: 'PB7', pwmCapable: true, i2cBus: 0 }),
+          gpio('PB8', { name: 'PB8', pwmCapable: true }),
+          gpio('PB9', { name: 'PB9', pwmCapable: true }),
+          power('5V', '5V'),
+          gnd('GND', 'GND'),
+          power('3V3_2', '3.3V'),
+        ],
+        270,
+        35,
         30
-      ),
-      ...row(
-        [gpio('PC13'), gpio('PC14'), gpio('PC15'), gnd('GND'), power('5V'), power('3V3', '3.3V')],
-        620,
-        300,
-        45
       ),
     ],
     ['stm32', 'arm', 'cortex-m3']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 14. STM32F411CEU6 Black Pill                                        */
+  /* 14. STM32F411CEU6 Black Pill (52.8 × 20.8 mm -> 260 × 640, 20+20)   */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'stm32-blackpill',
@@ -1326,6 +1711,9 @@ export const MCUS: ComponentDefinition[] = [
       pinAliases: {
         ...numericAliases(0, 15, 'PA'),
         ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`PB${i}`, `PB${i}`])),
+        'PC13': 'PC13',
+        'PC14': 'PC14',
+        'PC15': 'PC15',
         'A0': 'PA0',
         'A1': 'PA1',
         'A2': 'PA2',
@@ -1344,36 +1732,75 @@ export const MCUS: ComponentDefinition[] = [
         'SCK': 'PA5',
         '3.3V': '3V3',
         'GND.1': 'GND',
+        'GND.2': 'GND1',
         'LED_BUILTIN': 'PC13',
       },
     },
-    300,
-    620,
+    260,
+    640,
     [
+      // Official WeAct STM32F411CEU6 Black Pill Left Column (20 pins, top to bottom from USB-C)
       ...column(
-        Array.from({ length: 16 }, (_, i) => gpio(`PA${i}`, { pwmCapable: true })),
+        [
+          power('VBAT', 'VBAT'),
+          gpio('PC13', { name: 'PC13/LED' }),
+          gpio('PC14', { name: 'PC14' }),
+          gpio('PC15', { name: 'PC15' }),
+          gpio('NRST', { name: 'NRST' }),
+          gpio('PA0', { name: 'PA0/KEY', pwmCapable: true, adcChannel: 0 }),
+          gpio('PA1', { name: 'PA1/A1', pwmCapable: true, adcChannel: 1 }),
+          gpio('PA2', { name: 'PA2/A2', pwmCapable: true, adcChannel: 2 }),
+          gpio('PA3', { name: 'PA3/A3', pwmCapable: true, adcChannel: 3 }),
+          gpio('PA4', { name: 'PA4', adcChannel: 4, spiBus: 0 }),
+          gpio('PA5', { name: 'PA5', adcChannel: 5, spiBus: 0 }),
+          gpio('PA6', { name: 'PA6', pwmCapable: true, adcChannel: 6, spiBus: 0 }),
+          gpio('PA7', { name: 'PA7', pwmCapable: true, adcChannel: 7, spiBus: 0 }),
+          gpio('PB0', { name: 'PB0', pwmCapable: true, adcChannel: 8 }),
+          gpio('PB1', { name: 'PB1', pwmCapable: true, adcChannel: 9 }),
+          gpio('PB2', { name: 'PB2' }),
+          gpio('PB10', { name: 'PB10' }),
+          power('3V3', '3.3V'),
+          gnd('GND1', 'GND'),
+          power('5V', '5V'),
+        ],
         0,
-        30,
+        35,
         30
       ),
+      // Official WeAct STM32F411CEU6 Black Pill Right Column (20 pins, top to bottom from USB-C)
       ...column(
-        Array.from({ length: 16 }, (_, i) => gpio(`PB${i}`, { pwmCapable: true })),
-        300,
-        30,
+        [
+          gpio('PB12', { name: 'PB12' }),
+          gpio('PB13', { name: 'PB13' }),
+          gpio('PB14', { name: 'PB14' }),
+          gpio('PB15', { name: 'PB15' }),
+          gpio('PA8', { name: 'PA8', pwmCapable: true }),
+          gpio('PA9', { name: 'PA9', pwmCapable: true, uartBus: 0 }),
+          gpio('PA10', { name: 'PA10', pwmCapable: true, uartBus: 0 }),
+          gpio('PA11', { name: 'PA11/D-' }),
+          gpio('PA12', { name: 'PA12/D+' }),
+          gpio('PA15', { name: 'PA15' }),
+          gpio('PB3', { name: 'PB3' }),
+          gpio('PB4', { name: 'PB4' }),
+          gpio('PB5', { name: 'PB5' }),
+          gpio('PB6', { name: 'PB6', pwmCapable: true, i2cBus: 0 }),
+          gpio('PB7', { name: 'PB7', pwmCapable: true, i2cBus: 0 }),
+          gpio('PB8', { name: 'PB8', pwmCapable: true }),
+          gpio('PB9', { name: 'PB9', pwmCapable: true }),
+          power('5V_2', '5V'),
+          gnd('GND', 'GND'),
+          power('3V3_2', '3.3V'),
+        ],
+        260,
+        35,
         30
-      ),
-      ...row(
-        [gpio('PC13'), gpio('PC14'), gpio('PC15'), gnd('GND'), power('5V'), power('3V3', '3.3V')],
-        620,
-        300,
-        45
       ),
     ],
     ['stm32', 'arm', 'cortex-m4', 'fpu']
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 15. Teensy 4.1                                                      */
+  /* 15. Teensy 4.1 (61 × 18 mm -> 760 × 230, official PJRC 2×24)        */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'teensy-41',
@@ -1509,7 +1936,7 @@ export const MCUS: ComponentDefinition[] = [
   ),
 
   /* ------------------------------------------------------------------ */
-  /* 16. AT89C51 / PIC16F877A Classic Lab MCU                            */
+  /* 16. AT89C51 / PIC16F877A Classic DIP-40 Lab MCU (200 × 340)        */
   /* ------------------------------------------------------------------ */
   mkMcu(
     'mcs51-at89c51',
@@ -1552,13 +1979,35 @@ export const MCUS: ComponentDefinition[] = [
         'PORT3': 'P3',
       },
     },
-    300,
-    300,
+    200,
+    340,
     [
-      ...column([gpio('P0'), gpio('P1'), gpio('P2'), gpio('P3')], 0, 60, 50),
-      ...column([gpio('RA'), gpio('RB'), gpio('RC'), gpio('RD')], 300, 60, 50),
-      pin(power('VCC'), 150, 0),
-      pin(gnd('GND'), 150, 300),
+      // Left side DIP-40: Ports P1, P3, P2, P0 + Pin 20 GND at bottom-left
+      ...column(
+        [
+          gpio('P1', { name: 'P1 (1–8)' }),
+          gpio('P3', { name: 'P3 (10–17)' }),
+          gpio('P2', { name: 'P2 (21–28)' }),
+          gpio('P0', { name: 'P0 (32–39)' }),
+          gnd('GND', '20:GND'),
+        ],
+        0,
+        46,
+        64
+      ),
+      // Right side DIP-40: Pin 40 VCC at top-right + PIC Ports RA..RD
+      ...column(
+        [
+          power('VCC', '40:VCC'),
+          gpio('RA', { name: 'RA0–5' }),
+          gpio('RB', { name: 'RB0–7' }),
+          gpio('RC', { name: 'RC0–7' }),
+          gpio('RD', { name: 'RD0–7' }),
+        ],
+        200,
+        46,
+        64
+      ),
     ],
     ['8051', 'pic', 'classic', 'education']
   ),

@@ -1612,7 +1612,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                     );
                   }
 
-                  const showPinSilkscreen = def.pins.length >= 3 && def.pins.length <= 80;
+                  const showPinSilkscreen = def.pins.length >= 3 && def.pins.length <= 100;
                   let labelX = pin.x;
                   let labelY = pin.y;
                   let anchor: 'start' | 'middle' | 'end' = 'middle';
@@ -1626,7 +1626,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                     labelX = pin.x + 6.5;
                     labelY = pin.y + 2;
                     anchor = 'start';
-                  } else if (pin.x >= w - 10) {
+                  } else if (pin.x >= w - 55) {
                     labelX = pin.x - 6.5;
                     labelY = pin.y + 2;
                     anchor = 'end';

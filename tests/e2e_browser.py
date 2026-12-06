@@ -184,7 +184,7 @@ def main():
                 elif tab_id == "tab-silicon":
                     page.wait_for_selector('[data-testid="silicon-gpio-grid"]')
                     gpio_txt = page.locator('[data-testid="silicon-gpio-grid"]').inner_text()
-                    assert "D9" in gpio_txt and "5V" in gpio_txt, f"Unexpected GPIO grid text: {gpio_txt}"
+                    assert ("~9" in gpio_txt or "D9" in gpio_txt) and "5V" in gpio_txt, f"Unexpected GPIO grid text: {gpio_txt}"
                     page.click('[data-testid="gpio-filter-out"]')
                     time.sleep(0.05)
                     page.click('[data-testid="gpio-filter-all"]')
