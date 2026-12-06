@@ -16,7 +16,7 @@ import { NeoPixelStrip, SevenSegmentDisplay } from './DisplayDevices';
  * ==========================================================================*/
 
 export interface McuBusHooks {
-  onSerialTx(text: string): void;
+  onSerialTx(text: string, usbOnly?: boolean): void;
   i2cBeginTransmission(addr: number): boolean;
   i2cWriteByte(addr: number, byte: number): boolean;
   i2cEndTransmission(addr: number): boolean;
@@ -56,11 +56,16 @@ export interface McuBusHooks {
   wifiConnect?(ssid: string): { connected: boolean; ip: string; rssi: number };
   wifiScan?(): Array<{ ssid: string; rssi: number; channel: number }>;
   httpRequest?(method: string, url: string, body?: string): { status: number; body: string };
-  btBegin?(deviceName: string): void;
+  btBegin?(deviceName: string, isMaster?: boolean): void;
+  btSetPin?(pin: string): void;
+  btConnect?(target?: string): boolean;
+  btConnected?(): boolean;
+  btDisconnect?(): void;
   btSend?(text: string): void;
   btAvailable?(): number;
   btRead?(): number;
   bleNotify?(name: string, charUuid: string, value: string): void;
+  onUartTx?(text: string, port?: number): void;
 }
 
 export interface PeripheralCoordinatorOptions {
@@ -116,6 +121,13 @@ export class PeripheralCoordinator {
 
     this.uart = new UartBusRouter(this.env, { mcuPartIds: this.mcuPartIds });
     this.fabric = new VirtualCommsFabric(this.env, { mcuPartIds: this.mcuPartIds });
+    this.uart.setBluetoothModuleTxHandler((hc05PartId, srcMcuId, text) =>
+      this.fabric.btDeliverFromModule(hc05PartId, srcMcuId, text),
+    );
+    this.fabric.setBluetoothModuleBridge(
+      () => this.uart.getBluetoothModules(),
+      (hc05PartId, text) => this.uart.deliverFromBluetoothModule(hc05PartId, text),
+    );
     this.sensors = new SensorBank(this.env);
     this.actuators = new ActuatorBank(this.env);
     this.rebuildDisplays();
@@ -213,6 +225,9 @@ export class PeripheralCoordinator {
 
     const hooks: McuBusHooks = {
       onSerialTx(text: string) {
+        coord.uart.sendFromMcu(mcuId, text);
+      },
+      onUartTx(text: string) {
         coord.uart.sendFromMcu(mcuId, text);
       },
       i2cBeginTransmission(addr: number) {
@@ -586,8 +601,20 @@ export class PeripheralCoordinator {
       httpRequest(method: string, url: string, body?: string) {
         return coord.fabric.httpRequest(mcuId, method, url, body);
       },
-      btBegin(deviceName: string) {
-        coord.fabric.btBegin(mcuId, deviceName);
+      btBegin(deviceName: string, isMaster = false) {
+        coord.fabric.btBegin(mcuId, deviceName, isMaster);
+      },
+      btSetPin(pin: string) {
+        coord.fabric.btSetPin(mcuId, pin);
+      },
+      btConnect(target?: string) {
+        return coord.fabric.btConnect(mcuId, target);
+      },
+      btConnected() {
+        return coord.fabric.btConnected(mcuId);
+      },
+      btDisconnect() {
+        coord.fabric.btDisconnect(mcuId);
       },
       btSend(text: string) {
         coord.fabric.btSend(mcuId, text);

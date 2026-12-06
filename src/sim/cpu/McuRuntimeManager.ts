@@ -23,7 +23,7 @@ import { MicroPythonEngine } from './MicroPythonEngine';
 
 export interface McuBusHooks {
   /** Text emitted on a UART / USB-CDC serial port. */
-  onSerialTx(text: string): void;
+  onSerialTx(text: string, usbOnly?: boolean): void;
 
   /* ---- I2C master ---- */
   i2cBeginTransmission(addr: number): boolean;
@@ -78,11 +78,16 @@ export interface McuBusHooks {
   wifiConnect?(ssid: string): { connected: boolean; ip: string; rssi: number };
   wifiScan?(): Array<{ ssid: string; rssi: number; channel: number }>;
   httpRequest?(method: string, url: string, body?: string): { status: number; body: string };
-  btBegin?(deviceName: string): void;
+  btBegin?(deviceName: string, isMaster?: boolean): void;
+  btSetPin?(pin: string): void;
+  btConnect?(target?: string): boolean;
+  btConnected?(): boolean;
+  btDisconnect?(): void;
   btSend?(text: string): void;
   btAvailable?(): number;
   btRead?(): number;
   bleNotify?(name: string, charUuid: string, value: string): void;
+  onUartTx?(text: string, port?: number): void;
 }
 
 export interface McuPinOutput {

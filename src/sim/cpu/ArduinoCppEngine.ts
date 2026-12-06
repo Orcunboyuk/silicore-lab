@@ -1230,6 +1230,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
 
   private serialRx: number[] = [];
   private serialTxBuffer = '';
+  private hwUartActive = false;
   private uartBaud = 9600;
   private staticLocals = new Map<string, any>();
   private toneOffAtNs = new Map<string, number>();
@@ -1321,7 +1322,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.simTimeNs = 0;
     this.pinModes.clear(); this.pinValues.clear(); this.pwmDuty.clear(); this.pwmFreq.clear();
     this.ledcChannels.clear(); this.lastOutputPin = null; this.analogWriteBits = 8;
-    this.tasks = []; this.queues = []; this.wireState = { addr: 0, buf: [], rx: [] };
+    this.tasks = []; this.queues = [];
+    this.hwUartActive = false; this.wireState = { addr: 0, buf: [], rx: [] };
     this.interrupts = []; this.pendingIsr = [];
     this.uartBaud = 9600; this.staticLocals.clear(); this.toneOffAtNs.clear(); this.espNowRecvCb = null;
     return this.diagnostics;
@@ -1344,6 +1346,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     this.uartBaud = 9600; this.staticLocals.clear(); this.toneOffAtNs.clear(); this.espNowRecvCb = null;
     this.eeprom.fill(0);
     this.tasks = []; this.queues = [];
+    this.hwUartActive = false;
     this.wireState = { addr: 0, buf: [], rx: [] };
     this.cycleCount = 0; this.measuredIps = 0; this.lastTelemetryNs = 0; this.lastCycleCount = 0;
   }
@@ -1744,26 +1747,43 @@ export class ArduinoCppEngine implements IMcuRuntime {
       return dst;
     };
 
-    const makeSerial = (isPrimary = true) => {
+    const makeSerial = (isPrimary = true, portIndex = 0) => {
+      let uartLineBuf = '';
+      const emitTx = (text: string) => {
+        if (isPrimary) {
+          self.serialTxBuffer += text;
+          self.flushSerial();
+        } else {
+          // Hardware UART (Serial1/Serial2): route directly to UART bus (HC-05/GPS/RS-485/peer MCU) without spamming USB Serial Monitor
+          uartLineBuf += text;
+          if (uartLineBuf.includes('\n') || uartLineBuf.length >= 64) {
+            const payload = uartLineBuf;
+            uartLineBuf = '';
+            self.hooks?.onUartTx?.(payload, portIndex);
+          }
+        }
+      };
       return {
         begin: (baud: any) => {
           if (isPrimary) {
             const b = Number(baud);
             if (Number.isFinite(b) && b > 0) self.uartBaud = b;
+          } else {
+            self.hwUartActive = true;
           }
         },
         print: (v: any, fmtOrDigits?: any, isFloat = false, isChar = false) => {
-          const text = formatSerialVal(v, fmtOrDigits, isFloat, isChar);
-          self.serialTxBuffer += text;
-          self.flushSerial();
+          emitTx(formatSerialVal(v, fmtOrDigits, isFloat, isChar));
         },
         println: (v?: any, fmtOrDigits?: any, isFloat = false, isChar = false) => {
-          const text = formatSerialVal(v, fmtOrDigits, isFloat, isChar);
-          self.serialTxBuffer += text + '\n';
-          self.flushSerial();
+          emitTx(formatSerialVal(v, fmtOrDigits, isFloat, isChar) + '\n');
         },
-        write: (v: any) => { self.serialTxBuffer += typeof v === 'number' ? String.fromCharCode(v) : cstr(v); self.flushSerial(); },
-        printf: (fmt: any, ...args: any[]) => { self.serialTxBuffer += formatPrintf(cstr(fmt), args); self.flushSerial(); },
+        write: (v: any) => {
+          emitTx(typeof v === 'number' ? String.fromCharCode(v) : cstr(v));
+        },
+        printf: (fmt: any, ...args: any[]) => {
+          emitTx(formatPrintf(cstr(fmt), args));
+        },
         available: () => self.serialRx.length,
         peek: () => self.serialRx.length ? self.serialRx[0] : -1,
         read: () => self.serialRx.length ? self.serialRx.shift()! : -1,
@@ -1798,12 +1818,18 @@ export class ArduinoCppEngine implements IMcuRuntime {
           }
           return parseFloat(s) || 0;
         },
-        flush: () => {},
+        flush: () => {
+          if (!isPrimary && uartLineBuf.length > 0) {
+            const payload = uartLineBuf;
+            uartLineBuf = '';
+            self.hooks?.onUartTx?.(payload, portIndex);
+          }
+        },
       };
     };
-    g['Serial'] = makeSerial(true);
-    g['Serial1'] = makeSerial(false);
-    g['Serial2'] = makeSerial(false);
+    g['Serial'] = makeSerial(true, 0);
+    g['Serial1'] = makeSerial(false, 1);
+    g['Serial2'] = makeSerial(false, 2);
 
     // Servo
     function Servo(this: any) { this._pin = null; this._angle = 0; }
@@ -2171,19 +2197,47 @@ export class ArduinoCppEngine implements IMcuRuntime {
     WebServer.prototype.arg = function() { return ''; };
     g['WebServer'] = WebServer;
 
-    // BluetoothSerial (ESP32 Classic SPP)
+    // BluetoothSerial (ESP32 Classic SPP — supports both Slave & Master connect/setPin/connected)
     function BluetoothSerial(this: any) {
       this.name = 'SILICORE-BT';
       this.started = false;
+      this.isMaster = false;
     }
-    BluetoothSerial.prototype.begin = function(name?: any) {
+    BluetoothSerial.prototype.begin = function(name?: any, isMaster?: any) {
       this.name = cstr(name) || 'SILICORE-BT';
+      this.isMaster = Boolean(isMaster);
       this.started = true;
-      self.hooks?.btBegin?.(this.name);
+      self.hooks?.btBegin?.(this.name, this.isMaster);
       return true;
     };
-    BluetoothSerial.prototype.end = function() { this.started = false; };
-    BluetoothSerial.prototype.hasClient = function() { return this.started; };
+    BluetoothSerial.prototype.end = function() {
+      this.started = false;
+      self.hooks?.btDisconnect?.();
+    };
+    BluetoothSerial.prototype.setPin = function(pin: any, _len?: any) {
+      self.hooks?.btSetPin?.(cstr(pin));
+      return true;
+    };
+    BluetoothSerial.prototype.connect = function(target?: any) {
+      if (!this.started) return false;
+      const targetStr = target !== undefined ? cstr(target) : undefined;
+      return Boolean(self.hooks?.btConnect?.(targetStr));
+    };
+    BluetoothSerial.prototype.connected = function(_timeout?: any) {
+      if (!this.started) return false;
+      if (this.isMaster) return Boolean(self.hooks?.btConnected?.());
+      return Boolean(self.hooks?.btConnected?.()) || this.started;
+    };
+    BluetoothSerial.prototype.disconnect = function() {
+      self.hooks?.btDisconnect?.();
+      return true;
+    };
+    BluetoothSerial.prototype.isReady = function() {
+      return this.started;
+    };
+    BluetoothSerial.prototype.hasClient = function() {
+      return this.isMaster ? Boolean(self.hooks?.btConnected?.()) : this.started;
+    };
     BluetoothSerial.prototype.available = function() { return self.hooks?.btAvailable?.() ?? 0; };
     BluetoothSerial.prototype.read = function() { return self.hooks?.btRead?.() ?? -1; };
     BluetoothSerial.prototype.readString = function() {
@@ -2802,7 +2856,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     if (!this.serialTxBuffer) return;
     const text = this.serialTxBuffer;
     this.serialTxBuffer = '';
-    this.hooks?.onSerialTx(text);
+    this.hooks?.onSerialTx(text, this.hwUartActive);
   }
 
   /* ---------------- step ---------------- */

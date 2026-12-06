@@ -309,4 +309,86 @@ describe('Wave 30 — Per-MCU Power/Run Controls, Multi-MCU Isolation, Bus Pin L
     // Deleting all MCUs removes all MCU sketches
     expect(pruneFilesForDeletedMcus(parts, new Set(['uno', 'esp1']), files)).toEqual([]);
   });
+
+  it('bridges Teensy 4.1 BME280 + Serial1 HC-05 wirelessly to ESP32 BluetoothSerial Master without leaking USB Serial', () => {
+    const parts: PlacedComponent[] = [
+      { id: 'teensy1', type: 'teensy-41', x: 120, y: 100, rotation: 0, attrs: { powered: true, mcuRunning: true } },
+      { id: 'bme2801', type: 'bme280', x: 190, y: -70, rotation: 180, attrs: { tempC: 27.5, humidity: 52.0, pressure: 1012.4 } },
+      { id: 'hc051', type: 'hc05-bluetooth', x: 140, y: 430, rotation: 0, attrs: {} },
+      { id: 'esp32d1', type: 'esp32-devkit', x: 1080, y: -50, rotation: 0, attrs: { powered: true, mcuRunning: true } },
+    ];
+    const wires = [
+      { id: 'w1', from: { partId: 'teensy1', pinId: '3V3' }, to: { partId: 'bme2801', pinId: 'VCC' }, color: '#22c55e' },
+      { id: 'w2', from: { partId: 'teensy1', pinId: 'D19' }, to: { partId: 'bme2801', pinId: 'SCL' }, color: '#22c55e' },
+      { id: 'w3', from: { partId: 'teensy1', pinId: 'D18' }, to: { partId: 'bme2801', pinId: 'SDA' }, color: '#22c55e' },
+      { id: 'w4', from: { partId: 'teensy1', pinId: 'GND1' }, to: { partId: 'bme2801', pinId: 'GND' }, color: '#22c55e' },
+      { id: 'w5', from: { partId: 'hc051', pinId: 'VCC' }, to: { partId: 'teensy1', pinId: 'VIN' }, color: '#22c55e' },
+      { id: 'w6', from: { partId: 'hc051', pinId: 'GND' }, to: { partId: 'teensy1', pinId: 'GND2' }, color: '#22c55e' },
+      { id: 'w7', from: { partId: 'hc051', pinId: 'TXD' }, to: { partId: 'teensy1', pinId: 'D0' }, color: '#22c55e' },
+      { id: 'w8', from: { partId: 'hc051', pinId: 'RXD' }, to: { partId: 'teensy1', pinId: 'D1' }, color: '#22c55e' },
+    ];
+    const teensyCode = `
+#include <Wire.h>
+#include <Adafruit_BME280.h>
+Adafruit_BME280 bme;
+void setup() {
+  Serial.begin(115200);
+  Serial1.begin(9600);
+  Wire.begin();
+  bme.begin(0x76);
+  Serial.println("[TEENSY-TX] READY");
+}
+void loop() {
+  String payload = "T=" + String(bme.readTemperature(), 1) + "C, H=" + String(bme.readHumidity(), 1) + "%";
+  Serial1.println(payload);
+  Serial.print("[TEENSY-TX] SENT -> ");
+  Serial.println(payload);
+  delay(500);
+}`;
+    const espCode = `
+#include "BluetoothSerial.h"
+BluetoothSerial SerialBT;
+void setup() {
+  Serial.begin(115200);
+  SerialBT.begin("ESP32_Master", true);
+  SerialBT.setPin("1234", 4);
+}
+void loop() {
+  if (!SerialBT.connected()) {
+    if (SerialBT.connect("HC-05")) {
+      Serial.println("[ESP32-RX] CONNECTED");
+    } else {
+      delay(500);
+      return;
+    }
+  }
+  if (SerialBT.available()) {
+    String msg = SerialBT.readStringUntil('\\n');
+    msg.trim();
+    if (msg.length() > 0) {
+      Serial.print("[ESP32-RX] GOT <- ");
+      Serial.println(msg);
+    }
+  }
+}`;
+    const eng = new SimulationEngine();
+    const diags = eng.load({
+      parts,
+      wires,
+      files: [
+        { name: 'teensy1/main.cpp', language: 'cpp', content: teensyCode },
+        { name: 'esp32d1/main.cpp', language: 'cpp', content: espCode },
+      ],
+    });
+    expect(diags.filter((d) => d.severity === 'error')).toEqual([]);
+    eng.start();
+    for (let i = 0; i < 30; i++) eng.step(50_000_000);
+    const snap = eng.getSnapshot();
+    expect(snap.erc.filter((e) => e.severity === 'error')).toEqual([]);
+    const espOut = snap.serialLines.filter((l) => l.partId === 'esp32d1').map((l) => l.text).join('');
+    expect(espOut).toContain('[ESP32-RX] CONNECTED');
+    expect(espOut).toContain('[ESP32-RX] GOT <- T=27.5C, H=52.0%');
+    // Teensy USB Serial debug log must NOT leak over Serial1/HC-05 to ESP32
+    expect(espOut).not.toContain('[TEENSY-TX]');
+  });
 });

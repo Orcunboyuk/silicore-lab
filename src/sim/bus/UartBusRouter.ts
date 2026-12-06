@@ -1,4 +1,5 @@
 import type { ComponentRuntimeVisual, PlacedComponent } from '../../types/simulator';
+import { CATALOG_MAP } from '../../catalog';
 import {
   type BusEnvironment,
   PIN_CANDIDATES,
@@ -124,11 +125,18 @@ class GpsNeo6mModel extends BaseUartModule {
 }
 
 class Hc05Model extends BaseUartModule {
-  private deviceName = 'SILICORE-HC05';
+  private deviceName = 'HC-05';
   private role = 0; // 0 = Slave, 1 = Master
   private baud = 9600;
   get kind(): string {
     return 'hc05-bluetooth';
+  }
+  getDeviceName(): string {
+    const attrName = this.attrs().name ?? this.attrs().deviceName;
+    return typeof attrName === 'string' && attrName.trim() ? attrName.trim() : this.deviceName;
+  }
+  isPaired(): boolean {
+    return boolAttr(this.attrs(), 'paired', true);
   }
   receive(text: string, _ctx: UartDeviceContext): string {
     const raw = text.trim();
@@ -137,7 +145,7 @@ class Hc05Model extends BaseUartModule {
     const attrs = this.attrs();
     const paired = boolAttr(attrs, 'paired', true);
     if (t === 'AT') return 'OK\r\n';
-    if (t === 'AT+NAME?') return `+NAME:${this.deviceName}\r\nOK\r\n`;
+    if (t === 'AT+NAME?') return `+NAME:${this.getDeviceName()}\r\nOK\r\n`;
     if (t.startsWith('AT+NAME=')) {
       this.deviceName = raw.slice(8).trim() || this.deviceName;
       return 'OK\r\n';
@@ -159,7 +167,7 @@ class Hc05Model extends BaseUartModule {
     }
     if (t.startsWith('AT+VERSION')) return '+VERSION:2.0-20100601\r\nOK\r\n';
     if (t.startsWith('AT+')) return 'ERROR:(0)\r\n';
-    // Paired SPP transparent data bridge: acknowledge framed BT message cleanly
+    // Paired SPP transparent data bridge: acknowledge framed BT message cleanly when no remote peer intercepts
     return paired ? `[BT-ACK] ${raw}\r\n` : '';
   }
   visual(): ComponentRuntimeVisual {
@@ -281,6 +289,7 @@ export class UartBusRouter {
   private readonly rxBuffers = new Map<string, string>();
   private readonly runtimes = new Map<string, { pushSerialRx(text: string): void; getTelemetry?: () => { uartBaud?: number } }>();
   private lastGpsEmitNs = new Map<string, number>();
+  private onBluetoothModuleTx?: (hc05PartId: string, srcMcuId: string, text: string) => boolean;
 
   constructor(
     readonly env: BusEnvironment,
@@ -288,6 +297,55 @@ export class UartBusRouter {
   ) {
     this.mcuPartIds = options.mcuPartIds ?? [];
     this.rebuild();
+  }
+
+  setBluetoothModuleTxHandler(
+    cb: (hc05PartId: string, srcMcuId: string, text: string) => boolean,
+  ): void {
+    this.onBluetoothModuleTx = cb;
+  }
+
+  /** List all Bluetooth UART modules (HC-05 / HM-10) currently in the circuit. */
+  getBluetoothModules(): Array<{ partId: string; name: string; powered: boolean; paired: boolean }> {
+    const out: Array<{ partId: string; name: string; powered: boolean; paired: boolean }> = [];
+    for (const mod of this.modules) {
+      if (mod instanceof Hc05Model) {
+        out.push({
+          partId: mod.partId,
+          name: mod.getDeviceName(),
+          powered: isPowered(this.env, mod.partId),
+          paired: mod.isPaired(),
+        });
+      } else if (mod instanceof Hm10BleModel) {
+        out.push({
+          partId: mod.partId,
+          name: 'HM-10',
+          powered: isPowered(this.env, mod.partId),
+          paired: true,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Deliver wireless Bluetooth RX data from an HC-05 module into any MCU wired to its TXD pin. */
+  deliverFromBluetoothModule(hc05PartId: string, text: string): boolean {
+    if (!isPowered(this.env, hc05PartId)) return false;
+    const modTxPin = resolvePin(this.env.netlist, hc05PartId, [...PIN_CANDIDATES.tx]);
+    const modTxNet = modTxPin !== undefined ? this.env.netlist.netOf(hc05PartId, modTxPin) : undefined;
+    if (!modTxNet) return false;
+    let delivered = false;
+    for (const mcuId of this.mcuPartIds) {
+      const rxNets = this.rxNetsOf(mcuId);
+      if (rxNets.includes(modTxNet)) {
+        const rt = this.runtimes.get(mcuId);
+        if (rt) rt.pushSerialRx(text);
+        const buf = this.rxBuffers.get(mcuId) ?? '';
+        this.rxBuffers.set(mcuId, buf + text);
+        delivered = true;
+      }
+    }
+    return delivered;
   }
 
   rebuild(): void {
@@ -324,20 +382,60 @@ export class UartBusRouter {
     return this.env.netlist.netOf(mcuPartId, rxPin);
   }
 
-  /** Resolve RX pin for an MCU. */
-  private rxPinOf(mcuPartId: string): string | undefined {
-    return resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.rx]);
+  /** Resolve ALL UART RX nets for an MCU (prioritizing catalog defaultUart so I2C pins like Teensy D19 never shadow D0). */
+  private rxNetsOf(mcuPartId: string): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const addPin = (pinId: string | undefined) => {
+      if (!pinId) return;
+      const net = this.mcuRxNet(mcuPartId, pinId);
+      if (net && !seen.has(net)) {
+        seen.add(net);
+        out.push(net);
+      }
+    };
+    const part = this.env.components.find((p) => p.id === mcuPartId);
+    const def = part ? CATALOG_MAP[part.type] : undefined;
+    if (def?.mcu?.defaultUart?.rx) addPin(def.mcu.defaultUart.rx);
+    if (def) {
+      for (const p of def.pins) {
+        if (p.uartBus !== undefined || p.type === 'uart_rx') addPin(p.id);
+      }
+    }
+    const fallback = resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.rx]);
+    addPin(fallback);
+    return out;
   }
 
-  private txPinOf(mcuPartId: string): string | undefined {
-    return resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.tx]);
+  /** Resolve ALL UART TX nets for an MCU (prioritizing catalog defaultUart so I2C pins like Teensy D18 never shadow D1). */
+  private txNetsOf(mcuPartId: string): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const addPin = (pinId: string | undefined) => {
+      if (!pinId) return;
+      const net = this.mcuTxNet(mcuPartId, pinId);
+      if (net && !seen.has(net)) {
+        seen.add(net);
+        out.push(net);
+      }
+    };
+    const part = this.env.components.find((p) => p.id === mcuPartId);
+    const def = part ? CATALOG_MAP[part.type] : undefined;
+    if (def?.mcu?.defaultUart?.tx) addPin(def.mcu.defaultUart.tx);
+    if (def) {
+      for (const p of def.pins) {
+        if (p.uartBus !== undefined || p.type === 'uart_tx') addPin(p.id);
+      }
+    }
+    const fallback = resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.tx]);
+    addPin(fallback);
+    return out;
   }
 
   /** Called when an MCU transmits serial text. Routes to connected MCUs/modules. */
   sendFromMcu(mcuPartId: string, text: string): void {
     const now = this.env.nowNs();
-    const txPin = this.txPinOf(mcuPartId);
-    const txNet = txPin !== undefined ? this.mcuTxNet(mcuPartId, txPin) : undefined;
+    const txNets = this.txNetsOf(mcuPartId);
 
     // Log UART frame with actual MCU configured baud rate (10 bits/byte for 8N1)
     const baud = this.runtimes.get(mcuPartId)?.getTelemetry?.().uartBaud || 9600;
@@ -350,13 +448,11 @@ export class UartBusRouter {
       baud,
     });
 
-    // Route to other MCUs whose RX net matches txNet
+    // Route to other MCUs whose RX net matches any txNet
     for (const otherId of this.mcuPartIds) {
       if (otherId === mcuPartId) continue;
-      const otherRxPin = this.rxPinOf(otherId);
-      if (otherRxPin === undefined) continue;
-      const otherRxNet = this.mcuRxNet(otherId, otherRxPin);
-      if (txNet !== undefined && otherRxNet !== undefined && txNet === otherRxNet) {
+      const otherRxNets = this.rxNetsOf(otherId);
+      if (txNets.some((n) => otherRxNets.includes(n))) {
         const rt = this.runtimes.get(otherId);
         if (rt) rt.pushSerialRx(text);
         const buf = this.rxBuffers.get(otherId) ?? '';
@@ -364,7 +460,7 @@ export class UartBusRouter {
       }
     }
 
-    // Route to modules connected to txNet (enforce MCU TX -> module RX crossover when module has distinct RX pin)
+    // Route to modules connected to any txNet (enforce MCU TX -> module RX crossover when module has distinct RX pin)
     for (const mod of this.modules) {
       const modRxPin = resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.rx]);
       const modTxPin = resolvePin(this.env.netlist, mod.partId, [...PIN_CANDIDATES.tx]);
@@ -377,7 +473,7 @@ export class UartBusRouter {
       let connected = false;
       for (const p of candidates) {
         const n = this.env.netlist.netOf(mod.partId, p);
-        if (txNet !== undefined && n !== undefined && n === txNet) {
+        if (n !== undefined && txNets.includes(n)) {
           connected = true;
           break;
         }
@@ -385,6 +481,18 @@ export class UartBusRouter {
       if (!connected) continue;
       if (!isPowered(this.env, mod.partId)) continue;
       const ctx = this.context();
+
+      // If this is a paired HC-05 receiving transparent (non-AT) data, bridge wirelessly to remote Bluetooth peers (e.g. ESP32 BluetoothSerial)
+      if (
+        mod instanceof Hc05Model &&
+        mod.isPaired() &&
+        !/^AT(\b|\+)/i.test(text.trim()) &&
+        this.onBluetoothModuleTx
+      ) {
+        const forwardedToPeer = this.onBluetoothModuleTx(mod.partId, mcuPartId, text);
+        if (forwardedToPeer) continue;
+      }
+
       const response = mod.receive(text, ctx);
       if (response.length > 0) {
         // route response back to mcuPartId RX
@@ -420,10 +528,8 @@ export class UartBusRouter {
       const ctx = this.context();
       const sentence = mod.emit(ctx);
       for (const mcuId of this.mcuPartIds) {
-        const rxPin = this.rxPinOf(mcuId);
-        if (rxPin === undefined) continue;
-        const rxNet = this.mcuRxNet(mcuId, rxPin);
-        if (modTxNet !== undefined && rxNet !== undefined && modTxNet === rxNet) {
+        const rxNets = this.rxNetsOf(mcuId);
+        if (modTxNet !== undefined && rxNets.includes(modTxNet)) {
           const rt = this.runtimes.get(mcuId);
           if (rt) rt.pushSerialRx(sentence);
           const buf = this.rxBuffers.get(mcuId) ?? '';

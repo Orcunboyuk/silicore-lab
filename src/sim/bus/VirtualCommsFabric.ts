@@ -115,7 +115,11 @@ export class VirtualCommsFabric {
   // Wi-Fi / BLE / HTTP registry
   private readonly wifiState = new Map<string, { ssid: string; ip: string; rssi: number; connected: boolean }>();
   private readonly btNames = new Map<string, string>();
+  private readonly btConnectedPeers = new Map<string, string>();
+  private readonly btPins = new Map<string, string>();
   private readonly bleServices = new Map<string, { name: string; lastValue: string }>();
+  private btModuleProvider?: () => Array<{ partId: string; name: string; powered: boolean; paired: boolean }>;
+  private btModuleDeliver?: (hc05PartId: string, text: string) => boolean;
 
   // mqtt broker retained messages
   private readonly mqttRetained = new Map<string, MqttMessage>();
@@ -154,6 +158,8 @@ export class VirtualCommsFabric {
     this.mqttRetained.clear();
     this.wifiState.clear();
     this.btNames.clear();
+    this.btConnectedPeers.clear();
+    this.btPins.clear();
     this.bleServices.clear();
     this.packets.length = 0;
     this.packetSeq = 0;
@@ -627,18 +633,123 @@ export class VirtualCommsFabric {
 
   /* ---- Bluetooth Classic (SPP) & BLE GATT ---- */
 
-  btBegin(srcMcuId: string, deviceName: string): void {
+  setBluetoothModuleBridge(
+    provider: () => Array<{ partId: string; name: string; powered: boolean; paired: boolean }>,
+    deliver: (hc05PartId: string, text: string) => boolean,
+  ): void {
+    this.btModuleProvider = provider;
+    this.btModuleDeliver = deliver;
+  }
+
+  btBegin(srcMcuId: string, deviceName: string, isMaster = false): void {
     this.btNames.set(srcMcuId, deviceName);
     if (!this.btQueues.has(srcMcuId)) this.btQueues.set(srcMcuId, []);
     this.pushPacket({
       id: this.newPacketId(),
       medium: 'bluetooth',
       sourcePartId: srcMcuId,
-      targetPartId: 'SPP-ADV',
+      targetPartId: isMaster ? 'SPP-MASTER' : 'SPP-ADV',
       timestampNs: this.env.nowNs(),
-      summary: `BT SPP READY "${deviceName}"`,
+      summary: `BT SPP ${isMaster ? 'MASTER' : 'READY'} "${deviceName}"`,
       payload: `MAC=${this.macOf(srcMcuId)}`,
     });
+  }
+
+  btSetPin(srcMcuId: string, pin: string): void {
+    this.btPins.set(srcMcuId, pin);
+  }
+
+  btConnect(srcMcuId: string, remoteTarget?: string): boolean {
+    const query = (remoteTarget ?? '').trim().toLowerCase();
+    // 1. Check powered HC-05 / HM-10 Bluetooth modules in the circuit
+    const mods = this.btModuleProvider?.() ?? [];
+    for (const m of mods) {
+      if (!m.powered) continue;
+      const modName = m.name.toLowerCase();
+      const modId = m.partId.toLowerCase();
+      const aliases = [modName, modId, 'hc-05', 'hc05', 'silicore-hc05'];
+      const matches = !query || aliases.some((a) => a === query || a.includes(query) || query.includes(a));
+      if (matches) {
+        this.btConnectedPeers.set(srcMcuId, m.partId);
+        this.pushPacket({
+          id: this.newPacketId(),
+          medium: 'bluetooth',
+          sourcePartId: srcMcuId,
+          targetPartId: m.partId,
+          timestampNs: this.env.nowNs(),
+          summary: `BT SPP CONNECTED "${m.name}"`,
+          payload: `PIN=${this.btPins.get(srcMcuId) ?? '1234'}`,
+          rssiDbm: -46,
+        });
+        return true;
+      }
+    }
+    // 2. Check other MCUs that started BluetoothSerial
+    for (const [otherId, otherName] of this.btNames) {
+      if (otherId === srcMcuId) continue;
+      const lower = otherName.toLowerCase();
+      if (!query || lower === query || lower.includes(query) || otherId.toLowerCase() === query) {
+        this.btConnectedPeers.set(srcMcuId, otherId);
+        this.pushPacket({
+          id: this.newPacketId(),
+          medium: 'bluetooth',
+          sourcePartId: srcMcuId,
+          targetPartId: otherId,
+          timestampNs: this.env.nowNs(),
+          summary: `BT SPP CONNECTED "${otherName}"`,
+          payload: `MAC=${this.macOf(otherId)}`,
+          rssiDbm: -48,
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  btConnected(srcMcuId: string): boolean {
+    const peer = this.btConnectedPeers.get(srcMcuId);
+    if (!peer) return false;
+    const mods = this.btModuleProvider?.() ?? [];
+    const mod = mods.find((m) => m.partId === peer);
+    if (mod) return mod.powered;
+    return this.btNames.has(peer);
+  }
+
+  btDisconnect(srcMcuId: string): void {
+    this.btConnectedPeers.delete(srcMcuId);
+  }
+
+  /** Deliver wireless Bluetooth payload transmitted by an HC-05 module to remote MCUs running BluetoothSerial. */
+  btDeliverFromModule(hc05PartId: string, srcMcuId: string, text: string): boolean {
+    const now = this.env.nowNs();
+    const bytes = Array.from(text).map((ch) => ch.charCodeAt(0) & 0xff);
+    let delivered = false;
+    const targets: string[] = [];
+    for (const otherId of this.mcuPartIds) {
+      if (otherId === srcMcuId) continue;
+      if (!this.btNames.has(otherId) && !this.btConnectedPeers.has(otherId)) continue;
+      let q = this.btQueues.get(otherId);
+      if (!q) {
+        q = [];
+        this.btQueues.set(otherId, q);
+      }
+      for (const b of bytes) q.push(b);
+      delivered = true;
+      targets.push(otherId);
+    }
+    if (delivered) {
+      this.pushPacket({
+        id: this.newPacketId(),
+        medium: 'bluetooth',
+        sourcePartId: hc05PartId,
+        targetPartId: targets.join(','),
+        timestampNs: now,
+        summary: `BT SPP TX (${text.trim().length}B)`,
+        payload: text.trim(),
+        rssiDbm: -48,
+      });
+    }
+    return delivered;
   }
 
   btSend(srcMcuId: string, text: string): void {
@@ -656,11 +767,21 @@ export class VirtualCommsFabric {
       for (const b of bytes) q.push(b);
       delivered = true;
     }
+    // Also bridge wirelessly into any connected/powered HC-05 UART module
+    const peerId = this.btConnectedPeers.get(srcMcuId);
+    const mods = this.btModuleProvider?.() ?? [];
+    for (const m of mods) {
+      if (!m.powered) continue;
+      if (peerId && peerId !== m.partId) continue;
+      if (this.btModuleDeliver?.(m.partId, text)) {
+        delivered = true;
+      }
+    }
     this.pushPacket({
       id: this.newPacketId(),
       medium: 'bluetooth',
       sourcePartId: srcMcuId,
-      targetPartId: delivered ? 'BT-PEER' : 'BT-HOST',
+      targetPartId: peerId ?? (delivered ? 'BT-PEER' : 'BT-HOST'),
       timestampNs: now,
       summary: `BT TX (${text.trim().length}B)`,
       payload: text.trim(),

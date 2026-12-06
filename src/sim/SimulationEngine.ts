@@ -209,8 +209,8 @@ export class SimulationEngine {
           : this.createFallbackHooks(mcuId);
         const wrappedHooks = {
           ...hooks,
-          onSerialTx: (text: string) => {
-            hooks.onSerialTx(text);
+          onSerialTx: (text: string, usbOnly?: boolean) => {
+            if (!usbOnly) hooks.onSerialTx(text);
             this.pushSerialEntry(mcuId, 'tx', text);
           },
         };
