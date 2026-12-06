@@ -16,6 +16,7 @@ export interface WorkbenchCanvasProps {
   wires: WireConnection[];
   snapshot: SimStateSnapshot | null;
   selectedPartId: string | null;
+  selectedPartIds?: string[];
   selectedWireId: string | null;
   toolMode: 'select' | 'dmm';
   wireColor: string;
@@ -24,11 +25,15 @@ export interface WorkbenchCanvasProps {
   fitSignal?: number;
   zoomDeltaSignal?: { seq: number; factor: number };
   onSelectPart: (partId: string | null) => void;
+  onSelectParts?: (partIds: string[]) => void;
   onSelectWire: (wireId: string | null) => void;
   onMovePart: (partId: string, x: number, y: number) => void;
+  onMoveParts?: (moves: Array<{ partId: string; x: number; y: number }>) => void;
   onRotatePart: (partId: string) => void;
+  onRotateParts?: (partIds: string[]) => void;
   onScalePart?: (partId: string, scale: number) => void;
   onDeletePart: (partId: string) => void;
+  onDeleteParts?: (partIds: string[]) => void;
   onAddWire: (wire: WireConnection) => void;
   onDeleteWire: (wireId: string) => void;
   onUpdateWireWaypoints?: (wireId: string, waypoints: { x: number; y: number }[]) => void;
@@ -468,11 +473,31 @@ function pinTypeColor(type: PinType): string {
   }
 }
 
+export function selectPartsInRect(
+  parts: PlacedComponent[],
+  rect: { minX: number; minY: number; maxX: number; maxY: number },
+): string[] {
+  const minX = Math.min(rect.minX, rect.maxX);
+  const maxX = Math.max(rect.minX, rect.maxX);
+  const minY = Math.min(rect.minY, rect.maxY);
+  const maxY = Math.max(rect.minY, rect.maxY);
+  const hits: string[] = [];
+  for (const part of parts) {
+    const def = CATALOG_MAP[part.type];
+    if (!def) continue;
+    const b = getPartBounds(part, def);
+    const intersects = b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY;
+    if (intersects) hits.push(part.id);
+  }
+  return hits;
+}
+
 export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   parts,
   wires,
   snapshot,
   selectedPartId,
+  selectedPartIds,
   selectedWireId,
   toolMode,
   wireColor,
@@ -481,11 +506,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   fitSignal = 0,
   zoomDeltaSignal,
   onSelectPart,
+  onSelectParts,
   onSelectWire,
   onMovePart,
+  onMoveParts,
   onRotatePart,
+  onRotateParts,
   onScalePart,
   onDeletePart,
+  onDeleteParts,
   onAddWire,
   onDeleteWire,
   onUpdateWireWaypoints,
@@ -500,6 +529,23 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const t = UI_TEXT[lang];
 
+  const activeSelectedIds = useMemo(
+    () => (selectedPartIds !== undefined ? selectedPartIds : selectedPartId ? [selectedPartId] : []),
+    [selectedPartIds, selectedPartId],
+  );
+  const selectedPartSet = useMemo(() => new Set(activeSelectedIds), [activeSelectedIds]);
+
+  const applySelectedPartIds = useCallback(
+    (ids: string[]) => {
+      if (onSelectParts) {
+        onSelectParts(ids);
+      } else {
+        onSelectPart(ids[0] ?? null);
+      }
+    },
+    [onSelectParts, onSelectPart],
+  );
+
   const [cam, setCam] = useState<{ panX: number; panY: number; zoom: number }>({
     panX: 80,
     panY: 60,
@@ -509,19 +555,35 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
 
   // Interactive operations
   const dragPartRef = useRef<{
-    partId: string;
+    items: Array<{ partId: string; origX: number; origY: number }>;
     startClientX: number;
     startClientY: number;
-    origX: number;
-    origY: number;
     moved: boolean;
   } | null>(null);
+
+  const marqueeRef = useRef<{
+    startWorld: WorldPoint;
+    curWorld: WorldPoint;
+    startClientX: number;
+    startClientY: number;
+    additive: boolean;
+    baseIds: string[];
+    active: boolean;
+  } | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const rightPanMovedRef = useRef(false);
 
   const panRef = useRef<{
     startClientX: number;
     startClientY: number;
     origPanX: number;
     origPanY: number;
+    isRightButton?: boolean;
   } | null>(null);
 
   const dragWpRef = useRef<{
@@ -759,25 +821,34 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       } else if (e.key === 'Escape') {
         if (pinContextMenu) {
           setPinContextMenu(null);
+        } else if (marqueeRef.current) {
+          marqueeRef.current = null;
+          setMarqueeBox(null);
         } else if (wiringFrom) {
           setWiringFrom(null);
           setWiringWaypoints([]);
         } else {
-          onSelectPart(null);
+          applySelectedPartIds([]);
           onSelectWire(null);
         }
-      } else if ((e.key === 'r' || e.key === 'R') && selectedPartId && !e.ctrlKey && !e.metaKey) {
+      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'a' || e.key === 'A')) {
         e.preventDefault();
-        onRotatePart(selectedPartId);
+        applySelectedPartIds(parts.map((p) => p.id));
+        onSelectWire(null);
+      } else if ((e.key === 'r' || e.key === 'R') && activeSelectedIds.length > 0 && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        if (onRotateParts) onRotateParts(activeSelectedIds);
+        else if (selectedPartId) onRotatePart(selectedPartId);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedWireId) {
           e.preventDefault();
           onDeleteWire(selectedWireId);
           onSelectWire(null);
-        } else if (selectedPartId) {
+        } else if (activeSelectedIds.length > 0) {
           e.preventDefault();
-          onDeletePart(selectedPartId);
-          onSelectPart(null);
+          if (onDeleteParts) onDeleteParts(activeSelectedIds);
+          else if (selectedPartId) onDeletePart(selectedPartId);
+          applySelectedPartIds([]);
         }
       } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
@@ -805,15 +876,20 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
+    parts,
     wiringFrom,
+    pinContextMenu,
     selectedPartId,
+    activeSelectedIds,
     selectedWireId,
     selectedPartScale,
     onRotatePart,
+    onRotateParts,
     onScalePart,
     onDeletePart,
+    onDeleteParts,
     onDeleteWire,
-    onSelectPart,
+    applySelectedPartIds,
     onSelectWire,
     fitView,
   ]);
@@ -888,12 +964,33 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       return;
     }
 
-    // Right click cancels active wire
-    if (e.button === 2 && wiringFrom) {
-      e.preventDefault();
-      setWiringFrom(null);
-      setWiringWaypoints([]);
-      return;
+    // Right click cancels active wire; otherwise right-drag pans canvas
+    if (e.button === 2) {
+      if (wiringFrom) {
+        e.preventDefault();
+        setWiringFrom(null);
+        setWiringWaypoints([]);
+        return;
+      }
+      const target = e.target as Element;
+      const isBg = target === svgRef.current || target.getAttribute('data-canvas-bg') === '1';
+      if (isBg) {
+        e.preventDefault();
+        rightPanMovedRef.current = false;
+        panRef.current = {
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origPanX: cam.panX,
+          origPanY: cam.panY,
+          isRightButton: true,
+        };
+        try {
+          (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic events
+        }
+        return;
+      }
     }
 
     // Clicking empty canvas background
@@ -911,16 +1008,42 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
 
     if (panRef.current) return;
     setPinContextMenu(null);
-    // Start pan from empty canvas drag + deselect
-    onSelectPart(null);
+
+    // Touch single-finger drag pans canvas; mouse left-drag draws marquee selection box
+    if (e.pointerType === 'touch' || toolMode !== 'select') {
+      applySelectedPartIds([]);
+      onSelectWire(null);
+      panRef.current = {
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origPanX: cam.panX,
+        origPanY: cam.panY,
+      };
+      try {
+        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic events
+      }
+      return;
+    }
+
+    const startWorld = clientToWorld(e.clientX, e.clientY);
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     onSelectWire(null);
-    panRef.current = {
+    marqueeRef.current = {
+      startWorld,
+      curWorld: startWorld,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      origPanX: cam.panX,
-      origPanY: cam.panY,
+      additive,
+      baseIds: additive ? [...activeSelectedIds] : [],
+      active: false,
     };
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic events
+    }
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -952,11 +1075,31 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       userAdjustedCamRef.current = true;
       const dx = e.clientX - panRef.current.startClientX;
       const dy = e.clientY - panRef.current.startClientY;
+      if (panRef.current.isRightButton && Math.hypot(dx, dy) > 4) {
+        rightPanMovedRef.current = true;
+      }
       setCam((prev) => ({
         ...prev,
         panX: panRef.current!.origPanX + dx,
         panY: panRef.current!.origPanY + dy,
       }));
+      return;
+    }
+
+    if (marqueeRef.current) {
+      const m = marqueeRef.current;
+      const screenDist = Math.hypot(e.clientX - m.startClientX, e.clientY - m.startClientY);
+      if (!m.active && screenDist < 4) return;
+      m.active = true;
+      m.curWorld = worldPt;
+      const minX = Math.min(m.startWorld.x, worldPt.x);
+      const minY = Math.min(m.startWorld.y, worldPt.y);
+      const maxX = Math.max(m.startWorld.x, worldPt.x);
+      const maxY = Math.max(m.startWorld.y, worldPt.y);
+      setMarqueeBox({ x: minX, y: minY, w: maxX - minX, h: maxY - minY });
+      const inside = selectPartsInRect(parts, { minX, minY, maxX, maxY });
+      const combined = m.additive ? Array.from(new Set([...m.baseIds, ...inside])) : inside;
+      applySelectedPartIds(combined);
       return;
     }
 
@@ -987,7 +1130,18 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       d.moved = true;
       const dxWorld = (e.clientX - d.startClientX) / cam.zoom;
       const dyWorld = (e.clientY - d.startClientY) / cam.zoom;
-      onMovePart(d.partId, snap(d.origX + dxWorld), snap(d.origY + dyWorld));
+      if (d.items.length > 1 && onMoveParts) {
+        onMoveParts(
+          d.items.map((it) => ({
+            partId: it.partId,
+            x: snap(it.origX + dxWorld),
+            y: snap(it.origY + dyWorld),
+          })),
+        );
+      } else if (d.items.length > 0) {
+        const first = d.items[0];
+        onMovePart(first.partId, snap(first.origX + dxWorld), snap(first.origY + dyWorld));
+      }
     }
   };
 
@@ -995,6 +1149,14 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) {
       pinchRef.current = null;
+    }
+    if (marqueeRef.current) {
+      const m = marqueeRef.current;
+      if (!m.active && !m.additive) {
+        applySelectedPartIds([]);
+      }
+      marqueeRef.current = null;
+      setMarqueeBox(null);
     }
     panRef.current = null;
     dragPartRef.current = null;
@@ -1182,6 +1344,12 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
         onPointerCancel={handleSvgPointerUp}
+        onContextMenu={(e) => {
+          if (rightPanMovedRef.current || wiringFrom) {
+            e.preventDefault();
+            rightPanMovedRef.current = false;
+          }
+        }}
       >
         <defs>
           <pattern
@@ -1234,7 +1402,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             const visual = snapshot?.visuals.get(part.id);
             const branch = snapshot?.branches.get(part.id);
             const ercSev = partHasErcMap.get(part.id);
-            const selected = selectedPartId === part.id;
+            const selected = selectedPartSet.has(part.id);
+            const isPrimarySelected = selected && activeSelectedIds.length === 1;
             const w = def.width;
             const h = def.height;
             const s = getPartScale(part);
@@ -1244,18 +1413,35 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
               <g
                 key={part.id}
                 data-part-id={part.id}
+                data-selected={selected ? '1' : undefined}
                 transform={`translate(${part.x + w / 2}, ${part.y + h / 2}) rotate(${part.rotation}) scale(${s}) translate(${-w / 2}, ${-h / 2})`}
                 onPointerDown={(e) => {
                   if (e.button !== 0 || spacePressed) return;
                   e.stopPropagation();
-                  onSelectPart(part.id);
                   onSelectWire(null);
+                  const isToggle = e.shiftKey || e.ctrlKey || e.metaKey;
+                  let nextIds: string[];
+                  if (isToggle) {
+                    nextIds = selectedPartSet.has(part.id)
+                      ? activeSelectedIds.filter((id) => id !== part.id)
+                      : [...activeSelectedIds, part.id];
+                    applySelectedPartIds(nextIds);
+                    return;
+                  }
+                  if (selectedPartSet.has(part.id) && activeSelectedIds.length > 1) {
+                    nextIds = activeSelectedIds;
+                  } else {
+                    nextIds = [part.id];
+                    applySelectedPartIds(nextIds);
+                  }
+                  const dragItems = nextIds
+                    .map((id) => parts.find((p) => p.id === id))
+                    .filter((p): p is PlacedComponent => Boolean(p))
+                    .map((p) => ({ partId: p.id, origX: p.x, origY: p.y }));
                   dragPartRef.current = {
-                    partId: part.id,
+                    items: dragItems,
                     startClientX: e.clientX,
                     startClientY: e.clientY,
-                    origX: part.x,
-                    origY: part.y,
                     moved: false,
                   };
                 }}
@@ -1497,13 +1683,28 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   ];
                   return (
                     <g>
+                      {!isPrimarySelected && (
+                        <rect
+                          x={-4}
+                          y={-4}
+                          width={w + 8}
+                          height={h + 8}
+                          rx={5}
+                          fill="var(--accent-copper)"
+                          fillOpacity={0.08}
+                          stroke="var(--accent-copper)"
+                          strokeWidth={1.2}
+                          strokeDasharray="4 3"
+                          pointerEvents="none"
+                        />
+                      )}
                       <g pointerEvents="none" stroke="var(--accent-copper)" strokeWidth={1.8} fill="none">
                         <path d="M-4,4 L-4,-4 L4,-4" />
                         <path d={`M${w - 4},-4 L${w + 4},-4 L${w + 4},4`} />
                         <path d={`M-4,${h - 4} L-4,${h + 4} L4,${h + 4}`} />
                         <path d={`M${w - 4},${h + 4} L${w + 4},${h + 4} L${w + 4},${h - 4}`} />
                       </g>
-                      {onScalePart &&
+                      {isPrimarySelected && onScalePart &&
                         corners.map((c) => (
                           <g
                             key={c.key}
@@ -2045,6 +2246,21 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             </g>
             );
           })()}
+          {/* Layer 7: Marquee Box Selection Overlay */}
+          {marqueeBox && (
+            <rect
+              data-testid="marquee-selection-box"
+              x={marqueeBox.x}
+              y={marqueeBox.y}
+              width={marqueeBox.w}
+              height={marqueeBox.h}
+              fill="rgba(245, 158, 11, 0.14)"
+              stroke="#f59e0b"
+              strokeWidth={Math.max(1, 1.4 / cam.zoom)}
+              strokeDasharray={`${5 / cam.zoom} ${3 / cam.zoom}`}
+              pointerEvents="none"
+            />
+          )}
         </g>
       </svg>
 
@@ -2123,8 +2339,9 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       </div>
 
       {/* Quick Selection Action Pill (moves top-right on narrow mobile screens to avoid zoom bar overlap) */}
-      {(selectedPartId || selectedWireId) && (() => {
+      {(activeSelectedIds.length > 0 || selectedWireId) && (() => {
         const isNarrow = (containerRef.current?.clientWidth ?? 800) < 520;
+        const multiCount = activeSelectedIds.length;
         return (
         <div
           data-testid="canvas-selection-actions"
@@ -2145,21 +2362,26 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             zIndex: 15,
           }}
         >
-          <span style={{ maxWidth: 88, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink-secondary)' }}>
-            {selectedPartId ?? selectedWireId}
+          <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink-secondary)' }}>
+            {multiCount > 1
+              ? (lang === 'tr' ? `${multiCount} seçili` : `${multiCount} selected`)
+              : (selectedPartId ?? selectedWireId)}
           </span>
-          {selectedPartId && (
+          {multiCount > 0 && (
             <>
               <button
                 type="button"
                 className="wb-mini-btn"
                 data-testid="btn-canvas-rotate"
                 title={lang === 'tr' ? '90° Döndür (R)' : 'Rotate 90° (R)'}
-                onClick={() => onRotatePart(selectedPartId)}
+                onClick={() => {
+                  if (onRotateParts) onRotateParts(activeSelectedIds);
+                  else if (selectedPartId) onRotatePart(selectedPartId);
+                }}
               >
                 ↻
               </button>
-              {onScalePart && (
+              {multiCount === 1 && selectedPartId && onScalePart && (
                 <>
                   <button
                     type="button"
@@ -2223,9 +2445,10 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
               if (selectedWireId) {
                 onDeleteWire(selectedWireId);
                 onSelectWire(null);
-              } else if (selectedPartId) {
-                onDeletePart(selectedPartId);
-                onSelectPart(null);
+              } else if (activeSelectedIds.length > 0) {
+                if (onDeleteParts) onDeleteParts(activeSelectedIds);
+                else if (selectedPartId) onDeletePart(selectedPartId);
+                applySelectedPartIds([]);
               }
             }}
           >

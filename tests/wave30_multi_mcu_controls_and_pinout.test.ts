@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG_MAP } from '../src/catalog';
-import { getPinBusTag } from '../src/components/canvas/WorkbenchCanvas';
+import { getPinBusTag, selectPartsInRect } from '../src/components/canvas/WorkbenchCanvas';
 import { SimulationEngine } from '../src/sim/SimulationEngine';
 import { PROJECT_TEMPLATES } from '../src/templates/projects';
 import type { PlacedComponent } from '../src/types/simulator';
@@ -266,5 +266,22 @@ describe('Wave 30 — Per-MCU Power/Run Controls, Multi-MCU Isolation, Bus Pin L
 
     // Teensy 4.1: authentic 2x24 PJRC layout
     expect(CATALOG_MAP['teensy-41'].pins.length).toBe(48);
+  });
+
+  it('selectPartsInRect accurately selects all intersecting components regardless of drag direction', () => {
+    const parts: PlacedComponent[] = [
+      { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
+      { id: 'r1', type: 'resistor', x: 700, y: 50, rotation: 0, attrs: {} },
+      { id: 'led1', type: 'led', x: 820, y: 120, rotation: 0, attrs: {} },
+      { id: 'far', type: 'dht22', x: 1400, y: 800, rotation: 0, attrs: {} },
+    ];
+    // Drag top-left to bottom-right covering r1 & led1
+    const hit1 = selectPartsInRect(parts, { minX: 680, minY: 20, maxX: 900, maxY: 220 });
+    expect(hit1).toEqual(['r1', 'led1']);
+    // Reverse drag bottom-right to top-left covering uno & r1
+    const hit2 = selectPartsInRect(parts, { minX: 730, minY: 100, maxX: 500, maxY: 20 });
+    expect(hit2).toEqual(['uno', 'r1']);
+    // Empty space drag selects nothing
+    expect(selectPartsInRect(parts, { minX: 1000, minY: 400, maxX: 1100, maxY: 500 })).toEqual([]);
   });
 });

@@ -219,7 +219,11 @@ export const App: React.FC = () => {
   const [compileDiags, setCompileDiags] = useState<CompileDiagnostic[]>([]);
   const [buildStatus, setBuildStatus] = useState<'idle' | 'ok' | 'error'>('idle');
 
-  const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
+  const [selectedPartIds, setSelectedPartIds] = useState<string[]>([]);
+  const selectedPartId = selectedPartIds[0] ?? null;
+  const setSelectedPartId = useCallback((id: string | null) => {
+    setSelectedPartIds(id ? [id] : []);
+  }, []);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [toolMode, setToolMode] = useState<'select' | 'dmm'>('select');
   const [wireColor, setWireColor] = useState('#22c55e');
@@ -675,29 +679,50 @@ function findFreePlacement(
   );
 
   const handleDuplicateSelected = useCallback(() => {
-    if (!selectedPartId) return;
-    const orig = parts.find((p) => p.id === selectedPartId);
-    const def = orig ? CATALOG_MAP[orig.type] : undefined;
-    if (!orig || !def) return;
+    const targetIds = selectedPartIds.length > 0 ? selectedPartIds : selectedPartId ? [selectedPartId] : [];
+    if (targetIds.length === 0) return;
+    const originals = targetIds
+      .map((id) => parts.find((p) => p.id === id))
+      .filter((p): p is PlacedComponent => Boolean(p));
+    if (originals.length === 0) return;
     recordHistorySnapshot(parts, wires);
-    const existingNums = parts
-      .filter((p) => p.type === def.type)
-      .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
-    const nextNum = existingNums.length ? Math.max(...existingNums) + 1 : 1;
-    const prefix = def.shortName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'part';
-    const dup: PlacedComponent = {
-      id: `${prefix}${nextNum}`,
-      type: orig.type,
-      x: orig.x + 30,
-      y: orig.y + 30,
-      rotation: orig.rotation,
-      ...(orig.scale !== undefined ? { scale: orig.scale } : {}),
-      attrs: { ...orig.attrs },
-    };
-    pushCircuitUpdate([...parts, dup], wires);
-    setSelectedPartId(dup.id);
+    const idMap = new Map<string, string>();
+    const workingParts = [...parts];
+    const newDups: PlacedComponent[] = [];
+    for (const orig of originals) {
+      const def = CATALOG_MAP[orig.type];
+      if (!def) continue;
+      const existingNums = workingParts
+        .filter((p) => p.type === def.type)
+        .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
+      const nextNum = existingNums.length ? Math.max(...existingNums) + 1 : 1;
+      const prefix = def.shortName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'part';
+      const dup: PlacedComponent = {
+        id: `${prefix}${nextNum}`,
+        type: orig.type,
+        x: orig.x + 30,
+        y: orig.y + 30,
+        rotation: orig.rotation,
+        ...(orig.scale !== undefined ? { scale: orig.scale } : {}),
+        attrs: { ...orig.attrs },
+      };
+      idMap.set(orig.id, dup.id);
+      workingParts.push(dup);
+      newDups.push(dup);
+    }
+    const dupWires: WireConnection[] = wires
+      .filter((w) => idMap.has(w.from.partId) && idMap.has(w.to.partId))
+      .map((w, idx) => ({
+        ...w,
+        id: `w_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        from: { partId: idMap.get(w.from.partId)!, pinId: w.from.pinId },
+        to: { partId: idMap.get(w.to.partId)!, pinId: w.to.pinId },
+        waypoints: w.waypoints?.map((pt) => ({ x: pt.x + 30, y: pt.y + 30 })),
+      }));
+    pushCircuitUpdate(workingParts, [...wires, ...dupWires]);
+    setSelectedPartIds(newDups.map((d) => d.id));
     setSelectedWireId(null);
-  }, [selectedPartId, parts, wires, pushCircuitUpdate, recordHistorySnapshot]);
+  }, [selectedPartIds, selectedPartId, parts, wires, pushCircuitUpdate, recordHistorySnapshot]);
 
   const handleSetPartLabel = useCallback(
     (partId: string, label: string) => {
@@ -766,11 +791,43 @@ function findFreePlacement(
     [parts, wires, recordHistorySnapshot],
   );
 
+  const handleMoveParts = useCallback(
+    (moves: Array<{ partId: string; x: number; y: number }>) => {
+      if (moves.length === 0) return;
+      const now = Date.now();
+      if (now - lastMoveHistoryTsRef.current > 450) {
+        recordHistorySnapshot(parts, wires);
+      }
+      lastMoveHistoryTsRef.current = now;
+      const moveMap = new Map(moves.map((m) => [m.partId, m]));
+      const next = parts.map((p) => {
+        const m = moveMap.get(p.id);
+        return m ? { ...p, x: m.x, y: m.y } : p;
+      });
+      setParts(next);
+      workerRef.current?.send({ type: 'updateCircuit', parts: next, wires });
+    },
+    [parts, wires, recordHistorySnapshot],
+  );
+
   const handleRotatePart = useCallback(
     (partId: string) => {
       recordHistorySnapshot(parts, wires);
       const next = parts.map((p) =>
         p.id === partId ? { ...p, rotation: ((p.rotation + 90) % 360) as 0 | 90 | 180 | 270 } : p,
+      );
+      pushCircuitUpdate(next, wires);
+    },
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+  );
+
+  const handleRotateParts = useCallback(
+    (partIds: string[]) => {
+      if (partIds.length === 0) return;
+      const idSet = new Set(partIds);
+      recordHistorySnapshot(parts, wires);
+      const next = parts.map((p) =>
+        idSet.has(p.id) ? { ...p, rotation: ((p.rotation + 90) % 360) as 0 | 90 | 180 | 270 } : p,
       );
       pushCircuitUpdate(next, wires);
     },
@@ -793,15 +850,22 @@ function findFreePlacement(
     [parts, wires, recordHistorySnapshot],
   );
 
-  const handleDeletePart = useCallback(
-    (partId: string) => {
+  const handleDeleteParts = useCallback(
+    (partIds: string[]) => {
+      if (partIds.length === 0) return;
+      const idSet = new Set(partIds);
       recordHistorySnapshot(parts, wires);
-      const nextParts = parts.filter((p) => p.id !== partId);
-      const nextWires = wires.filter((w) => w.from.partId !== partId && w.to.partId !== partId);
+      const nextParts = parts.filter((p) => !idSet.has(p.id));
+      const nextWires = wires.filter((w) => !idSet.has(w.from.partId) && !idSet.has(w.to.partId));
       pushCircuitUpdate(nextParts, nextWires);
-      if (selectedPartId === partId) setSelectedPartId(null);
+      setSelectedPartIds((prev) => prev.filter((id) => !idSet.has(id)));
     },
-    [parts, wires, selectedPartId, pushCircuitUpdate, recordHistorySnapshot],
+    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+  );
+
+  const handleDeletePart = useCallback(
+    (partId: string) => handleDeleteParts([partId]),
+    [handleDeleteParts],
   );
 
   const handleAddWire = useCallback(
@@ -1034,7 +1098,7 @@ function findFreePlacement(
         toolMode={toolMode}
         wireColor={wireColor}
         activeTemplateTitle={activeTemplateTitle}
-        canRotateOrDelete={Boolean(selectedPartId || selectedWireId)}
+        canRotateOrDelete={Boolean(selectedPartIds.length > 0 || selectedWireId)}
         leftPanelOpen={leftPanelOpen}
         canUndo={historyState.canUndo}
         canRedo={historyState.canRedo}
@@ -1075,10 +1139,10 @@ function findFreePlacement(
         onToggleLang={() => setLang((prev) => (prev === 'tr' ? 'en' : 'tr'))}
         onSetToolMode={setToolMode}
         onSetWireColor={setWireColor}
-        onRotateSelected={() => selectedPartId && handleRotatePart(selectedPartId)}
+        onRotateSelected={() => selectedPartIds.length > 0 && handleRotateParts(selectedPartIds)}
         onDeleteSelected={() => {
           if (selectedWireId) handleDeleteWire(selectedWireId);
-          else if (selectedPartId) handleDeletePart(selectedPartId);
+          else if (selectedPartIds.length > 0) handleDeleteParts(selectedPartIds);
         }}
         onOpenTemplates={() => setTemplatesOpen(true)}
         onOpenGrader={() => setGraderOpen(true)}
@@ -1118,6 +1182,7 @@ function findFreePlacement(
               wires={wires}
               snapshot={snapshot}
               selectedPartId={selectedPartId}
+              selectedPartIds={selectedPartIds}
               selectedWireId={selectedWireId}
               toolMode={toolMode}
               wireColor={wireColor}
@@ -1125,11 +1190,15 @@ function findFreePlacement(
               lang={lang}
               fitSignal={fitSignal}
               onSelectPart={setSelectedPartId}
+              onSelectParts={setSelectedPartIds}
               onSelectWire={setSelectedWireId}
               onMovePart={handleMovePart}
+              onMoveParts={handleMoveParts}
               onRotatePart={handleRotatePart}
+              onRotateParts={handleRotateParts}
               onScalePart={handleScalePart}
               onDeletePart={handleDeletePart}
+              onDeleteParts={handleDeleteParts}
               onAddWire={handleAddWire}
               onDeleteWire={handleDeleteWire}
               onUpdateWireWaypoints={handleUpdateWireWaypoints}
