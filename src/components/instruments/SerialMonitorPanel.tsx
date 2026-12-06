@@ -6,6 +6,7 @@ export interface SerialMonitorPanelProps {
   snapshot: SimStateSnapshot | null;
   mode: 'monitor' | 'plotter';
   lang: Lang;
+  initialMcuId?: string;
   onSendSerialRx: (partId: string, text: string) => void;
 }
 
@@ -26,13 +27,14 @@ export const SerialMonitorPanel: React.FC<SerialMonitorPanelProps> = ({
   snapshot,
   mode,
   lang,
+  initialMcuId,
   onSendSerialRx,
 }) => {
   const mcuIds = useMemo(
     () => (snapshot ? Array.from(snapshot.mcuTelemetry.keys()) : []),
     [snapshot],
   );
-  const [targetMcu, setTargetMcu] = useState<string>('');
+  const [targetMcu, setTargetMcu] = useState<string>(initialMcuId ?? '');
   const [monitorBaud, setMonitorBaud] = useState<'auto' | number>('auto');
   const [txInput, setTxInput] = useState('');
   const [lineEnding, setLineEnding] = useState<'nl' | 'crlf' | 'none'>('nl');

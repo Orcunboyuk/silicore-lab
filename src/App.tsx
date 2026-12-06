@@ -18,12 +18,18 @@ import type {
   WireEndpoint,
 } from './types/simulator';
 import { fromWokwiDiagramJson, toWokwiDiagramJson } from './utils/diagramConverter';
+import { pruneFilesForDeletedMcus } from './utils/mcuFileCleanup';
 import { getPartBounds, WorkbenchCanvas } from './components/canvas/WorkbenchCanvas';
 import { CodeEditorPanel } from './components/editor/CodeEditorPanel';
 import { DiagramJsonPanel } from './components/editor/DiagramJsonPanel';
 import { ProjectGuidePanel } from './components/editor/ProjectGuidePanel';
 import { BusSnifferPanel } from './components/instruments/BusSnifferPanel';
 import { ClassroomGraderModal } from './components/instruments/ClassroomGraderModal';
+import {
+  FloatingInstrumentWindow,
+  type FloatingInstrumentKind,
+  type FloatingWindowSpec,
+} from './components/instruments/FloatingInstrumentWindow';
 import { LogicAnalyzerPanel } from './components/instruments/LogicAnalyzerPanel';
 import { MultimeterOverlay } from './components/instruments/MultimeterOverlay';
 import { OscilloscopePanel } from './components/instruments/OscilloscopePanel';
@@ -81,11 +87,13 @@ function loadSavedProject(): SavedProjectPayload | null {
     if (
       !data ||
       !Array.isArray(data.parts) ||
-      data.parts.length === 0 ||
       !Array.isArray(data.wires) ||
-      !Array.isArray(data.files) ||
-      data.files.length === 0
+      !Array.isArray(data.files)
     ) {
+      return null;
+    }
+    const isIntentionalEmpty = data.templateId === 'empty-workbench';
+    if (!isIntentionalEmpty && data.parts.length === 0) {
       return null;
     }
     if (!data.parts.every((p) => p && typeof p.type === 'string' && Boolean(CATALOG_MAP[p.type]))) {
@@ -200,7 +208,7 @@ export const App: React.FC = () => {
   const [wires, setWires] = useState<WireConnection[]>(() => initialProject.wires);
   const [files, setFiles] = useState<ProjectFile[]>(() => initialProject.files);
   const [activeFileName, setActiveFileName] = useState(
-    initialProject.files[0]?.name ?? 'sketch.ino',
+    initialProject.files[0]?.name ?? '',
   );
   const [codeDirty, setCodeDirty] = useState(false);
 
@@ -261,6 +269,11 @@ export const App: React.FC = () => {
   const [strictPhysics, setStrictPhysics] = useState(true);
   const [ambientTempC, setAmbientTempC] = useState(25);
   const [fitSignal, setFitSignal] = useState(1);
+  const [canvasSplit, setCanvasSplit] = useState<'none' | 'vertical' | 'horizontal'>('none');
+  const [canvasSplitPct, setCanvasSplitPct] = useState<number>(50);
+  const [floatingWindows, setFloatingWindows] = useState<FloatingWindowSpec[]>([]);
+  const nextZIndexRef = useRef<number>(60);
+  const canvasSplitWrapRef = useRef<HTMLDivElement | null>(null);
 
   const workerRef = useRef<SimWorkerClient | null>(null);
   const piezoRef = useRef<PiezoSynth | null>(null);
@@ -546,6 +559,160 @@ export const App: React.FC = () => {
     syncHistoryFlags();
   }, [pushCircuitUpdate, syncHistoryFlags]);
 
+  const handleNewEmptyWorkbench = useCallback(() => {
+    piezoRef.current?.stopTone();
+    historyRef.current = { past: [], future: [] };
+    syncHistoryFlags();
+    setActiveTemplateId('empty-workbench');
+    setParts([]);
+    setWires([]);
+    setFiles([]);
+    setActiveFileName('');
+    setCodeDirty(false);
+    setBuildStatus('idle');
+    setCompileDiags([]);
+    setSelectedPartIds([]);
+    setSelectedWireId(null);
+    setLogicProbes([]);
+    setScopeProbes([]);
+    setProjectResetKey((k) => k + 1);
+    setFitSignal((s) => s + 1);
+    workerRef.current?.send({
+      type: 'load',
+      parts: [],
+      wires: [],
+      files: [],
+      autoStart: false,
+    });
+    workerRef.current?.send({
+      type: 'setProbes',
+      logicProbes: [],
+      scopeProbes: [],
+    });
+  }, [syncHistoryFlags]);
+
+  const handleDeleteFile = useCallback(
+    (name: string) => {
+      const nextFiles = files.filter((f) => f.name !== name);
+      setFiles(nextFiles);
+      if (activeFileName === name) {
+        setActiveFileName(nextFiles[0]?.name ?? '');
+      }
+      setCodeDirty(false);
+      setCompileDiags((prev) => prev.filter((d) => d.file !== name));
+      workerRef.current?.send({
+        type: 'load',
+        parts,
+        wires,
+        files: nextFiles,
+        autoStart: Boolean(snapshot?.running && !snapshot?.paused && nextFiles.length > 0),
+      });
+    },
+    [files, activeFileName, parts, wires, snapshot?.running, snapshot?.paused],
+  );
+
+  const handleCycleCanvasSplit = useCallback(() => {
+    setCanvasSplit((prev) =>
+      prev === 'none' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'none',
+    );
+    setCanvasSplitPct(50);
+    setFitSignal((s) => s + 1);
+  }, []);
+
+  const handleStartResizeCanvasSplit = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const wrap = canvasSplitWrapRef.current;
+    if (!wrap) return;
+    const isVert = canvasSplit === 'vertical';
+    const onMove = (ev: PointerEvent) => {
+      const rect = wrap.getBoundingClientRect();
+      if (isVert) {
+        const pct = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+        setCanvasSplitPct(Math.max(25, Math.min(75, Math.round(pct))));
+      } else {
+        const pct = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+        setCanvasSplitPct(Math.max(25, Math.min(75, Math.round(pct))));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const openFloatingInstrument = useCallback(
+    (kind: FloatingInstrumentKind, forcedMcuId?: string) => {
+      const mcuList = parts.filter((p) => Boolean(CATALOG_MAP[p.type]?.mcu)).map((p) => p.id);
+      let chosenMcu = forcedMcuId;
+      if (!chosenMcu && (kind === 'serial' || kind === 'plotter')) {
+        const usedMcus = new Set(
+          floatingWindows
+            .filter((w) => w.kind === kind && w.initialMcuId)
+            .map((w) => w.initialMcuId!),
+        );
+        chosenMcu = mcuList.find((id) => !usedMcus.has(id)) ?? mcuList[0];
+      }
+      const sameKindCount = floatingWindows.filter((w) => w.kind === kind).length + 1;
+      const baseLabels: Record<FloatingInstrumentKind, [string, string]> = {
+        serial: ['Seri Monitör', 'Serial Monitor'],
+        plotter: ['Seri Çizici', 'Serial Plotter'],
+        logic: ['Lojik Analizör', 'Logic Analyzer'],
+        scope: ['Osiloskop / FFT', 'Oscilloscope / FFT'],
+        silicon: ['CPU / RAM Müfettişi', 'CPU / RAM Inspector'],
+        bus: ['I2C / Bus Dinleyici', 'I2C / Bus Sniffer'],
+        power: ['Güç & ERC Analizi', 'Power & ERC'],
+      };
+      const [trName, enName] = baseLabels[kind];
+      const titleBase = lang === 'tr' ? trName : enName;
+      const title =
+        kind === 'serial'
+          ? `${titleBase} #${sameKindCount}${chosenMcu ? ` (${chosenMcu})` : ''}`
+          : sameKindCount > 1
+            ? `${titleBase} #${sameKindCount}`
+            : titleBase;
+      const offset = (floatingWindows.length % 6) * 28;
+      const defaultW = kind === 'scope' || kind === 'logic' ? 540 : 440;
+      const defaultH = kind === 'scope' || kind === 'logic' ? 320 : 280;
+      const maxLeft = Math.max(24, (typeof window !== 'undefined' ? window.innerWidth : 1280) - defaultW - 24);
+      const maxTop = Math.max(56, (typeof window !== 'undefined' ? window.innerHeight : 800) - defaultH - 36);
+      const x = Math.min(maxLeft, 90 + offset);
+      const y = Math.min(maxTop, 74 + offset);
+      const z = ++nextZIndexRef.current;
+      const id = `win_${kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      setFloatingWindows((prev) => [
+        ...prev,
+        {
+          id,
+          kind,
+          title,
+          initialMcuId: chosenMcu,
+          x,
+          y,
+          w: defaultW,
+          h: defaultH,
+          zIndex: z,
+          minimized: false,
+        },
+      ]);
+    },
+    [parts, floatingWindows, lang],
+  );
+
+  const focusFloatingWindow = useCallback((id: string) => {
+    const z = ++nextZIndexRef.current;
+    setFloatingWindows((prev) => prev.map((w) => (w.id === id ? { ...w, zIndex: z } : w)));
+  }, []);
+
+  const updateFloatingWindow = useCallback((id: string, patch: Partial<FloatingWindowSpec>) => {
+    setFloatingWindows((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)));
+  }, []);
+
+  const closeFloatingWindow = useCallback((id: string) => {
+    setFloatingWindows((prev) => prev.filter((w) => w.id !== id));
+  }, []);
+
   const handleResetTemplate = useCallback(() => {
     const tpl =
       PROJECT_TEMPLATES.find((item) => item.id === activeTemplateId) ??
@@ -637,8 +804,8 @@ function findFreePlacement(
         setScopeProbes(updatedProbes.scope);
       }
       const existingMcuCount = parts.filter((p) => Boolean(CATALOG_MAP[p.type]?.mcu)).length;
-      if (def.mcu && existingMcuCount > 0) {
-        // Give each newly added secondary MCU its own blank sketch file so it never clones MCU #1's firmware
+      if (def.mcu && (existingMcuCount > 0 || files.length === 0)) {
+        // Give each newly added MCU (secondary OR first MCU on an empty bench) its own clean sketch tab
         const isPy =
           def.mcu.supportedLanguages.includes('micropython') &&
           !def.mcu.supportedLanguages.includes('cpp');
@@ -649,7 +816,7 @@ function findFreePlacement(
             language: isPy ? 'micropython' : 'cpp',
             content: isPy
               ? `# ${newPart.id} (${def.shortName})\nfrom machine import Pin\nimport time\n`
-              : `// ${newPart.id} (${def.shortName})\nvoid setup() {\n}\n\nvoid loop() {\n}\n`,
+              : `// ${newPart.id} (${def.shortName})\nvoid setup() {\n  Serial.begin(115200);\n}\n\nvoid loop() {\n  delay(100);\n}\n`,
           };
           const nextFiles = [...files, blankFile];
           setFiles(nextFiles);
@@ -898,10 +1065,39 @@ function findFreePlacement(
       recordHistorySnapshot(parts, wires);
       const nextParts = parts.filter((p) => !idSet.has(p.id));
       const nextWires = wires.filter((w) => !idSet.has(w.from.partId) && !idSet.has(w.to.partId));
-      pushCircuitUpdate(nextParts, nextWires);
+      const nextFiles = pruneFilesForDeletedMcus(parts, idSet, files);
+      const filesChanged =
+        nextFiles.length !== files.length || nextFiles.some((f, idx) => f !== files[idx]);
+      if (filesChanged) {
+        setFiles(nextFiles);
+        if (!nextFiles.some((f) => f.name === activeFileName)) {
+          setActiveFileName(nextFiles[0]?.name ?? '');
+        }
+        setCompileDiags((prev) => prev.filter((d) => nextFiles.some((f) => f.name === d.file)));
+        setParts(nextParts);
+        setWires(nextWires);
+        workerRef.current?.send({
+          type: 'load',
+          parts: nextParts,
+          wires: nextWires,
+          files: nextFiles,
+          autoStart: Boolean(snapshot?.running && !snapshot?.paused && nextParts.length > 0),
+        });
+      } else {
+        pushCircuitUpdate(nextParts, nextWires);
+      }
       setSelectedPartIds((prev) => prev.filter((id) => !idSet.has(id)));
     },
-    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+    [
+      parts,
+      wires,
+      files,
+      activeFileName,
+      snapshot?.running,
+      snapshot?.paused,
+      pushCircuitUpdate,
+      recordHistorySnapshot,
+    ],
   );
 
   const handleDeletePart = useCallback(
@@ -1098,11 +1294,16 @@ function findFreePlacement(
   );
 
   const activeTemplate = PROJECT_TEMPLATES.find((tpl) => tpl.id === activeTemplateId);
-  const activeTemplateTitle = activeTemplate
-    ? lang === 'tr'
-      ? activeTemplate.titleTr
-      : activeTemplate.titleEn
-    : 'Custom Circuit';
+  const activeTemplateTitle =
+    activeTemplateId === 'empty-workbench'
+      ? lang === 'tr'
+        ? 'Boş Tezgah'
+        : 'Empty Workbench'
+      : activeTemplate
+        ? lang === 'tr'
+          ? activeTemplate.titleTr
+          : activeTemplate.titleEn
+        : 'Custom Circuit';
 
   const selectedPart = parts.find((p) => p.id === selectedPartId) ?? null;
   const selectedWire = wires.find((w) => w.id === selectedWireId) ?? null;
@@ -1186,6 +1387,7 @@ function findFreePlacement(
           else if (selectedPartIds.length > 0) handleDeleteParts(selectedPartIds);
         }}
         onOpenTemplates={() => setTemplatesOpen(true)}
+        onNewEmptyWorkbench={handleNewEmptyWorkbench}
         onOpenGrader={() => setGraderOpen(true)}
         onOpenDatasheets={() => setDatasheetPartType(selectedPart?.type ?? 'arduino-uno')}
         onExportJson={handleExportJson}
@@ -1215,43 +1417,129 @@ function findFreePlacement(
           />
         </aside>
 
-        {/* Center Workbench Circuit Canvas + Floating DMM Overlay */}
+        {/* Center Workbench Circuit Canvas (Single or Dual Split) + Floating DMM Overlay */}
         <section className="wb-center-col">
-          <div className="wb-canvas-area">
-            <WorkbenchCanvas
-              parts={parts}
-              wires={wires}
-              snapshot={snapshot}
-              selectedPartId={selectedPartId}
-              selectedPartIds={selectedPartIds}
-              selectedWireId={selectedWireId}
-              toolMode={toolMode}
-              wireColor={wireColor}
-              dmmProbes={dmmProbes}
-              lang={lang}
-              fitSignal={fitSignal}
-              onSelectPart={setSelectedPartId}
-              onSelectParts={setSelectedPartIds}
-              onSelectWire={setSelectedWireId}
-              onMovePart={handleMovePart}
-              onMoveParts={handleMoveParts}
-              onRotatePart={handleRotatePart}
-              onRotateParts={handleRotateParts}
-              onScalePart={handleScalePart}
-              onDeletePart={handleDeletePart}
-              onDeleteParts={handleDeleteParts}
-              onAddWire={handleAddWire}
-              onDeleteWire={handleDeleteWire}
-              onUpdateWireWaypoints={handleUpdateWireWaypoints}
-              onSetPartAttrs={handleSetPartAttrs}
-              onDmmProbeSelect={(slot, ep) =>
-                setDmmProbes((prev) => ({ ...prev, [slot]: ep }))
-              }
-              onQuickProbeLogic={handleQuickProbeLogic}
-              onQuickProbeScope={handleQuickProbeScope}
-              onDropNewPart={handleDropNewPart}
-              onInspectSelected={() => setMobileView('parts')}
-            />
+          <div
+            ref={canvasSplitWrapRef}
+            className="wb-canvas-area"
+            data-split-mode={canvasSplit}
+            style={
+              canvasSplit === 'none'
+                ? undefined
+                : {
+                    display: 'flex',
+                    flexDirection: canvasSplit === 'vertical' ? 'row' : 'column',
+                  }
+            }
+          >
+            <div
+              data-testid="canvas-pane-primary"
+              style={{
+                position: 'relative',
+                minWidth: 0,
+                minHeight: 0,
+                ...(canvasSplit === 'none'
+                  ? { width: '100%', height: '100%' }
+                  : { flex: `0 0 ${canvasSplitPct}%` }),
+              }}
+            >
+              <WorkbenchCanvas
+                parts={parts}
+                wires={wires}
+                snapshot={snapshot}
+                selectedPartId={selectedPartId}
+                selectedPartIds={selectedPartIds}
+                selectedWireId={selectedWireId}
+                toolMode={toolMode}
+                wireColor={wireColor}
+                dmmProbes={dmmProbes}
+                lang={lang}
+                fitSignal={fitSignal}
+                paneLabel={canvasSplit !== 'none' ? (lang === 'tr' ? 'Tezgah A' : 'Bench A') : undefined}
+                splitMode={canvasSplit}
+                onToggleSplit={handleCycleCanvasSplit}
+                onSelectPart={setSelectedPartId}
+                onSelectParts={setSelectedPartIds}
+                onSelectWire={setSelectedWireId}
+                onMovePart={handleMovePart}
+                onMoveParts={handleMoveParts}
+                onRotatePart={handleRotatePart}
+                onRotateParts={handleRotateParts}
+                onScalePart={handleScalePart}
+                onDeletePart={handleDeletePart}
+                onDeleteParts={handleDeleteParts}
+                onAddWire={handleAddWire}
+                onDeleteWire={handleDeleteWire}
+                onUpdateWireWaypoints={handleUpdateWireWaypoints}
+                onSetPartAttrs={handleSetPartAttrs}
+                onDmmProbeSelect={(slot, ep) =>
+                  setDmmProbes((prev) => ({ ...prev, [slot]: ep }))
+                }
+                onQuickProbeLogic={handleQuickProbeLogic}
+                onQuickProbeScope={handleQuickProbeScope}
+                onDropNewPart={handleDropNewPart}
+                onInspectSelected={() => setMobileView('parts')}
+              />
+            </div>
+
+            {canvasSplit !== 'none' && (
+              <>
+                <div
+                  className={canvasSplit === 'vertical' ? 'wb-splitter-v' : 'wb-splitter-h'}
+                  role="separator"
+                  aria-orientation={canvasSplit === 'vertical' ? 'vertical' : 'horizontal'}
+                  onPointerDown={handleStartResizeCanvasSplit}
+                />
+                <div
+                  data-testid="canvas-pane-secondary"
+                  style={{
+                    position: 'relative',
+                    flex: '1 1 0',
+                    minWidth: 0,
+                    minHeight: 0,
+                  }}
+                >
+                  <WorkbenchCanvas
+                    parts={parts}
+                    wires={wires}
+                    snapshot={snapshot}
+                    selectedPartId={selectedPartId}
+                    selectedPartIds={selectedPartIds}
+                    selectedWireId={selectedWireId}
+                    toolMode={toolMode}
+                    wireColor={wireColor}
+                    dmmProbes={dmmProbes}
+                    lang={lang}
+                    fitSignal={fitSignal}
+                    paneLabel={lang === 'tr' ? 'Tezgah B' : 'Bench B'}
+                    splitMode={canvasSplit}
+                    onToggleSplit={handleCycleCanvasSplit}
+                    onClosePane={() => setCanvasSplit('none')}
+                    onSelectPart={setSelectedPartId}
+                    onSelectParts={setSelectedPartIds}
+                    onSelectWire={setSelectedWireId}
+                    onMovePart={handleMovePart}
+                    onMoveParts={handleMoveParts}
+                    onRotatePart={handleRotatePart}
+                    onRotateParts={handleRotateParts}
+                    onScalePart={handleScalePart}
+                    onDeletePart={handleDeletePart}
+                    onDeleteParts={handleDeleteParts}
+                    onAddWire={handleAddWire}
+                    onDeleteWire={handleDeleteWire}
+                    onUpdateWireWaypoints={handleUpdateWireWaypoints}
+                    onSetPartAttrs={handleSetPartAttrs}
+                    onDmmProbeSelect={(slot, ep) =>
+                      setDmmProbes((prev) => ({ ...prev, [slot]: ep }))
+                    }
+                    onQuickProbeLogic={handleQuickProbeLogic}
+                    onQuickProbeScope={handleQuickProbeScope}
+                    onDropNewPart={handleDropNewPart}
+                    onInspectSelected={() => setMobileView('parts')}
+                  />
+                </div>
+              </>
+            )}
 
             <MultimeterOverlay
               visible={toolMode === 'dmm'}
@@ -1336,6 +1624,7 @@ function findFreePlacement(
                     setBuildStatus('idle');
                     setFiles((prev) => [...prev, file]);
                   }}
+                  onDeleteFile={handleDeleteFile}
                   onCompileAndLoad={handleCompileAndLoad}
                 />
               ) : upperTab === 'diagram' ? (
@@ -1446,6 +1735,43 @@ function findFreePlacement(
                   </span>
                 )}
               </button>
+              <div
+                style={{
+                  marginLeft: 'auto',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingRight: 4,
+                  flexShrink: 0,
+                }}
+              >
+                <button
+                  type="button"
+                  className="wb-mini-btn"
+                  data-testid="btn-spawn-serial-popup"
+                  title={
+                    lang === 'tr'
+                      ? 'Yeni Ayrı Seri Monitör Penceresi Aç (2., 3. seri monitör)'
+                      : 'Open New Floating Serial Monitor Window'
+                  }
+                  onClick={() => openFloatingInstrument('serial')}
+                >
+                  +{lang === 'tr' ? 'Seri' : 'Serial'}
+                </button>
+                <button
+                  type="button"
+                  className="wb-mini-btn"
+                  data-testid="btn-popout-instrument"
+                  title={
+                    lang === 'tr'
+                      ? 'Aktif Göstergeyi Ayrı Pop-up Pencerede Aç'
+                      : 'Pop Out Active Instrument into Floating Window'
+                  }
+                  onClick={() => openFloatingInstrument(lowerTab)}
+                >
+                  ⧉
+                </button>
+              </div>
             </div>
 
             <div className="wb-panel-body">
@@ -1615,11 +1941,89 @@ function findFreePlacement(
         </button>
       </nav>
 
+      {/* Detachable Multi-Serial & Floating Pop-Out Instrument Windows */}
+      {floatingWindows.map((win) => (
+        <FloatingInstrumentWindow
+          key={win.id}
+          win={win}
+          lang={lang}
+          onFocus={focusFloatingWindow}
+          onUpdate={updateFloatingWindow}
+          onClose={closeFloatingWindow}
+        >
+          {(win.kind === 'serial' || win.kind === 'plotter') && (
+            <SerialMonitorPanel
+              snapshot={snapshot}
+              mode={win.kind === 'serial' ? 'monitor' : 'plotter'}
+              lang={lang}
+              initialMcuId={win.initialMcuId}
+              onSendSerialRx={(partId, text) =>
+                workerRef.current?.send({ type: 'serialRx', partId, text })
+              }
+            />
+          )}
+          {win.kind === 'logic' && (
+            <LogicAnalyzerPanel
+              snapshot={snapshot}
+              parts={parts}
+              logicProbes={logicProbes}
+              onChangeProbes={(next) => {
+                setLogicProbes(next);
+                workerRef.current?.send({
+                  type: 'setProbes',
+                  logicProbes: next,
+                  scopeProbes,
+                });
+              }}
+              lang={lang}
+            />
+          )}
+          {win.kind === 'scope' && (
+            <OscilloscopePanel
+              snapshot={snapshot}
+              parts={parts}
+              scopeProbes={scopeProbes}
+              resetKey={projectResetKey}
+              onChangeProbes={(next) => {
+                setScopeProbes(next);
+                workerRef.current?.send({
+                  type: 'setProbes',
+                  logicProbes,
+                  scopeProbes: next,
+                });
+              }}
+              lang={lang}
+            />
+          )}
+          {win.kind === 'silicon' && (
+            <SiliconInspectorPanel
+              snapshot={snapshot}
+              parts={parts}
+              lang={lang}
+              onSetPartAttrs={handleSetPartAttrs}
+            />
+          )}
+          {win.kind === 'bus' && <BusSnifferPanel snapshot={snapshot} lang={lang} />}
+          {win.kind === 'power' && (
+            <PowerAndErcPanel
+              snapshot={snapshot}
+              parts={parts}
+              lang={lang}
+              onSelectPart={(id) => {
+                setSelectedPartId(id);
+                setSelectedWireId(null);
+              }}
+            />
+          )}
+        </FloatingInstrumentWindow>
+      ))}
+
       <TemplateGalleryModal
         open={templatesOpen}
         lang={lang}
         activeTemplateId={activeTemplateId}
         onSelectTemplate={handleSelectTemplate}
+        onNewEmptyWorkbench={handleNewEmptyWorkbench}
         onClose={() => setTemplatesOpen(false)}
       />
 

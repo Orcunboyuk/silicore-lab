@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG_MAP } from '../src/catalog';
 import { getPinBusTag, selectPartsInRect } from '../src/components/canvas/WorkbenchCanvas';
+import { pruneFilesForDeletedMcus } from '../src/utils/mcuFileCleanup';
 import { SimulationEngine } from '../src/sim/SimulationEngine';
 import { PROJECT_TEMPLATES } from '../src/templates/projects';
 import type { PlacedComponent } from '../src/types/simulator';
@@ -283,5 +284,29 @@ describe('Wave 30 — Per-MCU Power/Run Controls, Multi-MCU Isolation, Bus Pin L
     expect(hit2).toEqual(['uno', 'r1']);
     // Empty space drag selects nothing
     expect(selectPartsInRect(parts, { minX: 1000, minY: 400, maxX: 1100, maxY: 500 })).toEqual([]);
+  });
+
+  it('pruneFilesForDeletedMcus removes deleted MCU sketches and preserves unrelated or remaining MCU sketches', () => {
+    const parts: PlacedComponent[] = [
+      { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: {} },
+      { id: 'esp1', type: 'esp32-devkit', x: 700, y: 0, rotation: 0, attrs: {} },
+      { id: 'oled', type: 'oled-ssd1306', x: 1100, y: 0, rotation: 0, attrs: {} },
+    ];
+    const files = [
+      { name: 'sketch.ino', language: 'cpp' as const, content: 'void setup(){}' },
+      { name: 'esp1/main.cpp', language: 'cpp' as const, content: 'void setup(){}' },
+    ];
+
+    // Deleting a non-MCU part touches nothing
+    expect(pruneFilesForDeletedMcus(parts, new Set(['oled']), files)).toEqual(files);
+
+    // Deleting secondary MCU removes only esp1/main.cpp
+    expect(pruneFilesForDeletedMcus(parts, new Set(['esp1']), files).map((f) => f.name)).toEqual(['sketch.ino']);
+
+    // Deleting primary MCU when secondary has scoped file removes orphaned sketch.ino
+    expect(pruneFilesForDeletedMcus(parts, new Set(['uno']), files).map((f) => f.name)).toEqual(['esp1/main.cpp']);
+
+    // Deleting all MCUs removes all MCU sketches
+    expect(pruneFilesForDeletedMcus(parts, new Set(['uno', 'esp1']), files)).toEqual([]);
   });
 });

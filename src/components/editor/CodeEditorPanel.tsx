@@ -27,6 +27,7 @@ export interface CodeEditorPanelProps {
   onSelectFile: (name: string) => void;
   onChangeFileContent: (name: string, content: string) => void;
   onAddFile: (file: ProjectFile) => void;
+  onDeleteFile?: (name: string) => void;
   onCompileAndLoad: () => void;
 }
 
@@ -51,6 +52,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = React.memo(({
   onSelectFile,
   onChangeFileContent,
   onAddFile,
+  onDeleteFile,
   onCompileAndLoad,
 }) => {
   const FONT_STORAGE_KEY = 'silicore.editorFontSize';
@@ -243,11 +245,17 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = React.memo(({
             ).length;
             const isActive = activeFile?.name === f.name;
             return (
-              <button
+              <div
                 key={f.name}
-                type="button"
                 className={`wb-pill ${isActive ? 'active' : ''}`}
-                style={{ fontFamily: 'var(--font-mono)', display: 'inline-flex', gap: 4 }}
+                style={{
+                  fontFamily: 'var(--font-mono)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingRight: onDeleteFile ? 4 : undefined,
+                  cursor: 'pointer',
+                }}
                 onClick={() => onSelectFile(f.name)}
               >
                 <span>{f.name}</span>
@@ -256,7 +264,30 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = React.memo(({
                     ({fileErrs})
                   </span>
                 )}
-              </button>
+                {onDeleteFile && (
+                  <button
+                    type="button"
+                    data-testid={`btn-close-file-${f.name}`}
+                    title={lang === 'tr' ? 'Dosyayı kapat / sil' : 'Close / delete file'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteFile(f.name);
+                    }}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--ink-muted)',
+                      cursor: 'pointer',
+                      padding: '0 2px',
+                      lineHeight: 1,
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
             );
           })}
           {!addingFile ? (
@@ -351,12 +382,47 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = React.memo(({
         </div>
       </div>
 
-      {/* CodeMirror Surface */}
-      <div
-        ref={editorHostRef}
-        data-testid="code-editor-host"
-        style={{ flex: '1 1 0', minHeight: 0, overflow: 'hidden' }}
-      />
+      {/* CodeMirror Surface (or clean empty state when no MCU / files exist) */}
+      <div style={{ flex: '1 1 0', minHeight: 0, position: 'relative', overflow: 'hidden' }}>
+        <div
+          ref={editorHostRef}
+          data-testid="code-editor-host"
+          style={{
+            width: '100%',
+            height: '100%',
+            display: activeFile ? 'block' : 'none',
+          }}
+        />
+        {!activeFile && (
+          <div
+            data-testid="code-editor-empty"
+            style={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              padding: 18,
+              textAlign: 'center',
+              color: 'var(--ink-muted)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 11.5,
+            }}
+          >
+            <div>
+              {lang === 'tr'
+                ? 'Açık sketch / kod dosyası yok.'
+                : 'No open sketch / code files.'}
+            </div>
+            <div style={{ fontSize: 10.5, opacity: 0.8 }}>
+              {lang === 'tr'
+                ? 'Tezgaha bir MCU ekleyin veya üstteki "+" ile yeni dosya oluşturun.'
+                : 'Add an MCU to the workbench or click "+" above to create a file.'}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Compile Diagnostics Strip */}
       {diagnostics.length > 0 && (

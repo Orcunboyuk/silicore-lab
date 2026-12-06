@@ -43,6 +43,10 @@ export interface WorkbenchCanvasProps {
   onQuickProbeScope?: (slot: number, endpoint: WireEndpoint) => void;
   onDropNewPart?: (partType: string, x: number, y: number) => void;
   onInspectSelected?: () => void;
+  paneLabel?: string;
+  splitMode?: 'none' | 'vertical' | 'horizontal';
+  onToggleSplit?: () => void;
+  onClosePane?: () => void;
 }
 
 interface WorldPoint {
@@ -524,6 +528,10 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
   onQuickProbeScope,
   onDropNewPart,
   onInspectSelected,
+  paneLabel,
+  splitMode = 'none',
+  onToggleSplit,
+  onClosePane,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -2365,7 +2373,70 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         >
           Aa
         </button>
+        {onToggleSplit && (
+          <button
+            type="button"
+            className="wb-mini-btn"
+            data-testid="btn-toggle-canvas-split"
+            title={
+              lang === 'tr'
+                ? 'Tezgahı İkiye Böl (Tek / Dikey / Yatay)'
+                : 'Split Workbench (Single / Vertical / Horizontal)'
+            }
+            style={
+              splitMode !== 'none'
+                ? { background: 'var(--accent-copper-dim)', borderColor: 'var(--accent-copper)', color: 'var(--accent-copper)' }
+                : undefined
+            }
+            onClick={onToggleSplit}
+          >
+            {splitMode === 'horizontal' ? '⊟' : '◫'} {lang === 'tr' ? 'Böl' : 'Split'}
+          </button>
+        )}
       </div>
+
+      {/* Optional Split Pane Badge */}
+      {paneLabel && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 10,
+            top: 8,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border-hairline)',
+            borderRadius: 'var(--radius-sm)',
+            padding: '2px 7px',
+            fontSize: 10,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--ink-secondary)',
+            zIndex: 12,
+          }}
+        >
+          <span>{paneLabel}</span>
+          {onClosePane && (
+            <button
+              type="button"
+              data-testid="btn-close-split-pane"
+              title={lang === 'tr' ? 'Bölünmüş görünümü kapat' : 'Close split view'}
+              onClick={onClosePane}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--ink-muted)',
+                cursor: 'pointer',
+                padding: '0 2px',
+                fontSize: 12,
+                lineHeight: 1,
+              }}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Quick Selection Action Pill (moves top-right on narrow mobile screens to avoid zoom bar overlap) */}
       {(activeSelectedIds.length > 0 || selectedWireId) && (() => {

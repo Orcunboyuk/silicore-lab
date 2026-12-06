@@ -37,6 +37,7 @@ export interface TopBarProps {
   onRotateSelected: () => void;
   onDeleteSelected: () => void;
   onOpenTemplates: () => void;
+  onNewEmptyWorkbench?: () => void;
   onOpenGrader: () => void;
   onOpenDatasheets?: () => void;
   onExportJson: () => void;
@@ -158,6 +159,22 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           </button>
           {openMenu === 'file' && (
             <div className="wb-popover-menu" style={{ left: 0, right: 'auto' }}>
+              {props.onNewEmptyWorkbench && (
+                <button
+                  type="button"
+                  className="wb-popover-item"
+                  data-testid="btn-new-empty-workbench"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    props.onNewEmptyWorkbench?.();
+                  }}
+                >
+                  <span style={{ color: 'var(--accent-copper)', fontWeight: 600 }}>
+                    {lang === 'tr' ? '+ Yeni Boş Tezgah' : '+ New Empty Workbench'}
+                  </span>
+                  <span className="mono" style={{ opacity: 0.65 }}>0p</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="wb-popover-item"

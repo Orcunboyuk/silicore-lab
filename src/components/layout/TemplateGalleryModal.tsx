@@ -8,6 +8,7 @@ export interface TemplateGalleryModalProps {
   lang: Lang;
   activeTemplateId: string;
   onSelectTemplate: (tpl: ProjectTemplate) => void;
+  onNewEmptyWorkbench?: () => void;
   onClose: () => void;
 }
 
@@ -16,6 +17,7 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
   lang,
   activeTemplateId,
   onSelectTemplate,
+  onNewEmptyWorkbench,
   onClose,
 }) => {
   const t = UI_TEXT[lang];
@@ -70,9 +72,29 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
           <span className="mono" style={{ fontWeight: 700 }}>
             {t.templates} ({filteredTemplates.length}/{PROJECT_TEMPLATES.length})
           </span>
-          <button type="button" className="wb-mini-btn" onClick={onClose}>
-            {t.close}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {onNewEmptyWorkbench && (
+              <button
+                type="button"
+                className="wb-mini-btn"
+                data-testid="btn-modal-empty-workbench"
+                style={{
+                  borderColor: 'var(--accent-copper)',
+                  color: 'var(--accent-copper)',
+                  fontWeight: 700,
+                }}
+                onClick={() => {
+                  onNewEmptyWorkbench();
+                  onClose();
+                }}
+              >
+                {lang === 'tr' ? '+ Boş Tezgah (0 Parça)' : '+ Empty Workbench (0 Parts)'}
+              </button>
+            )}
+            <button type="button" className="wb-mini-btn" onClick={onClose}>
+              {t.close}
+            </button>
+          </div>
         </div>
 
         <div
