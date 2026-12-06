@@ -132,13 +132,17 @@ export function renderExtendedHardwareSvg(
   if (t === 'ds18b20') {
     return (
       <g>
-        <rect x={14} y={6} width={w - 28} height={h - 22} rx={6} fill="#0f172a" stroke="#475569" strokeWidth={1.3} />
-        <rect x={18} y={8} width={w - 36} height={9} rx={2} fill="#94a3b8" />
-        <line x1={cx - 12} y1={h - 16} x2={cx - 12} y2={h} stroke="#cbd5e1" strokeWidth={2} />
-        <line x1={cx} y1={h - 16} x2={cx} y2={h} stroke="#cbd5e1" strokeWidth={2} />
-        <line x1={cx + 12} y1={h - 16} x2={cx + 12} y2={h} stroke="#cbd5e1" strokeWidth={2} />
-        <text x={cx} y={cy + 4} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-          DS18B20 1-WIRE
+        {/* 3 TO-92 metal leads aligned exactly to top pins VCC(20,0), DATA(50,0), GND(80,0) */}
+        <line x1={20} y1={0} x2={26} y2={24} stroke="#cbd5e1" strokeWidth={2.2} />
+        <line x1={50} y1={0} x2={50} y2={24} stroke="#cbd5e1" strokeWidth={2.2} />
+        <line x1={80} y1={0} x2={74} y2={24} stroke="#cbd5e1" strokeWidth={2.2} />
+        <rect x={16} y={22} width={w - 32} height={h - 28} rx={7} fill="#0f172a" stroke="#475569" strokeWidth={1.3} />
+        <rect x={20} y={25} width={w - 40} height={8} rx={2} fill="#334155" />
+        <text x={cx} y={50} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)" pointerEvents="none">
+          DS18B20
+        </text>
+        <text x={cx} y={62} textAnchor="middle" fontSize={5.5} fill="#94a3b8" fontFamily="var(--font-mono)" pointerEvents="none">
+          1-WIRE TO-92
         </text>
       </g>
     );

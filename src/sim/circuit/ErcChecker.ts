@@ -487,16 +487,17 @@ function checkOvercurrentAndThermal(ctx: Ctx, partMap: Map<string, PlacedCompone
 
 function checkPowerBudgets(ctx: Ctx): void {
   const hasExternalPsu = ctx.parts.some((p) => /^(bench-psu|power-supply|battery-9v|battery-12v|battery-lipo)/i.test(p.type));
-  const mcuParts = ctx.parts.filter((p) => MCU_TYPE.test(p.type));
+  const mcuParts = ctx.parts.filter((p) => MCU_TYPE.test(p.type) && p.attrs?.powered !== false);
 
-  // USB 5V rail budget check (500 mA standard USB 2.0 limit when powered solely via MCU board)
-  if (mcuParts.length > 0 && !hasExternalPsu && ctx.result.totalCurrentMa > 500) {
+  // USB 5V rail budget check (500 mA per powered USB MCU board when powered solely via USB)
+  const usbBudgetMa = Math.max(500, mcuParts.length * 500);
+  if (mcuParts.length > 0 && !hasExternalPsu && ctx.result.totalCurrentMa > usbBudgetMa) {
     emit(
       ctx,
       'ERC009',
-      ctx.result.totalCurrentMa > 750 ? 'error' : 'warning',
-      `USB 5V güç hattı limiti (500 mA) aşıldı: toplam ${ctx.result.totalCurrentMa.toFixed(1)} mA çekiliyor. Motor/röle/yüksek akımlı yükler için harici güç kaynağı kullanın.`,
-      `USB 5V rail budget (500 mA) exceeded: total draw is ${ctx.result.totalCurrentMa.toFixed(1)} mA. Use an external power supply for motors, relays, or high-current loads.`,
+      ctx.result.totalCurrentMa > usbBudgetMa * 1.5 ? 'error' : 'warning',
+      `USB 5V güç hattı limiti (${usbBudgetMa} mA) aşıldı: toplam ${ctx.result.totalCurrentMa.toFixed(1)} mA çekiliyor. Motor/röle/yüksek akımlı yükler için harici güç kaynağı kullanın.`,
+      `USB 5V rail budget (${usbBudgetMa} mA) exceeded: total draw is ${ctx.result.totalCurrentMa.toFixed(1)} mA. Use an external power supply for motors, relays, or high-current loads.`,
       mcuParts.map((m) => m.id),
     );
   }

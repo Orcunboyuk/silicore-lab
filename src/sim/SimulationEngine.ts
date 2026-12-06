@@ -118,7 +118,13 @@ export class SimulationEngine {
   public setPartAttrs(partId: string, attrs: Record<string, string | number | boolean>): void {
     const idx = this.parts.findIndex((p) => p.id === partId);
     if (idx < 0) return;
+    const wasPowered = this.parts[idx].attrs.powered !== false;
     Object.assign(this.parts[idx].attrs, attrs);
+    const isNowPowered = this.parts[idx].attrs.powered !== false;
+    // Cold boot (power-on reset) when a powered-off MCU is switched back ON
+    if (!wasPowered && isNowPowered) {
+      this.mcus.get(partId)?.reset();
+    }
     if (this.peripherals) {
       const comp = this.peripherals.env.components.find((c) => c.id === partId);
       if (comp && comp !== this.parts[idx]) {
@@ -193,6 +199,10 @@ export class SimulationEngine {
       );
 
       for (const [mcuId, mcu] of this.mcus) {
+        const mcuPart = this.parts.find((p) => p.id === mcuId);
+        if (mcuPart?.attrs.powered === false || mcuPart?.attrs.mcuRunning === false) {
+          continue;
+        }
         const externalPins = this.collectExternalPinsForMcu(mcuId, mcu.specs);
         const hooks = this.peripherals
           ? this.peripherals.hooksFor(mcuId)
@@ -266,22 +276,39 @@ export class SimulationEngine {
   public getSnapshot(): SimStateSnapshot {
     const mcuTelemetry = new Map<string, McuTelemetry>();
     for (const [id, mcu] of this.mcus) {
+      const mcuPart = this.parts.find((p) => p.id === id);
+      const isPowered = mcuPart?.attrs.powered !== false;
+      const isMcuRunning = mcuPart?.attrs.mcuRunning !== false;
       const tel = mcu.getTelemetry();
-      if (this.peripherals) {
+      if (!isPowered || !isMcuRunning) {
+        tel.running = false;
+      }
+      if (!isPowered) {
+        for (const st of Object.values(tel.pinStates)) {
+          st.digitalOut = false;
+          st.pwmDuty = 0;
+          st.pwmFreqHz = 0;
+          st.voltage = 0;
+          st.currentMa = 0;
+          st.logicLevel = 'Z';
+        }
+      }
+      if (this.peripherals && isPowered) {
         const i2c = this.peripherals.i2c(id);
         if (i2c) tel.i2cScanAddrs = i2c.scan(false);
       }
-      // Hydrate non-driven MCU pin states (INPUT / INPUT_PULLUP / ANALOG) from live MNA node voltages
-      const ioV = mcu.specs.ioVoltage || 5;
-      for (const [pinName, st] of Object.entries(tel.pinStates)) {
-        if (st.digitalOut) continue;
-        const canonical = mcu.specs.pinAliases[pinName] ?? pinName;
-        const v = this.lastPinVoltages.get(pinKey(id, canonical)) ?? this.lastPinVoltages.get(pinKey(id, pinName));
-        if (v !== undefined) {
-          st.voltage = v;
+      // Hydrate non-driven MCU pin states (INPUT / INPUT_PULLUP / ANALOG) from live driven MNA node voltages
+      if (isPowered) {
+        const ioV = mcu.specs.ioVoltage || 5;
+        for (const [pinName, st] of Object.entries(tel.pinStates)) {
+          if (st.digitalOut) continue;
+          const canonical = mcu.specs.pinAliases[pinName] ?? pinName;
           const netId = this.netlist.pinToNet.get(pinKey(id, canonical)) ?? this.netlist.pinToNet.get(pinKey(id, pinName));
           const node = netId ? this.lastNodes.get(netId) : undefined;
-          if (node && !node.isFloating) {
+          if (!node || node.isFloating) continue;
+          const v = this.lastPinVoltages.get(pinKey(id, canonical)) ?? this.lastPinVoltages.get(pinKey(id, pinName));
+          if (v !== undefined) {
+            st.voltage = v;
             st.logicLevel = v >= ioV * 0.5 ? 1 : v <= ioV * 0.25 ? 0 : 'Z';
           }
         }
@@ -416,7 +443,22 @@ export class SimulationEngine {
       (f) => f.name.startsWith(`${mcuId}/`) || f.name.startsWith(`${mcuId}_`)
     );
     if (perBoardFile.length) return perBoardFile;
-    return this.files.filter((f) => f.language !== 'json');
+    // Root (unprefixed) files belong ONLY to the first MCU on the workbench.
+    // Additional MCUs without their own prefixed folder/file stay blank instead of cloning MCU #1's firmware.
+    const mcuIds = this.parts
+      .filter((p) => Boolean(CATALOG_BY_TYPE.get(p.type)?.mcu))
+      .map((p) => p.id);
+    if (mcuIds.length > 1 && mcuIds[0] !== mcuId) {
+      return [];
+    }
+    const otherMcuPrefixes = mcuIds
+      .filter((id) => id !== mcuId)
+      .flatMap((id) => [`${id}/`, `${id}_`]);
+    return this.files.filter(
+      (f) =>
+        f.language !== 'json' &&
+        !otherMcuPrefixes.some((pref) => f.name.startsWith(pref))
+    );
   }
 
   private rebuildPeripherals(): void {
@@ -491,6 +533,8 @@ export class SimulationEngine {
   private collectMcuPinDrives(): Map<string, PinDriveSource> {
     const drives = new Map<string, PinDriveSource>();
     for (const [mcuId, mcu] of this.mcus) {
+      const mcuPart = this.parts.find((p) => p.id === mcuId);
+      if (mcuPart?.attrs.powered === false) continue;
       const outputs = mcu.getPinOutputs();
       for (const [pinId, state] of outputs) {
         const canonical = mcu.specs.pinAliases[pinId] ?? pinId;

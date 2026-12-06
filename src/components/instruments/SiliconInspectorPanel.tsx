@@ -7,12 +7,14 @@ export interface SiliconInspectorPanelProps {
   snapshot: SimStateSnapshot | null;
   parts: PlacedComponent[];
   lang: Lang;
+  onSetPartAttrs?: (partId: string, patch: Record<string, string | number | boolean>) => void;
 }
 
 export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
   snapshot,
   parts,
   lang,
+  onSetPartAttrs,
 }) => {
   const mcuIds = useMemo(
     () => (snapshot ? Array.from(snapshot.mcuTelemetry.keys()) : []),
@@ -100,6 +102,43 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
           <span className="mono" style={{ color: 'var(--accent-cyan)' }}>
             {tel.arch.toUpperCase()} · {tel.engine}
           </span>
+          {selectedPart && onSetPartAttrs && (() => {
+            const isPowered = selectedPart.attrs.powered !== false;
+            const isMcuRunning = selectedPart.attrs.mcuRunning !== false;
+            return (
+              <>
+                <button
+                  type="button"
+                  data-testid="silicon-mcu-power"
+                  className={`wb-pill ${isPowered ? 'active' : ''}`}
+                  style={{
+                    height: 20,
+                    fontSize: 10,
+                    borderColor: isPowered ? 'var(--accent-signal)' : 'var(--accent-danger)',
+                    color: isPowered ? 'var(--accent-signal)' : 'var(--accent-danger)',
+                  }}
+                  onClick={() => onSetPartAttrs(selectedPart.id, { powered: !isPowered })}
+                >
+                  {isPowered ? (lang === 'tr' ? 'Güç: AÇIK' : 'PWR: ON') : (lang === 'tr' ? 'Güç: KAPALI' : 'PWR: OFF')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="silicon-mcu-run"
+                  className={`wb-pill ${isMcuRunning && isPowered ? 'active' : ''}`}
+                  style={{
+                    height: 20,
+                    fontSize: 10,
+                    borderColor: isMcuRunning ? 'var(--accent-cyan)' : 'var(--accent-warn)',
+                    color: isMcuRunning ? 'var(--accent-cyan)' : 'var(--accent-warn)',
+                  }}
+                  disabled={!isPowered}
+                  onClick={() => onSetPartAttrs(selectedPart.id, { mcuRunning: !isMcuRunning })}
+                >
+                  {isMcuRunning ? (lang === 'tr' ? 'Duraklat' : 'Pause') : (lang === 'tr' ? 'Başlat' : 'Run')}
+                </button>
+              </>
+            );
+          })()}
         </div>
         <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
           {(tel.clockHz / 1e6).toFixed(1)} MHz · {tel.cycleCount.toLocaleString()} cyc

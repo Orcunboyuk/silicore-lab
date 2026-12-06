@@ -18,7 +18,7 @@ import type {
   WireEndpoint,
 } from './types/simulator';
 import { fromWokwiDiagramJson, toWokwiDiagramJson } from './utils/diagramConverter';
-import { WorkbenchCanvas } from './components/canvas/WorkbenchCanvas';
+import { getPartBounds, WorkbenchCanvas } from './components/canvas/WorkbenchCanvas';
 import { CodeEditorPanel } from './components/editor/CodeEditorPanel';
 import { DiagramJsonPanel } from './components/editor/DiagramJsonPanel';
 import { ProjectGuidePanel } from './components/editor/ProjectGuidePanel';
@@ -539,6 +539,54 @@ export const App: React.FC = () => {
     handleSelectTemplate(tpl);
   }, [activeTemplateId, handleSelectTemplate]);
 
+function findFreePlacement(
+  existingParts: PlacedComponent[],
+  def: ComponentDefinition,
+): { x: number; y: number } {
+  const pad = 40;
+  const boxes = existingParts
+    .map((p) => {
+      const d = CATALOG_MAP[p.type];
+      if (!d) return null;
+      return getPartBounds(p, d);
+    })
+    .filter((b): b is NonNullable<typeof b> => b !== null);
+
+  if (boxes.length === 0) return { x: 120, y: 100 };
+
+  const overlaps = (cx: number, cy: number): boolean => {
+    const aMinX = cx - pad;
+    const aMinY = cy - pad;
+    const aMaxX = cx + def.width + pad;
+    const aMaxY = cy + def.height + pad;
+    return boxes.some((b) => !(aMaxX <= b.minX || aMinX >= b.maxX || aMaxY <= b.minY || aMinY >= b.maxY));
+  };
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const b of boxes) {
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+
+  const snap20 = (v: number) => Math.round(v / 20) * 20;
+  // Prefer clean open space to the right of existing circuit, then below
+  const candidates: Array<{ x: number; y: number }> = [
+    { x: snap20(maxX + pad + 20), y: snap20(Math.max(0, minY)) },
+    { x: snap20(maxX + pad + 20), y: snap20(Math.max(0, minY + 140)) },
+    { x: snap20(Math.max(0, minX)), y: snap20(maxY + pad + 20) },
+    { x: snap20(Math.max(0, minX + 260)), y: snap20(maxY + pad + 20) },
+  ];
+  for (const c of candidates) {
+    if (!overlaps(c.x, c.y)) return c;
+  }
+  return { x: snap20(maxX + pad + 40), y: snap20(Math.max(0, minY)) };
+}
+
   const handleAddComponent = useCallback(
     (def: ComponentDefinition, atX?: number, atY?: number) => {
       recordHistorySnapshot(parts, wires);
@@ -547,23 +595,56 @@ export const App: React.FC = () => {
         .map((p) => Number(p.id.replace(/\D/g, '')) || 0);
       const nextNum = existingNums.length ? Math.max(...existingNums) + 1 : 1;
       const prefix = def.shortName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'part';
+      const pos =
+        atX !== undefined && atY !== undefined ? { x: atX, y: atY } : findFreePlacement(parts, def);
       const newPart: PlacedComponent = {
         id: `${prefix}${nextNum}`,
         type: def.type,
-        x: atX ?? 180 + (parts.length % 5) * 30,
-        y: atY ?? 140 + (parts.length % 4) * 30,
+        x: pos.x,
+        y: pos.y,
         rotation: 0,
         attrs: { ...def.defaultAttrs },
       };
       const nextParts = [...parts, newPart];
-      pushCircuitUpdate(nextParts, wires);
+      const existingMcuCount = parts.filter((p) => Boolean(CATALOG_MAP[p.type]?.mcu)).length;
+      if (def.mcu && existingMcuCount > 0) {
+        // Give each newly added secondary MCU its own blank sketch file so it never clones MCU #1's firmware
+        const isPy =
+          def.mcu.supportedLanguages.includes('micropython') &&
+          !def.mcu.supportedLanguages.includes('cpp');
+        const fname = `${newPart.id}/${isPy ? 'main.py' : 'main.cpp'}`;
+        if (!files.some((f) => f.name === fname)) {
+          const blankFile: ProjectFile = {
+            name: fname,
+            language: isPy ? 'micropython' : 'cpp',
+            content: isPy
+              ? `# ${newPart.id} (${def.shortName})\nfrom machine import Pin\nimport time\n`
+              : `// ${newPart.id} (${def.shortName})\nvoid setup() {\n}\n\nvoid loop() {\n}\n`,
+          };
+          const nextFiles = [...files, blankFile];
+          setFiles(nextFiles);
+          setActiveFileName(fname);
+          setParts(nextParts);
+          workerRef.current?.send({
+            type: 'load',
+            parts: nextParts,
+            wires,
+            files: nextFiles,
+            autoStart: Boolean(snapshot?.running && !snapshot?.paused),
+          });
+        } else {
+          pushCircuitUpdate(nextParts, wires);
+        }
+      } else {
+        pushCircuitUpdate(nextParts, wires);
+      }
       setSelectedPartId(newPart.id);
       setSelectedWireId(null);
       if (typeof window !== 'undefined' && window.innerWidth < 900) {
         setMobileView('canvas');
       }
     },
-    [parts, wires, pushCircuitUpdate, recordHistorySnapshot],
+    [parts, wires, files, snapshot?.running, snapshot?.paused, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleDropNewPart = useCallback(
@@ -1279,7 +1360,12 @@ export const App: React.FC = () => {
                 />
               )}
               {lowerTab === 'silicon' && (
-                <SiliconInspectorPanel snapshot={snapshot} parts={parts} lang={lang} />
+                <SiliconInspectorPanel
+                  snapshot={snapshot}
+                  parts={parts}
+                  lang={lang}
+                  onSetPartAttrs={handleSetPartAttrs}
+                />
               )}
               {lowerTab === 'bus' && <BusSnifferPanel snapshot={snapshot} lang={lang} />}
               {lowerTab === 'power' && (

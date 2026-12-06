@@ -64,6 +64,65 @@ function endpointKey(ep: WireEndpoint): string {
   return `${ep.partId}:${ep.pinId}`;
 }
 
+export function getPinBusTag(
+  def: ComponentDefinition,
+  pin: PinDefinition,
+): { tag: string; color: string; detail: string } | null {
+  const tags: string[] = [];
+  let color = '#38bdf8';
+  const m = def.mcu;
+  if (m) {
+    if (m.defaultI2c?.sda === pin.id) {
+      tags.push('SDA');
+      color = '#38bdf8';
+    }
+    if (m.defaultI2c?.scl === pin.id) {
+      tags.push('SCL');
+      color = '#0ea5e9';
+    }
+    if (m.defaultUart?.tx === pin.id) {
+      tags.push('TX');
+      color = '#fb923c';
+    }
+    if (m.defaultUart?.rx === pin.id) {
+      tags.push('RX');
+      color = '#c084fc';
+    }
+    if (m.defaultSpi?.mosi === pin.id) {
+      tags.push('MOSI');
+      color = '#fbbf24';
+    }
+    if (m.defaultSpi?.miso === pin.id) {
+      tags.push('MISO');
+      color = '#fbbf24';
+    }
+    if (m.defaultSpi?.sck === pin.id) {
+      tags.push('SCK');
+      color = '#fbbf24';
+    }
+    if (m.defaultSpi?.cs === pin.id) {
+      tags.push('CS');
+      color = '#f59e0b';
+    }
+  }
+  if (tags.length === 0) {
+    if (pin.type === 'i2c_sda') { tags.push('SDA'); color = '#38bdf8'; }
+    else if (pin.type === 'i2c_scl') { tags.push('SCL'); color = '#0ea5e9'; }
+    else if (pin.type === 'uart_tx') { tags.push('TX'); color = '#fb923c'; }
+    else if (pin.type === 'uart_rx') { tags.push('RX'); color = '#c084fc'; }
+    else if (pin.type === 'spi_mosi') { tags.push('MOSI'); color = '#fbbf24'; }
+    else if (pin.type === 'spi_miso') { tags.push('MISO'); color = '#fbbf24'; }
+    else if (pin.type === 'spi_sck') { tags.push('SCK'); color = '#fbbf24'; }
+    else if (pin.type === 'spi_cs') { tags.push('CS'); color = '#f59e0b'; }
+    else if (pin.type === 'onewire') { tags.push('1W'); color = '#34d399'; }
+  }
+  if (tags.length === 0) return null;
+  const upperName = pin.name.toUpperCase();
+  const novel = tags.filter((t) => !upperName.includes(t));
+  const detail = tags.join('/');
+  return { tag: novel.join('/'), color, detail };
+}
+
 export function getPinWorldPos(
   part: PlacedComponent,
   def: ComponentDefinition,
@@ -1011,10 +1070,12 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     const pinState = mcuTel?.pinStates[hoveredPin.pin.id];
     const voltage = pinState?.digitalOut ? pinState.voltage : (node?.voltage ?? pinState?.voltage);
     const currentMa = pinState?.currentMa ?? node?.totalCurrentMa;
+    const busInfo = getPinBusTag(info.def, hoveredPin.pin);
     return {
       point: info.point,
       pin: hoveredPin.pin,
       partLabel: info.part.label || info.def.shortName,
+      busDetail: busInfo?.detail ?? (hoveredPin.pin.pwmCapable ? 'PWM' : hoveredPin.pin.type === 'analog' ? 'ADC' : ''),
       voltage: voltage !== undefined ? `${voltage.toFixed(2)}V` : 'Z',
       current: currentMa !== undefined && Math.abs(currentMa) > 0.05 ? `${currentMa.toFixed(1)}mA` : '',
       mode: pinState?.mode ?? hoveredPin.pin.type.toUpperCase(),
@@ -1209,6 +1270,140 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   onInteractiveUp={(p, patch) => onSetPartAttrs(p.id, patch)}
                   onInteractiveToggle={(p, patch) => onSetPartAttrs(p.id, patch)}
                 />
+
+                {/* Per-MCU Independent Power & Run/Pause Mini Control Strip */}
+                {def.category === 'mcu' && (() => {
+                  const isPowered = part.attrs.powered !== false;
+                  const isMcuRunning = part.attrs.mcuRunning !== false;
+                  const idW = Math.max(30, part.id.length * 5.6 + 10);
+                  const barW = idW + 64;
+                  const barX = Math.max(4, (w - barW) / 2);
+                  const barY = -20;
+                  return (
+                    <>
+                      <g
+                        data-testid={`mcu-controls-${part.id}`}
+                        transform={`translate(${barX}, ${barY})`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                      >
+                        <rect
+                          x={0}
+                          y={0}
+                          width={barW}
+                          height={16}
+                          rx={3}
+                          fill="#0b0f14"
+                          fillOpacity={0.94}
+                          stroke={isPowered ? '#334155' : '#dc2626'}
+                          strokeWidth={0.9}
+                        />
+                        <text
+                          x={6}
+                          y={11}
+                          fontSize={7.8}
+                          fontWeight="700"
+                          fill="#e2e8f0"
+                          fontFamily="var(--font-mono)"
+                          pointerEvents="none"
+                        >
+                          {part.id}
+                        </text>
+                        {/* Power ON/OFF Button */}
+                        <g
+                          data-testid={`mcu-pwr-${part.id}`}
+                          style={{ cursor: 'pointer' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSetPartAttrs(part.id, { powered: !isPowered });
+                          }}
+                        >
+                          <title>{isPowered ? (lang === 'tr' ? 'MCU Gücünü Kes' : 'Power Off MCU') : (lang === 'tr' ? 'MCU Gücünü Aç' : 'Power On MCU')}</title>
+                          <rect
+                            x={idW + 2}
+                            y={2}
+                            width={28}
+                            height={12}
+                            rx={2}
+                            fill={isPowered ? '#14532d' : '#7f1d1d'}
+                            stroke={isPowered ? '#22c55e' : '#ef4444'}
+                            strokeWidth={0.8}
+                          />
+                          <text
+                            x={idW + 16}
+                            y={10.4}
+                            textAnchor="middle"
+                            fontSize={6.8}
+                            fontWeight="700"
+                            fill={isPowered ? '#86efac' : '#fecaca'}
+                            fontFamily="var(--font-mono)"
+                            pointerEvents="none"
+                          >
+                            {isPowered ? 'PWR' : 'OFF'}
+                          </text>
+                        </g>
+                        {/* Run / Pause Button */}
+                        <g
+                          data-testid={`mcu-run-${part.id}`}
+                          style={{ cursor: 'pointer' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSetPartAttrs(part.id, { mcuRunning: !isMcuRunning });
+                          }}
+                        >
+                          <title>{isMcuRunning ? (lang === 'tr' ? 'Bu MCU\'yu Duraklat' : 'Pause This MCU') : (lang === 'tr' ? 'Bu MCU\'yu Başlat' : 'Run This MCU')}</title>
+                          <rect
+                            x={idW + 33}
+                            y={2}
+                            width={28}
+                            height={12}
+                            rx={2}
+                            fill={!isPowered ? '#1e293b' : isMcuRunning ? '#0c4a6e' : '#78350f'}
+                            stroke={!isPowered ? '#475569' : isMcuRunning ? '#38bdf8' : '#f59e0b'}
+                            strokeWidth={0.8}
+                          />
+                          <text
+                            x={idW + 47}
+                            y={10.4}
+                            textAnchor="middle"
+                            fontSize={6.8}
+                            fontWeight="700"
+                            fill={!isPowered ? '#64748b' : isMcuRunning ? '#bae6fd' : '#fde68a'}
+                            fontFamily="var(--font-mono)"
+                            pointerEvents="none"
+                          >
+                            {isMcuRunning ? 'RUN' : 'HALT'}
+                          </text>
+                        </g>
+                      </g>
+                      {!isPowered && (
+                        <g pointerEvents="none">
+                          <rect
+                            x={w / 2 - 42}
+                            y={h / 2 - 11}
+                            width={84}
+                            height={22}
+                            rx={4}
+                            fill="#0b0f14"
+                            fillOpacity={0.9}
+                            stroke="#ef4444"
+                            strokeWidth={1.2}
+                          />
+                          <text
+                            x={w / 2}
+                            y={h / 2 + 3.5}
+                            textAnchor="middle"
+                            fontSize={9}
+                            fontWeight="700"
+                            fill="#f87171"
+                            fontFamily="var(--font-mono)"
+                          >
+                            POWER OFF
+                          </text>
+                        </g>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {/* Custom User Label Fallback (when global adaptive labels are toggled off) */}
                 {!showPartLabels && part.label && part.label.trim().length > 0 && (() => {
@@ -1462,25 +1657,33 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                         )
                       }
                     >
-                      {showPinSilkscreen && (
-                        <text
-                          x={labelX}
-                          y={labelY}
-                          textAnchor={anchor}
-                          fontSize={6.8}
-                          fontWeight="700"
-                          fill="#f1f5f9"
-                          opacity={0.96}
-                          fontFamily="var(--font-mono)"
-                          paintOrder="stroke"
-                          stroke="#0b0f14"
-                          strokeWidth={1.6}
-                          strokeLinejoin="round"
-                          pointerEvents="none"
-                        >
-                          {pin.name}
-                        </text>
-                      )}
+                      {showPinSilkscreen && (() => {
+                        const busInfo = getPinBusTag(def, pin);
+                        return (
+                          <text
+                            x={labelX}
+                            y={labelY}
+                            textAnchor={anchor}
+                            fontSize={6.6}
+                            fontWeight="700"
+                            fill="#f1f5f9"
+                            opacity={0.96}
+                            fontFamily="var(--font-mono)"
+                            paintOrder="stroke"
+                            stroke="#0b0f14"
+                            strokeWidth={1.6}
+                            strokeLinejoin="round"
+                            pointerEvents="none"
+                          >
+                            {pin.name}
+                            {busInfo && busInfo.tag && (
+                              <tspan fill={busInfo.color} fontSize={5.8}>
+                                {` ${busInfo.tag}`}
+                              </tspan>
+                            )}
+                          </text>
+                        );
+                      })()}
                       {/* Invisible larger hit target */}
                       <circle cx={pin.x} cy={pin.y} r={6.5} fill="transparent" />
                       {(isHovered || isWireSource || isSameHoveredNet) && (
@@ -1794,7 +1997,18 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
             })}
 
           {/* Layer 6: Floating Pin Telemetry Tooltip in World Space */}
-          {hoveredPinReadout && (
+          {hoveredPinReadout && (() => {
+            const tipText = [
+              hoveredPinReadout.pin.name,
+              hoveredPinReadout.busDetail || undefined,
+              hoveredPinReadout.voltage,
+              hoveredPinReadout.current || undefined,
+              hoveredPinReadout.netName ? `(${hoveredPinReadout.netName})` : undefined,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            const tipW = Math.max(130, tipText.length * 5.6 + 14);
+            return (
             <g
               transform={`translate(${hoveredPinReadout.point.x + 10}, ${hoveredPinReadout.point.y - 24})`}
               pointerEvents="none"
@@ -1802,7 +2016,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
               <rect
                 x={0}
                 y={0}
-                width={158}
+                width={tipW}
                 height={20}
                 rx={3}
                 fill="#0b0f14"
@@ -1818,11 +2032,11 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                 fill="#e6edf3"
                 fontFamily="var(--font-mono)"
               >
-                {hoveredPinReadout.pin.name} · {hoveredPinReadout.voltage}
-                {hoveredPinReadout.current ? ` · ${hoveredPinReadout.current}` : ''}
+                {tipText}
               </text>
             </g>
-          )}
+            );
+          })()}
         </g>
       </svg>
 

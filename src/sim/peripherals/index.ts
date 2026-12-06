@@ -274,6 +274,7 @@ export class PeripheralCoordinator {
         const sensorKind = kind === 'DHT11' ? 'dht11' : 'dht22';
         let partId: string | undefined;
         const mcuNet = coord.env.netlist.netOf(mcuId, pin);
+        const allowUnwiredFallback = coord.mcuPartIds.length <= 1;
         if (mcuNet) {
           for (const part of coord.env.components) {
             if (classifySensor(part.type) !== sensorKind) continue;
@@ -284,7 +285,7 @@ export class PeripheralCoordinator {
             }
           }
         }
-        if (!partId) {
+        if (!partId && allowUnwiredFallback) {
           for (const part of coord.env.components) {
             if (classifySensor(part.type) === sensorKind) {
               partId = part.id;
@@ -296,11 +297,12 @@ export class PeripheralCoordinator {
           const r = coord.sensors.get(partId);
           if (r) return { tempC: r.temperatureC ?? 0, humidity: r.humidity ?? 0, ok: true };
         }
-        // fallback first matching sensor
-        const reading = coord.sensors.all();
-        for (const [, r] of reading) {
-          if (r.kind === sensorKind) {
-            return { tempC: r.temperatureC ?? 0, humidity: r.humidity ?? 0, ok: true };
+        if (allowUnwiredFallback) {
+          const reading = coord.sensors.all();
+          for (const [, r] of reading) {
+            if (r.kind === sensorKind) {
+              return { tempC: r.temperatureC ?? 0, humidity: r.humidity ?? 0, ok: true };
+            }
           }
         }
         void pin;
@@ -309,6 +311,7 @@ export class PeripheralCoordinator {
       ultrasonicTrigger(trigPin: string, _echoPin: string) {
         let partId: string | undefined;
         const trigNet = coord.env.netlist.netOf(mcuId, trigPin);
+        const allowUnwiredFallback = coord.mcuPartIds.length <= 1;
         if (trigNet) {
           for (const part of coord.env.components) {
             if (classifySensor(part.type) !== 'hcsr04') continue;
@@ -319,7 +322,7 @@ export class PeripheralCoordinator {
             }
           }
         }
-        if (!partId) {
+        if (!partId && allowUnwiredFallback) {
           for (const part of coord.env.components) {
             if (classifySensor(part.type) === 'hcsr04') {
               partId = part.id;
@@ -331,8 +334,10 @@ export class PeripheralCoordinator {
           const r = coord.sensors.get(partId);
           if (r) return r.echoUs ?? 0;
         }
-        for (const [, r] of coord.sensors.all()) {
-          if (r.kind === 'hcsr04') return r.echoUs ?? 0;
+        if (allowUnwiredFallback) {
+          for (const [, r] of coord.sensors.all()) {
+            if (r.kind === 'hcsr04') return r.echoUs ?? 0;
+          }
         }
         return 0;
       },

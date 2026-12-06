@@ -368,6 +368,7 @@ interface BuiltElements {
   all: Element[];
   sourcePins: Set<string>;
   directShortNets: Set<string>;
+  mcuGndNets: Set<string>;
 }
 
 function isDiodeOn(el: DiodeEl, va: number, vk: number): boolean {
@@ -522,6 +523,11 @@ export class CircuitSolver {
 
       for (const net of netIds) {
         if (net !== refNet) sys.addConductance(net, refNet, GMIN);
+      }
+      // Anchor isolated MCU board ground planes to 0 V so ungrounded secondary boards
+      // read 0 V on GND and +3.3 V / +5 V on rails instead of drifting negative via GMIN.
+      for (const gNet of built.mcuGndNets) {
+        if (gNet !== refNet) sys.addConductance(gNet, refNet, 1e-4);
       }
 
       for (const r of built.resistors) {
@@ -1233,6 +1239,11 @@ export class CircuitSolver {
           }
         }
 
+        // If board power is switched OFF, keep GND plane tied but emit no regulated rails or quiescent draw.
+        if (attrs.powered === false) {
+          continue;
+        }
+
         const mcuRef = gndNet ?? refNet;
         let vccNet: string | undefined;
         let v33Net: string | undefined;
@@ -1796,6 +1807,7 @@ export class CircuitSolver {
       all: [...resistors, ...sources, ...diodes, ...capacitors],
       sourcePins,
       directShortNets,
+      mcuGndNets: new Set(mcuGndByPart.values()),
     };
   }
 }

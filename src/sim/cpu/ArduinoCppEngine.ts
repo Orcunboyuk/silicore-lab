@@ -3848,9 +3848,16 @@ export class ArduinoCppEngine implements IMcuRuntime {
     for (const p of this.pinModes.keys()) pins.add(p);
     for (const p of this.pinValues.keys()) pins.add(p);
     for (const p of this.pwmDuty.keys()) pins.add(p);
-    // ensure common pins
-    for (let i = 0; i <= 13; i++) pins.add(`D${i}`);
-    for (let i = 0; i <= 7; i++) pins.add(`A${i}`);
+    // ensure common pins only if defined on this board's pinout
+    const aliases = this.specs?.pinAliases ?? {};
+    for (let i = 0; i <= 13; i++) {
+      const dn = `D${i}`;
+      if (aliases[dn] === dn || aliases[String(i)] === dn) pins.add(dn);
+    }
+    for (let i = 0; i <= 7; i++) {
+      const an = `A${i}`;
+      if (aliases[an] === an) pins.add(an);
+    }
     for (const p of pins) {
       const modeRaw = this.pinModes.get(p);
       const isExplicitInput = modeRaw === 'INPUT' || modeRaw === '0' || modeRaw === 'INPUT_PULLUP' || modeRaw === '2';

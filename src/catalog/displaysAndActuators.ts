@@ -14,7 +14,7 @@ const mk = (type: string, name: string, shortName: string, category: ComponentDe
 const sevSegPins = (prefix = ''): Pin[] => [
   pin('A','A', 0, 0, 'gpio'), pin('B','B', 20, 0, 'gpio'), pin('C','C', 40, 0, 'gpio'), pin('D','D', 60, 0, 'gpio'),
   pin('E','E', 80, 0, 'gpio'), pin('F','F', 100, 0, 'gpio'), pin('G','G', 120, 0, 'gpio'), pin('DP','DP', 140, 0, 'gpio'),
-  pin('COM','COM', 70, 60, 'power'),
+  pin('COM','COM', 70, 80, 'power'),
 ];
 
 const makeBreadboardPins = (cols: number, width: number, height: number): Pin[] => {
@@ -198,9 +198,9 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
 
   mk('diode-1n4148', 'Diode 1N4148', '1N4148', 'passive', 60, 30, [pin('A','A', 10, 15, 'passive'), pin('K','K', 50, 15, 'passive')], [], ['passive', 'diode'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0, forwardVoltage: 0.7 }),
 
-  mk('npn-2n2222', 'NPN 2N2222', '2N2222', 'passive', 60, 60, [pin('B','B', 10, 10, 'passive'), pin('C','C', 30, 50, 'passive'), pin('E','E', 50, 10, 'passive')], [], ['passive', 'transistor'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 0 }),
+  mk('npn-2n2222', 'NPN 2N2222', '2N2222', 'passive', 60, 60, [pin('E','E', 12, 60, 'passive'), pin('B','B', 30, 60, 'passive'), pin('C','C', 48, 60, 'passive')], [], ['passive', 'transistor'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 0 }),
 
-  mk('nmos-irf540n', 'N-MOSFET IRF540N', 'IRF540N', 'passive', 60, 60, [pin('G','G', 10, 10, 'passive'), pin('D','D', 30, 50, 'passive'), pin('S','S', 50, 10, 'passive')], [], ['passive', 'mosfet'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0 }),
+  mk('nmos-irf540n', 'N-MOSFET IRF540N', 'IRF540N', 'passive', 60, 60, [pin('G','G', 12, 60, 'passive'), pin('D','D', 30, 60, 'passive'), pin('S','S', 48, 60, 'passive')], [], ['passive', 'mosfet'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0 }),
 
   mk('ic-555', '555 Timer IC', '555', 'logic', 100, 120, [pin('GND','GND', 0, 20, 'gnd'), pin('TRIG','TRIG', 0, 40, 'gpio'), pin('OUT','OUT', 0, 60, 'gpio'), pin('RESET','RESET', 0, 80, 'gpio'), pin('VCC','VCC', 100, 20, 'power'), pin('DIS','DIS', 100, 40, 'passive'), pin('THR','THR', 100, 60, 'passive'), pin('CV','CV', 100, 80, 'passive')], [], ['logic', 'timer', '555'], { nominalVoltage: 5, maxVoltage: 18, typicalCurrentMa: 10 }),
 
@@ -210,7 +210,7 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
 
   mk('ic-74hc04', '74HC04 Hex Inverter', '74HC04', 'logic', 120, 140, [...Array.from({length:6},(_,i)=>pin(`A${i+1}`, `A${i+1}`, 0, 20 + i*20, 'gpio')), pin('GND','GND', 0, 140, 'gnd'), ...Array.from({length:6},(_,i)=>pin(`Y${i+1}`, `Y${i+1}`, 120, 20 + i*20, 'gpio')), pin('VCC','VCC', 120, 140, 'power')], [], ['logic', 'inverter'], { nominalVoltage: 5, maxVoltage: 6, typicalCurrentMa: 4 }),
 
-  mk('level-shifter-4ch', 'Level Shifter 4-ch', 'Level Shift', 'logic', 100, 80, [pin('LV','LV', 10, 0, 'power'), pin('HV','HV', 30, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('A1','A1', 10, 80, 'gpio'), pin('A2','A2', 30, 80, 'gpio'), pin('A3','A3', 50, 80, 'gpio'), pin('A4','A4', 70, 80, 'gpio'), pin('B1','B1', 10, 40, 'gpio'), pin('B2','B2', 30, 40, 'gpio'), pin('B3','B3', 50, 40, 'gpio'), pin('B4','B4', 70, 40, 'gpio')], [], ['logic', 'level'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 1 }),
+  mk('level-shifter-4ch', 'Level Shifter 4-ch', 'Level Shift', 'logic', 100, 80, [pin('LV','LV', 25, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('HV','HV', 75, 0, 'power'), pin('A1','LV1', 0, 16, 'gpio'), pin('A2','LV2', 0, 32, 'gpio'), pin('A3','LV3', 0, 48, 'gpio'), pin('A4','LV4', 0, 64, 'gpio'), pin('B1','HV1', 100, 16, 'gpio'), pin('B2','HV2', 100, 32, 'gpio'), pin('B3','HV3', 100, 48, 'gpio'), pin('B4','HV4', 100, 64, 'gpio')], [], ['logic', 'level'], { nominalVoltage: 3.3, maxVoltage: 5, typicalCurrentMa: 1 }),
 
   mk('bench-psu', 'Bench Power Supply', 'Bench PSU', 'power', 120, 80, [pin('V+','V+', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd')], [
     { key: 'voltage', labelTr: 'Gerilim', labelEn: 'Voltage', kind: 'slider', min: 0, max: 24, step: 0.1, unit: 'V', defaultValue: 5 },
@@ -276,15 +276,15 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
   ], ['comm', 'rs485', 'modbus', 'uart'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 0.5 }, undefined, { vendor: 'Maxim Integrated', partNumber: 'MAX485', datasheetUrl: 'https://www.analog.com/en/products/max485.html', noteTr: 'Low-power RS-485 transceiver.', noteEn: 'Low-power RS-485 transceiver.' }),
 
   mk('pnp-2n2907', 'PNP Transistor 2N2907', '2N2907', 'passive', 60, 60, [
-    pin('E','E', 10, 10, 'passive'),
-    pin('B','B', 30, 50, 'passive'),
-    pin('C','C', 50, 10, 'passive'),
+    pin('E','E', 12, 60, 'passive'),
+    pin('B','B', 30, 60, 'passive'),
+    pin('C','C', 48, 60, 'passive'),
   ], [], ['passive', 'transistor', 'pnp'], { nominalVoltage: 5, maxVoltage: 40, typicalCurrentMa: 0 }),
 
   mk('pmos-irf9540', 'P-Channel MOSFET IRF9540', 'IRF9540', 'passive', 60, 60, [
-    pin('G','G', 10, 10, 'passive'),
-    pin('D','D', 30, 50, 'passive'),
-    pin('S','S', 50, 10, 'passive'),
+    pin('G','G', 12, 60, 'passive'),
+    pin('D','D', 30, 60, 'passive'),
+    pin('S','S', 48, 60, 'passive'),
   ], [], ['passive', 'mosfet', 'pmos'], { nominalVoltage: 5, maxVoltage: 100, typicalCurrentMa: 0 }),
 
   // Power Regulation & Protection
