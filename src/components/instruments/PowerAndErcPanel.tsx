@@ -89,7 +89,14 @@ export const PowerAndErcPanel: React.FC<PowerAndErcPanelProps> = ({
     () => parts.some((p) => /^(bench-psu|power-supply|battery-9v|battery-12v|battery-lipo)/i.test(p.type)),
     [parts],
   );
-  const railBudgetMa = hasExternalPsu ? 2000 : 500;
+  const poweredUsbMcuCount = useMemo(
+    () =>
+      parts.filter(
+        (p) => CATALOG_MAP[p.type]?.category === 'mcu' && p.attrs?.powered !== false,
+      ).length,
+    [parts],
+  );
+  const railBudgetMa = hasExternalPsu ? 2000 : Math.max(500, poweredUsbMcuCount * 500);
   const railLoadPct = Math.min(100, (totalMa / railBudgetMa) * 100);
   const railBarColor =
     totalMa > railBudgetMa

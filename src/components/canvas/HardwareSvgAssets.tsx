@@ -489,25 +489,73 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
           </g>
         )}
 
-        {/* TEENSY 4.1 */}
+        {/* TEENSY 4.1 (Authentic PJRC elongated 760x230 green PCB: left Micro-USB, center MIMXRT1062 BGA + Flash + PHY + PGM button, right microSD) */}
         {isTeensy && (
           <g>
-            <rect x={w / 2 - 30} y={2} width={60} height={34} rx={2} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
-            <rect x={w / 2 - 58} y={h * 0.34} width={116} height={116} rx={3} fill="#11151c" stroke="#475569" strokeWidth={1.3} />
-            <text x={w / 2} y={h * 0.34 + 54} textAnchor="middle" fontSize={9.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">
-              MIMXRT1062
+            {/* Left-edge Micro-USB Port (completely clear of top/bottom 24-pin headers) */}
+            <rect x={-4} y={h / 2 - 28} width={44} height={56} rx={2.5} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.3} />
+            <rect x={0} y={h / 2 - 20} width={28} height={40} rx={1.5} fill="#94a3b8" />
+            <rect x={4} y={h / 2 - 12} width={14} height={24} rx={1} fill="#1e293b" />
+            <rect x={6} y={h / 2 - 6} width={8} height={12} fill="#eab308" opacity={0.85} />
+            {/* 5-pin USB Host inner header */}
+            <g transform={`translate(76, ${h / 2 - 32})`}>
+              <rect x={-3} y={-3} width={14} height={66} rx={1.5} fill="#0b3b22" stroke="#22c55e" strokeOpacity={0.35} strokeWidth={0.7} />
+              {[0, 1, 2, 3, 4].map((i) => (
+                <circle key={i} cx={4} cy={5 + i * 13} r={2.8} fill="#0b0f14" stroke="#eab308" strokeWidth={1.3} />
+              ))}
+            </g>
+            {/* Orange D13 LED & Power regulator */}
+            <rect x={110} y={h / 2 - 40} width={18} height={12} rx={1} fill="#11151c" stroke="#475569" strokeWidth={0.7} />
+            <circle cx={119} cy={h / 2 + 24} r={3.6} fill={ledPinD13 ? '#f97316' : '#431407'} stroke="#0b0f14" strokeWidth={0.7} />
+            <text x={119} y={h / 2 + 37} textAnchor="middle" fontSize={5.5} fill="#fed7aa" fontFamily="var(--font-mono)" pointerEvents="none">L13</text>
+            {/* W25Q64JV 8MB QSPI Flash + 24MHz Crystal */}
+            <rect x={152} y={h / 2 - 28} width={36} height={26} rx={2} fill="#11151c" stroke="#475569" strokeWidth={0.9} />
+            <text x={170} y={h / 2 - 13} textAnchor="middle" fontSize={5.2} fontWeight="700" fill="#94a3b8" fontFamily="var(--font-mono)" pointerEvents="none">8MB QSPI</text>
+            <rect x={156} y={h / 2 + 12} width={28} height={16} rx={2} fill="#d8dee9" stroke="#64748b" strokeWidth={0.9} />
+            <text x={170} y={h / 2 + 22.5} textAnchor="middle" fontSize={5.2} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)" pointerEvents="none">24MHz</text>
+            {/* Center NXP MIMXRT1062 ARM Cortex-M7 BGA-196 */}
+            <rect x={256} y={h / 2 - 54} width={108} height={108} rx={3} fill="#0e1218" stroke="#475569" strokeWidth={1.4} />
+            <rect x={264} y={h / 2 - 46} width={92} height={92} rx={2} fill="#151b24" stroke="#334155" strokeWidth={0.7} />
+            <circle cx={271} cy={h / 2 - 39} r={2.2} fill="#94a3b8" />
+            <text x={310} y={h / 2 - 8} textAnchor="middle" fontSize={8.5} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)" pointerEvents="none">
+              NXP MIMXRT1062
             </text>
-            <text x={w / 2} y={h * 0.34 + 70} textAnchor="middle" fontSize={7} fill="#94a3b8" fontFamily="var(--font-mono)">
-              ARM Cortex-M7 · 600 MHz
+            <text x={310} y={h / 2 + 6} textAnchor="middle" fontSize={6.5} fill="#94a3b8" fontFamily="var(--font-mono)" pointerEvents="none">
+              ARM Cortex-M7 · 600MHz
             </text>
-            {/* Onboard microSD socket */}
-            <rect x={w / 2 - 48} y={h - 150} width={96} height={82} rx={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.2} />
-            <text x={w / 2} y={h - 106} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)">
+            <text x={310} y={h / 2 + 20} textAnchor="middle" fontSize={5.8} fill="#64748b" fontFamily="var(--font-mono)" pointerEvents="none">
+              1MB RAM · 8MB FLASH
+            </text>
+            {/* Ethernet PHY DP83825I + 2x3 Ethernet Header */}
+            <rect x={392} y={h / 2 - 38} width={34} height={34} rx={2} fill="#11151c" stroke="#475569" strokeWidth={0.9} />
+            <text x={409} y={h / 2 - 19} textAnchor="middle" fontSize={5.2} fill="#94a3b8" fontFamily="var(--font-mono)" pointerEvents="none">ETH PHY</text>
+            <g transform={`translate(394, ${h / 2 + 12})`}>
+              {[0, 1, 2].map((c) =>
+                [0, 1].map((r) => (
+                  <circle key={`${c}-${r}`} cx={4 + c * 11} cy={4 + r * 11} r={2.6} fill="#0b0f14" stroke="#eab308" strokeWidth={1.2} />
+                )),
+              )}
+            </g>
+            {/* MKL02Z32 Bootloader IC */}
+            <rect x={456} y={h / 2 - 18} width={28} height={28} rx={2} fill="#11151c" stroke="#475569" strokeWidth={0.9} />
+            <text x={470} y={h / 2 - 2} textAnchor="middle" fontSize={5} fill="#94a3b8" fontFamily="var(--font-mono)" pointerEvents="none">MKL02</text>
+            {/* White Program (PGM) Tactile Pushbutton */}
+            <rect x={516} y={h / 2 - 16} width={34} height={32} rx={3} fill="#e2e8f0" stroke="#64748b" strokeWidth={1.1} />
+            <circle cx={533} cy={h / 2} r={8.5} fill="#f8fafc" stroke="#94a3b8" strokeWidth={1} />
+            <text x={533} y={h / 2 + 27} textAnchor="middle" fontSize={5.8} fontWeight="700" fill="#d1fae5" fontFamily="var(--font-mono)" pointerEvents="none">PGM</text>
+            {/* Board Title Silkscreen */}
+            <text x={533} y={h / 2 - 28} textAnchor="middle" fontSize={8} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)" pointerEvents="none">
+              TEENSY 4.1 · PJRC
+            </text>
+            {/* Right-edge Brushed Steel microSD SDIO Card Socket */}
+            <rect x={w - 134} y={h / 2 - 52} width={132} height={104} rx={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.3} />
+            <rect x={w - 122} y={h / 2 - 42} width={108} height={84} rx={2} fill="#dde4ee" stroke="#94a3b8" strokeWidth={0.8} />
+            <rect x={w - 14} y={h / 2 - 34} width={14} height={68} rx={1} fill="#334155" />
+            <text x={w - 72} y={h / 2 - 2} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#1e293b" fontFamily="var(--font-mono)" pointerEvents="none">
               microSD SDIO
             </text>
-            <circle cx={w / 2 + 44} cy={70} r={4} fill={ledPinD13 ? '#f59e0b' : '#422006'} />
-            <text x={w / 2} y={h - 42} textAnchor="middle" fontSize={10} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
-              TEENSY 4.1 · PJRC
+            <text x={w - 72} y={h / 2 + 11} textAnchor="middle" fontSize={5.8} fill="#475569" fontFamily="var(--font-mono)" pointerEvents="none">
+              4-BIT PUSH-PUSH
             </text>
           </g>
         )}
@@ -1465,6 +1513,77 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
         <text x={w / 2} y={h - 10} textAnchor="middle" fontSize={7.5} fontWeight="700" fill="#cbd5e1" fontFamily="var(--font-mono)">
           LAB PSU
         </text>
+      </g>
+    );
+  }
+
+  if (t === 'lora-sx1276') {
+    return (
+      <g>
+        <rect x={0} y={0} width={w} height={h} rx={4} fill="#1e1b4b" stroke="#818cf8" strokeWidth={1.4} />
+        {/* Brushed metal RF shield */}
+        <rect x={14} y={18} width={w - 48} height={h - 36} rx={2.5} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.1} />
+        <text x={14 + (w - 48) / 2} y={h / 2 - 2} textAnchor="middle" fontSize={7} fontWeight="700" fill="#0f172a" fontFamily="var(--font-mono)" pointerEvents="none">
+          SX1276
+        </text>
+        <text x={14 + (w - 48) / 2} y={h / 2 + 9} textAnchor="middle" fontSize={5.5} fill="#334155" fontFamily="var(--font-mono)" pointerEvents="none">
+          868/915MHz
+        </text>
+        {/* Gold SMA antenna connector on right edge */}
+        <rect x={w - 28} y={h / 2 - 9} width={16} height={18} rx={1.5} fill="#eab308" stroke="#a16207" strokeWidth={1} />
+        <rect x={w - 12} y={h / 2 - 5} width={10} height={10} rx={1} fill="#ca8a04" stroke="#854d0e" strokeWidth={0.8} />
+        <circle cx={w - 20} cy={22} r={2.6} fill="#38bdf8" />
+        <text x={w / 2} y={h - 4} textAnchor="middle" fontSize={5.6} fontWeight="700" fill="#c7d2fe" fontFamily="var(--font-mono)" pointerEvents="none">
+          {visual?.textOverlay ?? 'LoRa RFM95W'}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'ir-remote') {
+    const keys = ['⏻', 'M', '▶', '−', '+', 'EQ', '0', '1', '2'];
+    return (
+      <g>
+        <rect x={6} y={4} width={w - 12} height={h - 8} rx={6} fill="#181c24" stroke="#475569" strokeWidth={1.4} />
+        {/* Top IR emitter dome */}
+        <circle cx={w / 2} cy={6} r={3.5} fill="#1e1b4b" stroke="#6366f1" strokeWidth={1} />
+        <text x={w / 2} y={18} textAnchor="middle" fontSize={5.5} fontWeight="700" fill="#94a3b8" fontFamily="var(--font-mono)" pointerEvents="none">
+          NEC 38kHz IR
+        </text>
+        {keys.map((k, idx) => {
+          const col = idx % 3;
+          const row = Math.floor(idx / 3);
+          const bx = 14 + col * ((w - 28) / 3);
+          const by = 24 + row * ((h - 36) / 3);
+          const bw = (w - 36) / 3;
+          const bh = Math.max(10, (h - 46) / 3);
+          return (
+            <g key={k}>
+              <rect
+                x={bx}
+                y={by}
+                width={bw}
+                height={bh}
+                rx={2.5}
+                fill={idx === 0 ? '#991b1b' : '#2d3748'}
+                stroke="#64748b"
+                strokeWidth={0.7}
+              />
+              <text
+                x={bx + bw / 2}
+                y={by + bh * 0.68}
+                textAnchor="middle"
+                fontSize={6.2}
+                fontWeight="700"
+                fill="#f8fafc"
+                fontFamily="var(--font-mono)"
+                pointerEvents="none"
+              >
+                {k}
+              </text>
+            </g>
+          );
+        })}
       </g>
     );
   }

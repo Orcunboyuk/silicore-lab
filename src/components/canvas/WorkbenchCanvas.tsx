@@ -1659,12 +1659,14 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                     >
                       {showPinSilkscreen && (() => {
                         const busInfo = getPinBusTag(def, pin);
+                        const isHorizEdge = pin.y <= 10 || pin.y >= h - 10;
+                        const busDy = pin.y <= 10 ? 7.4 : -7.4;
                         return (
                           <text
                             x={labelX}
                             y={labelY}
                             textAnchor={anchor}
-                            fontSize={6.6}
+                            fontSize={6.2}
                             fontWeight="700"
                             fill="#f1f5f9"
                             opacity={0.96}
@@ -1677,8 +1679,13 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                           >
                             {pin.name}
                             {busInfo && busInfo.tag && (
-                              <tspan fill={busInfo.color} fontSize={5.8}>
-                                {` ${busInfo.tag}`}
+                              <tspan
+                                fill={busInfo.color}
+                                fontSize={5.5}
+                                x={isHorizEdge ? labelX : undefined}
+                                dy={isHorizEdge ? busDy : undefined}
+                              >
+                                {isHorizEdge ? busInfo.tag : ` ${busInfo.tag}`}
                               </tspan>
                             )}
                           </text>

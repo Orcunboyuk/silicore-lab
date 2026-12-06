@@ -141,7 +141,9 @@ describe('Wave 29 — Full Multi-Subsystem Audit Regressions', () => {
       const t41 = CATALOG_BY_TYPE.get('teensy-41')!;
       expect(t41.mcu?.pinAliases['13']).toBe('D13');
       expect(t41.mcu?.pinAliases['0']).toBe('D0');
-      expect(t41.mcu?.pinAliases['A0']).toBe('A0');
+      expect(t41.mcu?.pinAliases['A0']).toBe('D14');
+      expect(t41.width).toBe(760);
+      expect(t41.height).toBe(230);
     });
 
     it('connects uno:GND onto uno:GND1 net in NetlistBuilder and reads analogRead(A4) without SDA clobber', () => {
