@@ -28,16 +28,16 @@ function stopLoop(): void {
 function startLoop(): void {
   if (loopTimer !== null) return;
   lastTickMs = performance.now();
-  // ~45 FPS throttled state delta stream to Main Thread
+  // ~30 FPS throttled state delta stream to Main Thread (keeps physics smooth with low UI GC pressure)
   loopTimer = setInterval(() => {
     if (!engine.running || engine.paused) return;
     const now = performance.now();
-    const realMs = Math.min(40, Math.max(4, now - lastTickMs));
+    const realMs = Math.min(50, Math.max(8, now - lastTickMs));
     lastTickMs = now;
     const simNs = realMs * 1_000_000 * engine.speedMultiplier;
     engine.step(simNs);
     pushSnapshot();
-  }, 22);
+  }, 33);
 }
 
 self.onmessage = (ev: MessageEvent<WorkerCommand>) => {

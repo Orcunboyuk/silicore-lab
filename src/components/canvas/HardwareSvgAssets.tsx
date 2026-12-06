@@ -135,7 +135,7 @@ const SevenSegDigitSvg: React.FC<{ mask: number; x: number; y: number; scale?: n
   );
 };
 
-export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
+const HardwareBodySvgImpl: React.FC<HardwareSvgProps> = ({
   part,
   def,
   visual,
@@ -1963,3 +1963,76 @@ export const HardwareBodySvg: React.FC<HardwareSvgProps> = ({
     </g>
   );
 };
+
+function mcuLedSig(states?: Record<string, PinElectricalState>): number {
+  if (!states) return 0;
+  let mask = 0;
+  if ((states.D13?.voltage ?? 0) > 1.8 || (states['13']?.voltage ?? 0) > 1.8) mask |= 1;
+  if (
+    (states.GPIO2?.voltage ?? 0) > 1.8 ||
+    (states.GPIO8?.voltage ?? 0) > 1.8 ||
+    (states.GPIO48?.voltage ?? 0) > 1.8 ||
+    (states.D4?.voltage ?? 0) > 1.8 ||
+    (states.GP25?.voltage ?? 0) > 1.8 ||
+    (states.PC13?.voltage ?? 0) > 1.8
+  ) {
+    mask |= 2;
+  }
+  return mask;
+}
+
+function sameLeds(
+  a?: ComponentRuntimeVisual['leds'],
+  b?: ComponentRuntimeVisual['leds'],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].color !== b[i].color || Math.abs(a[i].brightness - b[i].brightness) > 0.01 || a[i].burned !== b[i].burned) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameArr<T>(a?: T[], b?: T[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+export const HardwareBodySvg = React.memo(HardwareBodySvgImpl, (prev, next) => {
+  if (
+    prev.part !== next.part ||
+    prev.def !== next.def ||
+    prev.selected !== next.selected ||
+    prev.onInteractiveDown !== next.onInteractiveDown
+  ) {
+    return false;
+  }
+  if (prev.def.category === 'mcu') {
+    if (mcuLedSig(prev.mcuPinStates) !== mcuLedSig(next.mcuPinStates)) return false;
+  }
+  if (prev.visual === next.visual) return true;
+  if (!prev.visual || !next.visual) return false;
+  const pv = prev.visual;
+  const nv = next.visual;
+  return (
+    sameLeds(pv.leds, nv.leds) &&
+    pv.pixels === nv.pixels &&
+    sameArr(pv.lcdLines, nv.lcdLines) &&
+    pv.lcdBacklight === nv.lcdBacklight &&
+    sameArr(pv.segments, nv.segments) &&
+    pv.servoAngle === nv.servoAngle &&
+    pv.stepperAngle === nv.stepperAngle &&
+    pv.motorRpm === nv.motorRpm &&
+    pv.motorDir === nv.motorDir &&
+    pv.relayClosed === nv.relayClosed &&
+    pv.buzzerFreqHz === nv.buzzerFreqHz &&
+    pv.buzzerActive === nv.buzzerActive &&
+    pv.smoke === nv.smoke &&
+    pv.textOverlay === nv.textOverlay &&
+    pv.lastRfPacket === nv.lastRfPacket
+  );
+});

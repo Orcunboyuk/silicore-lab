@@ -635,8 +635,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     [cam],
   );
 
-  // Lookup pin world coordinates, obstacle bounding boxes, and electrical node memberships
-  const { pinWorldMap, obstacleBoxes, endpointNetMap, partHasErcMap, partTypeMap } = useMemo(() => {
+  // Lookup pin world coordinates and obstacle boxes ONLY when parts change (never on sim snapshot ticks!)
+  const { pinWorldMap, obstacleBoxes, partTypeMap } = useMemo(() => {
     const pMap = new Map<
       string,
       {
@@ -674,13 +674,17 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         });
       }
     }
+    return { pinWorldMap: pMap, obstacleBoxes: boxes, partTypeMap: ptMap };
+  }, [parts]);
 
+  // Electrical node & ERC lookups update cheaply on snapshot ticks without invalidating wire routing
+  const { endpointNetMap, partHasErcMap } = useMemo(() => {
     const nMap = new Map<string, ElectricalNode>();
     if (snapshot) {
       snapshot.nodes.forEach((node) => {
         for (const ep of node.pins) {
           nMap.set(endpointKey(ep), node);
-          const pt = ptMap.get(ep.partId);
+          const pt = partTypeMap.get(ep.partId);
           if (pt) {
             const canon = resolveCatalogPinId(pt, ep.pinId);
             if (canon !== ep.pinId) {
@@ -704,14 +708,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       }
     }
 
-    return {
-      pinWorldMap: pMap,
-      obstacleBoxes: boxes,
-      endpointNetMap: nMap,
-      partHasErcMap: eMap,
-      partTypeMap: ptMap,
-    };
-  }, [parts, snapshot]);
+    return { endpointNetMap: nMap, partHasErcMap: eMap };
+  }, [snapshot, partTypeMap]);
 
   const resolveEndpointKey = useCallback(
     (ep: WireEndpoint): string => {
@@ -1046,6 +1044,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     }
   };
 
+  const lastMarqueeIdsRef = useRef<string[]>([]);
+
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.pointerType === 'touch' && activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1068,8 +1068,24 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       }
     }
 
+    // Fast path: skip all coordinate math & state updates when idle mouse hovers over canvas
+    if (
+      !wiringFrom &&
+      !panRef.current &&
+      !marqueeRef.current &&
+      !dragWpRef.current &&
+      !resizePartRef.current &&
+      !dragPartRef.current
+    ) {
+      return;
+    }
+
     const worldPt = clientToWorld(e.clientX, e.clientY);
-    setMouseWorld({ x: snap(worldPt.x), y: snap(worldPt.y) });
+    if (wiringFrom) {
+      const sx = snap(worldPt.x);
+      const sy = snap(worldPt.y);
+      setMouseWorld((prev) => (prev.x === sx && prev.y === sy ? prev : { x: sx, y: sy }));
+    }
 
     if (panRef.current) {
       userAdjustedCamRef.current = true;
@@ -1099,7 +1115,11 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
       setMarqueeBox({ x: minX, y: minY, w: maxX - minX, h: maxY - minY });
       const inside = selectPartsInRect(parts, { minX, minY, maxX, maxY });
       const combined = m.additive ? Array.from(new Set([...m.baseIds, ...inside])) : inside;
-      applySelectedPartIds(combined);
+      const prevIds = lastMarqueeIdsRef.current;
+      if (combined.length !== prevIds.length || combined.some((id, i) => id !== prevIds[i])) {
+        lastMarqueeIdsRef.current = combined;
+        applySelectedPartIds(combined);
+      }
       return;
     }
 
@@ -1156,6 +1176,7 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         applySelectedPartIds([]);
       }
       marqueeRef.current = null;
+      lastMarqueeIdsRef.current = [];
       setMarqueeBox(null);
     }
     panRef.current = null;
@@ -1245,7 +1266,15 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
     };
   }, [hoveredPin, pinWorldMap, endpointNetMap, snapshot]);
 
-  // Precompute rendered wires geometry with obstacle-aware routing
+  // Stable interactive handler so React.memo(HardwareBodySvg) stays cache-hit during pan/zoom/marquee
+  const handleInteractiveAttr = useCallback(
+    (p: PlacedComponent, patch: Record<string, string | number | boolean>) => {
+      onSetPartAttrs(p.id, patch);
+    },
+    [onSetPartAttrs],
+  );
+
+  // Precompute rendered wires geometry ONLY when parts/wires change (decoupled from 30Hz sim snapshot ticks!)
   const wireGeometries = useMemo(() => {
     return wires
       .map((wire, idx) => {
@@ -1266,11 +1295,10 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
         );
         const pathD = buildRoundedPolylinePath(pts, 6);
         const mid = getPolylineMidpoint(pts);
-        const net = endpointNetMap.get(keyA) ?? endpointNetMap.get(endpointKey(wire.from));
-        return { wire, pts, pathD, mid, net };
+        return { wire, pts, pathD, mid, keyA };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [wires, pinWorldMap, obstacleBoxes, endpointNetMap, resolveEndpointKey]);
+  }, [wires, pinWorldMap, obstacleBoxes, resolveEndpointKey]);
 
   // Live rubber-band path while routing a new wire
   const liveWirePath = useMemo(() => {
@@ -1452,9 +1480,9 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                   visual={visual}
                   mcuPinStates={snapshot?.mcuTelemetry.get(part.id)?.pinStates}
                   selected={selected}
-                  onInteractiveDown={(p, patch) => onSetPartAttrs(p.id, patch)}
-                  onInteractiveUp={(p, patch) => onSetPartAttrs(p.id, patch)}
-                  onInteractiveToggle={(p, patch) => onSetPartAttrs(p.id, patch)}
+                  onInteractiveDown={handleInteractiveAttr}
+                  onInteractiveUp={handleInteractiveAttr}
+                  onInteractiveToggle={handleInteractiveAttr}
                 />
 
                 {/* Per-MCU Independent Power & Run/Pause Mini Control Strip */}
@@ -1920,7 +1948,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
           })}
 
           {/* Layer 2: Copper / Jumper Wires */}
-          {wireGeometries.map(({ wire, pts, pathD, mid, net }) => {
+          {wireGeometries.map(({ wire, pts, pathD, mid, keyA }) => {
+            const net = endpointNetMap.get(keyA) ?? endpointNetMap.get(endpointKey(wire.from));
             const isSelected = selectedWireId === wire.id;
             const isSameNet = Boolean(hoveredNetId) && net?.netId === hoveredNetId;
             const dispColor = visibleWireColor(wire.color);

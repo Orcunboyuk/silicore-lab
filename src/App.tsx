@@ -351,7 +351,13 @@ export const App: React.FC = () => {
     piezoRef.current = piezo;
 
     let prevRelayStates = new Map<string, boolean>();
-    const unsubSnap = client.onSnapshot((snap) => {
+    let pendingSnap: SimStateSnapshot | null = null;
+    let snapRafId: number | null = null;
+    const flushPendingSnap = () => {
+      snapRafId = null;
+      const snap = pendingSnap;
+      if (!snap) return;
+      pendingSnap = null;
       setSnapshot(snap);
       if (snap.compileDiagnostics.length > 0) {
         setCompileDiags(snap.compileDiagnostics);
@@ -384,6 +390,13 @@ export const App: React.FC = () => {
       }
       prevRelayStates = nextRelayStates;
       piezo.syncChannels(channels);
+    };
+
+    const unsubSnap = client.onSnapshot((snap) => {
+      pendingSnap = snap;
+      if (snapRafId === null) {
+        snapRafId = window.requestAnimationFrame(flushPendingSnap);
+      }
     });
 
     const unsubCompile = client.onCompiled((diags) => {
@@ -412,6 +425,7 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      if (snapRafId !== null) window.cancelAnimationFrame(snapRafId);
       unsubSnap();
       unsubCompile();
       unsubError();
@@ -777,8 +791,24 @@ function findFreePlacement(
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUndo, handleRedo, handleDuplicateSelected]);
 
+  const moveWorkerTimerRef = useRef<number | null>(null);
+  const scheduleWorkerGeometrySync = useCallback(
+    (nextParts: PlacedComponent[], nextWires: WireConnection[]) => {
+      if (moveWorkerTimerRef.current !== null) {
+        window.clearTimeout(moveWorkerTimerRef.current);
+      }
+      moveWorkerTimerRef.current = window.setTimeout(() => {
+        moveWorkerTimerRef.current = null;
+        workerRef.current?.send({ type: 'updateCircuit', parts: nextParts, wires: nextWires });
+      }, 160);
+    },
+    [],
+  );
+
   const handleMovePart = useCallback(
     (partId: string, x: number, y: number) => {
+      const target = parts.find((p) => p.id === partId);
+      if (!target || (target.x === x && target.y === y)) return;
       const now = Date.now();
       if (now - lastMoveHistoryTsRef.current > 450) {
         recordHistorySnapshot(parts, wires);
@@ -786,28 +816,37 @@ function findFreePlacement(
       lastMoveHistoryTsRef.current = now;
       const next = parts.map((p) => (p.id === partId ? { ...p, x, y } : p));
       setParts(next);
-      workerRef.current?.send({ type: 'updateCircuit', parts: next, wires });
+      scheduleWorkerGeometrySync(next, wires);
     },
-    [parts, wires, recordHistorySnapshot],
+    [parts, wires, recordHistorySnapshot, scheduleWorkerGeometrySync],
   );
 
   const handleMoveParts = useCallback(
     (moves: Array<{ partId: string; x: number; y: number }>) => {
       if (moves.length === 0) return;
+      const moveMap = new Map(moves.map((m) => [m.partId, m]));
+      let changed = false;
+      for (const p of parts) {
+        const m = moveMap.get(p.id);
+        if (m && (p.x !== m.x || p.y !== m.y)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return;
       const now = Date.now();
       if (now - lastMoveHistoryTsRef.current > 450) {
         recordHistorySnapshot(parts, wires);
       }
       lastMoveHistoryTsRef.current = now;
-      const moveMap = new Map(moves.map((m) => [m.partId, m]));
       const next = parts.map((p) => {
         const m = moveMap.get(p.id);
         return m ? { ...p, x: m.x, y: m.y } : p;
       });
       setParts(next);
-      workerRef.current?.send({ type: 'updateCircuit', parts: next, wires });
+      scheduleWorkerGeometrySync(next, wires);
     },
-    [parts, wires, recordHistorySnapshot],
+    [parts, wires, recordHistorySnapshot, scheduleWorkerGeometrySync],
   );
 
   const handleRotatePart = useCallback(
@@ -843,11 +882,13 @@ function findFreePlacement(
       }
       lastMoveHistoryTsRef.current = now;
       const normalized = Math.abs(clamped - 1) < 0.001 ? undefined : clamped;
+      const target = parts.find((p) => p.id === partId);
+      if (!target || target.scale === normalized) return;
       const next = parts.map((p) => (p.id === partId ? { ...p, scale: normalized } : p));
       setParts(next);
-      workerRef.current?.send({ type: 'updateCircuit', parts: next, wires });
+      scheduleWorkerGeometrySync(next, wires);
     },
-    [parts, wires, recordHistorySnapshot],
+    [parts, wires, recordHistorySnapshot, scheduleWorkerGeometrySync],
   );
 
   const handleDeleteParts = useCallback(

@@ -40,7 +40,7 @@ function getLangExtension(file: ProjectFile) {
   return cpp();
 }
 
-export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
+export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = React.memo(({
   files,
   activeFileName,
   diagnostics,
@@ -405,4 +405,4 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
       )}
     </div>
   );
-};
+});

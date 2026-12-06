@@ -8,7 +8,7 @@ export interface ComponentPaletteProps {
   onAddComponent: (def: ComponentDefinition) => void;
 }
 
-export const ComponentPalette: React.FC<ComponentPaletteProps> = ({ lang, onAddComponent }) => {
+export const ComponentPalette: React.FC<ComponentPaletteProps> = React.memo(({ lang, onAddComponent }) => {
   const t = UI_TEXT[lang];
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | ComponentCategory>('all');
@@ -123,4 +123,4 @@ export const ComponentPalette: React.FC<ComponentPaletteProps> = ({ lang, onAddC
       </div>
     </div>
   );
-};
+});
