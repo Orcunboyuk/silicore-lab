@@ -1,5 +1,5 @@
 import React from 'react';
-import { CATALOG_MAP } from '../../catalog';
+import { CATALOG_MAP, resolveCatalogPinId } from '../../catalog';
 import { UI_TEXT, type Lang } from '../../i18n';
 import type { ElectricalNode, PlacedComponent, SimStateSnapshot, WireConnection } from '../../types/simulator';
 
@@ -377,7 +377,23 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           </thead>
           <tbody>
             {def.pins.map((p) => {
-              const v = mcuTel?.pinStates[p.id]?.voltage;
+              const st = mcuTel?.pinStates[p.id];
+              let netV: number | undefined;
+              snapshot?.nodes.forEach((n) => {
+                if (
+                  netV === undefined &&
+                  n.pins.some(
+                    (ep) =>
+                      ep.partId === selectedPart.id &&
+                      (ep.pinId === p.id ||
+                        resolveCatalogPinId(selectedPart.type, ep.pinId) === p.id),
+                  )
+                ) {
+                  netV = n.voltage;
+                }
+              });
+              const rawV = st?.digitalOut ? st.voltage : (netV ?? st?.voltage);
+              const v = rawV !== undefined ? (Math.abs(rawV) < 0.005 ? 0 : rawV) : undefined;
               return (
                 <tr key={p.id}>
                   <td>{p.name}</td>

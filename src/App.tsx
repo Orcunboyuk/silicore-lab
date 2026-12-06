@@ -326,16 +326,18 @@ export const App: React.FC = () => {
   }, [theme]);
 
   useEffect(() => {
-    if (!templatesOpen && !graderOpen) return;
+    if (!templatesOpen && !graderOpen && !datasheetPartType && !shortcutsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setTemplatesOpen(false);
         setGraderOpen(false);
+        setDatasheetPartType(null);
+        setShortcutsOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [templatesOpen, graderOpen]);
+  }, [templatesOpen, graderOpen, datasheetPartType, shortcutsOpen]);
 
   useEffect(() => {
     const client = new SimWorkerClient();
@@ -606,6 +608,16 @@ function findFreePlacement(
         attrs: { ...def.defaultAttrs },
       };
       const nextParts = [...parts, newPart];
+      const partIdSet = new Set(nextParts.map((p) => p.id));
+      const probesStale =
+        (scopeProbes.length === 0 || scopeProbes.every((pr) => !partIdSet.has(pr.partId))) &&
+        (def.mcu || def.type === 'ic-555');
+      let updatedProbes: { logic: ProbePinRef[]; scope: ProbePinRef[] } | null = null;
+      if (probesStale) {
+        updatedProbes = pickInitialProbes(nextParts, wires);
+        setLogicProbes(updatedProbes.logic);
+        setScopeProbes(updatedProbes.scope);
+      }
       const existingMcuCount = parts.filter((p) => Boolean(CATALOG_MAP[p.type]?.mcu)).length;
       if (def.mcu && existingMcuCount > 0) {
         // Give each newly added secondary MCU its own blank sketch file so it never clones MCU #1's firmware
@@ -638,13 +650,20 @@ function findFreePlacement(
       } else {
         pushCircuitUpdate(nextParts, wires);
       }
+      if (updatedProbes) {
+        workerRef.current?.send({
+          type: 'setProbes',
+          logicProbes: updatedProbes.logic,
+          scopeProbes: updatedProbes.scope,
+        });
+      }
       setSelectedPartId(newPart.id);
       setSelectedWireId(null);
       if (typeof window !== 'undefined' && window.innerWidth < 900) {
         setMobileView('canvas');
       }
     },
-    [parts, wires, files, snapshot?.running, snapshot?.paused, pushCircuitUpdate, recordHistorySnapshot],
+    [parts, wires, files, scopeProbes, snapshot?.running, snapshot?.paused, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleDropNewPart = useCallback(
@@ -1217,7 +1236,11 @@ function findFreePlacement(
                   lang={lang}
                   resetKey={projectResetKey}
                   onApplyDiagram={(nextParts, nextWires) => {
+                    const wasRunning = Boolean(snapshot?.running && !snapshot?.paused);
                     loadFullProject(nextParts, nextWires, files, activeTemplateId);
+                    if (wasRunning) {
+                      workerRef.current?.send({ type: 'start' });
+                    }
                   }}
                 />
               ) : (

@@ -853,7 +853,9 @@ export class CircuitSolver {
       let ledMa = 0;
 
       if (stat) {
-        currentMa = stat.currentMa;
+        // Potentiometers are stamped as two series half-resistors (rTop + rBot);
+        // the branch current through the series track is max(I_top, I_bot), not I_top + I_bot.
+        currentMa = part.type.toLowerCase().includes('pot') ? stat.maxCurrentMa : stat.currentMa;
         powerMw = stat.powerMw;
         maxMa = stat.maxCurrentMa;
         ledMa = stat.ledMa;

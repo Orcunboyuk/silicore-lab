@@ -171,4 +171,34 @@ describe('Wave 30 — Per-MCU Power/Run Controls, Multi-MCU Isolation, Bus Pin L
       }
     }
   });
+
+  it('reports 0.50 mA (not double-counted 1.00 mA) on a 10kΩ potentiometer at 5V and omits builtin constants from registers', () => {
+    const parts: PlacedComponent[] = [
+      { id: 'uno', type: 'arduino-uno', x: 0, y: 0, rotation: 0, attrs: { powered: true, mcuRunning: true } },
+      { id: 'pot', type: 'potentiometer', x: 680, y: 0, rotation: 0, attrs: { position: 50, resistanceOhm: 10000 } },
+    ];
+    const wires = [
+      { id: 'w1', from: { partId: 'uno', pinId: '5V' }, to: { partId: 'pot', pinId: 'VCC' }, color: '#ef4444' },
+      { id: 'w2', from: { partId: 'uno', pinId: 'GND1' }, to: { partId: 'pot', pinId: 'GND' }, color: '#111111' },
+    ];
+    const eng = new SimulationEngine();
+    eng.load({
+      parts,
+      wires,
+      files: [{ name: 'sketch.ino', language: 'cpp', content: 'int counter = 7; void setup(){} void loop(){ counter++; delay(100); }' }],
+    });
+    eng.start();
+    eng.step(20_000_000);
+    const snap = eng.getSnapshot();
+    const potBranch = snap.branches.get('pot');
+    expect(potBranch?.currentMa).toBeCloseTo(0.5, 1);
+    expect(potBranch?.powerMw).toBeCloseTo(2.5, 1);
+
+    const regs = snap.mcuTelemetry.get('uno')?.registers ?? {};
+    expect(regs.INPUT).toBeUndefined();
+    expect(regs.OUTPUT).toBeUndefined();
+    expect(regs.PI).toBeUndefined();
+    expect(regs.NEO_GRB).toBeUndefined();
+    expect(regs.counter).toBeGreaterThanOrEqual(7);
+  });
 });

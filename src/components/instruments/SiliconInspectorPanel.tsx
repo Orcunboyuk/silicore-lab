@@ -70,6 +70,25 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
     });
   }, [catalogPins, tel, pinFilter]);
 
+  const filteredPinStateEntries = useMemo(() => {
+    if (!tel) return [];
+    const allStates = tel.pinStates;
+    return Object.entries(allStates).filter(([pinId, st]) => {
+      // Skip numeric duplicates (e.g. "0".."13") when canonical "D0".."D13" exists
+      if (/^\d+$/.test(pinId) && allStates[`D${pinId}`] !== undefined) return false;
+      if (pinFilter === 'all') return true;
+      if (pinFilter === 'out') return st.digitalOut === true || st.mode === 'OUTPUT';
+      if (pinFilter === 'in') return st.mode === 'INPUT' || st.mode === 'INPUT_PULLUP';
+      if (pinFilter === 'pwm') return (st.pwmFreqHz ?? 0) > 0 || st.mode === 'PWM';
+      return true;
+    });
+  }, [tel, pinFilter]);
+
+  const fmtV = (x: number, digits = 1): string => {
+    const clean = Math.abs(x) < 0.005 ? 0 : x;
+    return clean.toFixed(digits);
+  };
+
   if (!tel) {
     return (
       <div style={{ padding: 14, color: 'var(--ink-muted)', fontSize: 12 }}>
@@ -200,7 +219,10 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
           .slice(0, 16)
           .map(([reg, val]) => (
             <span key={reg} className="wb-pill">
-              {reg}:0x{val.toString(16).toUpperCase()}
+              {reg}:
+              {Number.isInteger(val)
+                ? `0x${(val >>> 0).toString(16).toUpperCase()}`
+                : val.toFixed(2)}
             </span>
           ))}
         {tel.activeInterrupts.length > 0 && (
@@ -279,7 +301,7 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
                     {pin.name}
                   </span>
                   <span style={{ color: isHigh ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
-                    {v !== undefined ? `${v.toFixed(1)}V` : 'Z'}
+                    {v !== undefined ? `${fmtV(v, 1)}V` : 'Z'}
                   </span>
                 </div>
               );
@@ -300,7 +322,7 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
           </tr>
         </thead>
         <tbody>
-          {Object.entries(tel.pinStates).map(([pinId, st]) => {
+          {filteredPinStateEntries.map(([pinId, st]) => {
             const canonPin = selectedPart ? resolveCatalogPinId(selectedPart.type, pinId) : pinId;
             const netV = netVoltageMap.get(canonPin) ?? netVoltageMap.get(pinId);
             const displayV = st.digitalOut ? st.voltage : (netV ?? st.voltage);
@@ -308,7 +330,7 @@ export const SiliconInspectorPanel: React.FC<SiliconInspectorPanelProps> = ({
             <tr key={pinId}>
               <td style={{ fontWeight: 700 }}>{pinId}</td>
               <td>{st.mode}</td>
-              <td>{displayV.toFixed(2)} V</td>
+              <td>{fmtV(displayV, 2)} V</td>
               <td>{st.pwmFreqHz > 0 ? `${Math.round(st.pwmFreqHz)}Hz (${Math.round(st.pwmDuty * 100)}%)` : '—'}</td>
               <td
                 style={{

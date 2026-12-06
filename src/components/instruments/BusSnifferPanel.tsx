@@ -157,14 +157,14 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
       </div>
 
       <div style={{ flex: '1 1 0', minHeight: 100, overflow: 'auto' }}>
-        <table className="wb-table">
+        <table className="wb-table" style={{ minWidth: 420 }}>
           <thead>
             <tr>
-              <th>t (ms)</th>
-              <th>Medium</th>
-              <th>Src → Dst</th>
+              <th style={{ whiteSpace: 'nowrap' }}>t (ms)</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Medium</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Src → Dst</th>
               <th>Summary / Payload</th>
-              <th>RF / ID</th>
+              <th style={{ whiteSpace: 'nowrap' }}>RF / ID</th>
             </tr>
           </thead>
           <tbody>
@@ -177,17 +177,17 @@ export const BusSnifferPanel: React.FC<BusSnifferPanelProps> = ({ snapshot, lang
             ) : (
               packets.map((pkt) => (
                 <tr key={pkt.id}>
-                  <td>{(pkt.timestampNs / 1e6).toFixed(2)}</td>
-                  <td style={{ color: 'var(--accent-cyan)', fontWeight: 700 }}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{(pkt.timestampNs / 1e6).toFixed(2)}</td>
+                  <td style={{ color: 'var(--accent-cyan)', fontWeight: 700, whiteSpace: 'nowrap' }}>
                     {pkt.medium.toUpperCase()}
                   </td>
-                  <td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
                     {pkt.sourcePartId} → {pkt.targetPartId || '*'}
                   </td>
-                  <td>
+                  <td style={{ wordBreak: 'break-word', maxWidth: 220 }}>
                     {pkt.summary} {pkt.payload ? `· ${pkt.payload}` : ''}
                   </td>
-                  <td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
                     {pkt.rssiDbm !== undefined ? `${pkt.rssiDbm.toFixed(0)}dBm SNR:${pkt.snrDb?.toFixed(1) ?? '-'}` : ''}
                     {pkt.canId !== undefined ? `0x${pkt.canId.toString(16).toUpperCase()}${pkt.extendedId ? 'X' : ''}` : ''}
                     {pkt.topic ? pkt.topic : ''}

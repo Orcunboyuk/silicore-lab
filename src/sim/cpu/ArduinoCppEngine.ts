@@ -3900,9 +3900,21 @@ export class ArduinoCppEngine implements IMcuRuntime {
       };
     }
     const registers: Record<string, number> = {};
-    // expose some globals
+    // Expose user-defined numeric globals only (skip Arduino/math/NeoPixel builtin constants)
+    const BUILTIN_CONSTS = new Set([
+      'HIGH', 'LOW', 'INPUT', 'OUTPUT', 'INPUT_PULLUP', 'INPUT_PULLDOWN',
+      'CHANGE', 'RISING', 'FALLING', 'DEC', 'HEX', 'OCT', 'BIN', 'BYTE',
+      'LSBFIRST', 'MSBFIRST', 'PI', 'HALF_PI', 'TWO_PI', 'DEG_TO_RAD', 'RAD_TO_DEG', 'EULER',
+      'LED_BUILTIN', 'NEO_GRB', 'NEO_RGB', 'NEO_RGBW', 'NEO_BRG', 'NEO_KHZ800', 'NEO_KHZ400',
+      'SSD1306_SWITCHCAPVCC', 'SSD1306_EXTERNALVCC', 'WHITE', 'BLACK', 'INVERSE', 'DHT11', 'DHT22',
+      'ILI9341_BLACK', 'ILI9341_WHITE', 'ILI9341_RED', 'ILI9341_GREEN', 'ILI9341_BLUE', 'ILI9341_YELLOW', 'ILI9341_CYAN',
+      'FILE_READ', 'FILE_WRITE', 'WIFI_STA', 'WIFI_AP', 'WL_CONNECTED', 'WL_DISCONNECTED',
+      'MS_TO_TICKS', 'portMAX_DELAY', 'pdTRUE', 'pdFALSE',
+    ]);
     for (const [k, v] of Object.entries(this.globalEnv)) {
-      if (typeof v === 'number') registers[k] = v;
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      if (k.startsWith('__') || BUILTIN_CONSTS.has(k) || /^[AD]\d+$/.test(k)) continue;
+      registers[k] = v;
     }
     const sramUsed = Object.keys(this.globalEnv).length * 4;
     return {

@@ -1908,7 +1908,8 @@ export const WorkbenchCanvas: React.FC<WorkbenchCanvasProps> = ({
                 else if (pw.point.y >= b.maxY - 14) bottomPins++;
               }
               const cx = (b.minX + b.maxX) / 2;
-              const py = topPins > bottomPins ? b.maxY + 4 : b.minY - pillH - 4;
+              // For MCUs, always place the Aa callout badge below the board so it never occludes the top [id | PWR | RUN] control bar.
+              const py = def.category === 'mcu' ? b.maxY + 6 : topPins > bottomPins ? b.maxY + 4 : b.minY - pillH - 4;
               const strokeW = Math.max(0.8, 1 / effZoom);
               return (
                 <g
