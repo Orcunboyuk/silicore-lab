@@ -180,29 +180,34 @@ Allow ~25–30 seconds for GitHub Pages + Cloudflare CDN propagation before live
 | **Wave 35** | `3f94baa` | Canvas lag eliminated: removed idle `setMouseWorld` re-renders; split `pinWorldMap`/`obstacleBoxes`/`wireGeometries` memo from 30Hz `snapshot` ticks; `React.memo` on `HardwareBodySvg` (custom comparator), `ComponentPalette`, `CodeEditorPanel`; rAF snapshot coalescing; 160ms debounced worker sync on drag; worker set to 30 FPS (33ms). |
 | **Wave 36** | `f890cd5` | `pruneFilesForDeletedMcus()` auto-removes deleted MCU sketches; manual `×` file tab close + empty editor state; True Empty Workbench (`0 parts / 0 wires / 0 files`, persists across reload); Split dual-canvas view (`Tezgah A \| Tezgah B`); unlimited floating pop-out Serial Monitors (`+Seri`) & detachable instrument pop-ups (`⧉`). |
 | **Wave 37** | `7a2c1aa` | Teensy 4.1 UART pin resolution fixed (`defaultUart` prioritized so `D18` SDA never shadows `D1` TX1); `Serial1`/`Serial2` isolated from USB `Serial` monitor when `Serial1.begin()` is called; full ESP32 `BluetoothSerial` Master API (`begin(name, isMaster)`, `setPin`, `connect`, `connected`, `disconnect`) + bidirectional `hc05-bluetooth` ↔ `BluetoothSerial` wireless bridge. |
-| **Wave 38–42** | `HEAD` | Strict VCC−GND `isPowered()` + dynamic I2C/SPI power checks; `ERC003` 5.5V/3.6V limits, `ERC005` multi-MCU common GND, `ERC009` >=2-pin PSU check; 16-MCU hardware I2C/SPI/pinout fixes (Mega 54..69, ESP32-S3 A0..A7, ESP8266 3.3V ADC & D1/D2 I2C, ATtiny85 I2C, MicroPython no-clobber); 4 stub parts brought alive (`ir-remote`/`ir-receiver`, `nrf24l01` SPI radio, `epaper-29`); real time-domain square-wave PWM, closed-loop LM358N Op-Amp VCCS, Backward-Euler inductor, CC/CV bench PSU, LDO/Buck current conservation, live MNA `ina219`/`ads1115`/`acs712`/`mcp4725`, `keypad-4x4` matrix shorts, `relay-4ch` 12 contacts, `seven-seg-4` visuals; 9 new parts (`ic-74hc02/74/138`, `ic-cd4017`, `diode-1n4007`, `bridge-rectifier`, `clock-gen`, `logic-probe`, `ac-source` -> **143/143 SVG + Datasheet**); real MCU-to-MCU UART + `SoftwareSerial` + AVR `DDRB`/`PORTB`/`PINB` + `Preferences`; 3 new templates (**22 total**, all enriched with engineering theory/walkthroughs/challenges); `UserGuideModal`, hybrid `AuthModal` (Guest 10p/1 MCU/no-export vs Member unlimited), and 6698 `LegalKvkkModal`. **34 Vitest files (206 tests), E2E & 5-viewport responsive 100% passing.** |
+| **Wave 38–42** | `5abbd1f` | Strict VCC−GND `isPowered()` + dynamic I2C/SPI power checks; `ERC003` 5.5V/3.6V limits, `ERC005` multi-MCU common GND, `ERC009` >=2-pin PSU check; 16-MCU hardware I2C/SPI/pinout fixes (Mega 54..69, ESP32-S3 A0..A7, ESP8266 3.3V ADC & D1/D2 I2C, ATtiny85 I2C, MicroPython no-clobber); 4 stub parts brought alive (`ir-remote`/`ir-receiver`, `nrf24l01` SPI radio, `epaper-29`); real time-domain square-wave PWM, closed-loop LM358N Op-Amp VCCS, Backward-Euler inductor, CC/CV bench PSU, LDO/Buck current conservation, live MNA `ina219`/`ads1115`/`acs712`/`mcp4725`, `keypad-4x4` matrix shorts, `relay-4ch` 12 contacts, `seven-seg-4` visuals; 9 new parts (`ic-74hc02/74/138`, `ic-cd4017`, `diode-1n4007`, `bridge-rectifier`, `clock-gen`, `logic-probe`, `ac-source` -> **143/143 SVG + Datasheet**); real MCU-to-MCU UART + `SoftwareSerial` + AVR `DDRB`/`PORTB`/`PINB` + `Preferences`; 3 new templates (**22 total**, all enriched with engineering theory/walkthroughs/challenges); `UserGuideModal`, hybrid `AuthModal` (Guest 10p/1 MCU/no-export vs Member unlimited), and 6698 `LegalKvkkModal`. **34 Vitest files (206 tests), E2E & 5-viewport responsive 100% passing.** |
 
 ### Test Guardrails to Keep Passing
-- `tests/wave23_layout_wiring_realism.test.ts`: enforces minimum component spacing (`gapX >= 50 || gapY >= 40`) across all 19 templates, valid wire pin IDs, and specific manufacturer silkscreen strings (`ESP32-WROOM-32`, `ESP32-DevKitC V4`, `CP2102`, `AMS1117-3.3`, `ARDUINO UNO R3 · ATmega328P-PU`, `STM32F103C8T6`, `RP2040`, `SC0915`, etc.).
-- `tests/wave26_exhaustive_matrix_and_subsystems.test.ts`: compiles & runs GPIO + Serial TX/RX on all 16 MCUs, validates bounds/stability of all 134 parts, and runs all 19 templates + every guide `serialCommand`.
-- `tests/wave30_multi_mcu_controls_and_pinout.test.ts`: covers multi-MCU isolation, bus tags, all 16 MCU pinouts, marquee selection, `pruneFilesForDeletedMcus`, and Teensy+BME280+HC-05 ↔ ESP32 BluetoothSerial bridge.
+- `tests/wave23_layout_wiring_realism.test.ts`: enforces minimum component spacing (`gapX >= 50 || gapY >= 40`) across templates, valid wire pin IDs, and specific manufacturer silkscreen strings.
+- `tests/wave26_exhaustive_matrix_and_subsystems.test.ts`: compiles & runs GPIO + Serial TX/RX on all 16 MCUs, validates bounds/stability of all 143 parts, and runs all 22 templates + every guide `serialCommand`.
+- `tests/wave30_multi_mcu_controls_and_pinout.test.ts` & `tests/wave38..41*.test.ts`: cover multi-MCU isolation, UART+`SoftwareSerial`, AVR port registers, Op-Amp/Inductor/AC/Bridge/Logic ICs, guest/member auth policy, and all 16 MCU pinouts.
 - `tests/e2e_browser.py` & `tests/audit_responsive_and_physics.py`: verify 0 console errors, 0 external CDNs, 44px topbar, and 0 horizontal overflow across 5 viewports (`375×812` to `1440×900`).
 
 ---
 
-## 6. Known Gaps & Next-Step Backlog (Discussed with User)
+## 6. Remaining Gaps, Hosting Checklist & Future Roadmap (Noted Before Shutdown)
 
-See also [KNOWN_GAPS.md](file:///c:/Users/Hasbi/Documents/labsite/KNOWN_GAPS.md) for historical notes. Specific items recently discussed with the user:
+All automated tests (`tsc`, 206/206 Vitest, `vite build`, Playwright E2E, 5-viewport audit) and live deployment (`https://lab.kizagan.tr/` -> HTTP 200) are **100% passing with 0 known bugs**. The items below are **optional next-phase upgrades** and **deployment notes for when Türkticaret hosting goes live**:
 
-1. **Stricter Electrical Physics (Optional Strict Mode / Realism Upgrade):**
-   - **USB-less MCUs (`attiny85`, `mcs51-at89c51`, `arduino-promini`)**: currently default to `powered: true` with internal regulator sources instead of requiring external `VCC`/`RAW` + `GND` supply; battery discharge does not yet trigger MCU brown-out/reset.
-   - **Peripheral `GND` check (`ProtocolRecorder.ts:isPowered`)**: currently checks only `voltageOf(VCC) > 2.0V`; should also require `GND` pin connected and `V(VCC) - V(GND) > 2.0V`.
-   - **Multi-MCU Common Ground (`ERC005`)**: currently only checks MCU ↔ external power supply; two MCUs connected via UART/I2C/SPI without shared `GND` can still communicate because `CircuitSolver` anchors isolated MCU GNDs to `0V`.
-   - **USB 500 mA Polyfuse / Pin Overcurrent Physics**: currently emits `ERC008`/`ERC009` warnings/errors rather than drooping USB rail voltage or faulting MCU pins (LEDs & resistors do thermally burn out to open-circuit).
-2. **Optional VDS Backend (Future Roadmap):**
-   - Currently 100% static client-side on GitHub Pages.
-   - Moving to a Linux VDS (recommended starter: 4 vCPU, 8 GB RAM, 80 GB NVMe) unlocks: real `arduino-cli`/`avr-gcc`/`arm-none-eabi-gcc`/`esp-idf` compilation, `COOP`/`COEP` headers for multi-threaded WASM (`SharedArrayBuffer` / QEMU-ESP32), and cloud project persistence.
-3. **Minor Visual Polish Noted in QA:**
+1. **When Moving from GitHub Pages to Türkticaret PHP 8 + MySQL Hosting:**
+   - Upload `dist/*` to `public_html/` and `backend/api/{auth,projects}.php` + `backend/schema.sql` to `public_html/api/`.
+   - Import `backend/schema.sql` into MySQL, set strong `JWT_SECRET` + DB credentials in `backend/api/config.php` (never commit secrets), and enable HTTPS + SPA `.htaccess` rewrite (excluding `/api/*`).
+   - Update `LegalKvkkModal.tsx` with the real Data Controller legal entity / contact email (`kvkk@kizagan.tr` or final domain).
+   - Once `/api/auth.php` responds with JSON, `backendApi.ts` automatically switches from local browser fallback to live MySQL JWT accounts + cloud project sync (no frontend rebuild needed).
+2. **Physics & Compiler Depth (Future Upgrade / Optional VDS):**
+   - **USB-less MCUs (`attiny85`, `mcs51-at89c51`, `arduino-promini`)**: currently power on via default board power rather than requiring external `VCC`/`RAW` + `GND` supply; battery discharge does not yet trigger brown-out reset.
+   - **USB 500 mA Polyfuse / Pin Overcurrent Droop**: currently flagged via `ERC008`/`ERC009` rather than dynamically sagging the USB rail or latching an MCU pin fault (LEDs/resistors already burn out thermally).
+   - **Native Toolchain Compilation (Optional Linux VDS):** `ArduinoCppEngine` covers standard Arduino/ESP32/Pico/AVR-register GitHub sketches, while raw C++ template metaprogramming, inline assembly, or full FreeRTOS/BLE GATT stacks require a backend `arduino-cli`/`avr-gcc`/`arm-none-eabi-gcc`/`esp-idf` build service (4 vCPU / 8 GB RAM VDS).
+3. **Growth & Classroom Features (Next Milestones):**
+   - Shareable read-only project URLs (`/p/<slug>`) + community gallery + fork button.
+   - Classroom/University assignment links with automated rubric grading export (building on `AutoGrader.ts` + `ClassroomGraderModal.tsx`).
+   - PCB/Schematic Netlist export (`.kicad_sch` / Spice `.cir`) and interactive Breadboard vs Schematic dual view.
+4. **Minor Visual Polish (Non-blocking):**
    - Arduino Mega 2560 bottom-right `GND4` label sits slightly close to the right border pad.
    - ATtiny85 right-side bus tags (`SCL/SCK`, `MISO`, `SDA/MOSI`) sit close to the metallic leg pads.
-   - Marquee drag starting directly on top of a wire stroke selects the wire rather than starting a box drag (starting in empty canvas works cleanly).
+   - Marquee drag starting directly on top of a wire stroke selects the wire rather than starting a box drag.
