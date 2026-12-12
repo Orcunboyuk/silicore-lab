@@ -1410,7 +1410,13 @@ export class MicroPythonEngine implements IMcuRuntime {
   stepTimeNs(dtNs: number, externalPinVoltages: Map<string, number>, hooks: McuBusHooks): void {
     this.hooks = hooks;
     const norm = new Map<string, number>();
-    for (const [k, v] of externalPinVoltages) norm.set(this.resolvePin(k), v);
+    for (const [k, v] of externalPinVoltages) {
+      // Never let power/ground pins (GND1..GND8, 3V3, 5V, VIN, etc.) clobber numeric GPIO keys!
+      if (/^(GND|VSS|3V3|3\.3V|5V|VBUS|VIN|VSYS|VCC|VDD|RAW|EN|RST|RESET|AREF|IOREF|RUN|3V3_EN)/i.test(k)) {
+        continue;
+      }
+      norm.set(this.resolvePin(k), v);
+    }
     this.externalVoltages = norm;
 
     const dt = Math.max(0, Math.min(dtNs, 500_000_000));

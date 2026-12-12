@@ -39,6 +39,21 @@ export const ProjectGuidePanel: React.FC<ProjectGuidePanelProps> = ({
         : 'Add components from the left palette, click pins to wire them, then press Build & Run to start simulation.';
   const steps = guide ? (tr ? guide.howToTestTr : guide.howToTestEn) : [];
   const expected = guide ? (tr ? guide.expectedTr : guide.expectedEn) : '';
+  const theory = guide ? (tr ? guide.theoryTr : guide.theoryEn) : '';
+  const codeWalkthrough = guide ? (tr ? guide.codeWalkthroughTr : guide.codeWalkthroughEn) ?? [] : [];
+  const experiments = guide ? (tr ? guide.experimentsTr : guide.experimentsEn) ?? [] : [];
+
+  const classifyWireRole = (fromPin: string, toPin: string): { label: string; color: string } => {
+    const both = `${fromPin} ${toPin}`.toUpperCase();
+    if (/\b(GND|VSS|0V|B-|OUT-|IN-)\b/.test(both)) return { label: 'GND', color: '#94a3b8' };
+    if (/\b(VCC|VDD|5V|3V3|VIN|VBUS|RAW|B\+|OUT\+|IN\+)\b/.test(both)) return { label: tr ? 'GÜÇ' : 'PWR', color: '#ef4444' };
+    if (/\b(SDA|SCL)\b/.test(both)) return { label: 'I2C', color: '#38bdf8' };
+    if (/\b(MOSI|MISO|SCK|SCLK|SS|CS|CSN)\b/.test(both)) return { label: 'SPI', color: '#a855f7' };
+    if (/\b(TX|RX|TXD|RXD)\b/.test(both)) return { label: 'UART', color: '#22c55e' };
+    if (/\b(CANH|CANL)\b/.test(both)) return { label: 'CAN', color: '#f59e0b' };
+    if (/\b(A|B|DE|RE)\b/.test(both) && /\b(DE|RE|RO|DI)\b/.test(both)) return { label: 'RS485', color: '#f59e0b' };
+    return { label: tr ? 'SİNYAL' : 'SIG', color: 'var(--accent-copper)' };
+  };
 
   return (
     <div
@@ -101,6 +116,61 @@ export const ProjectGuidePanel: React.FC<ProjectGuidePanelProps> = ({
         </div>
         <p style={{ margin: 0, color: 'var(--ink-primary)', maxWidth: '72ch' }}>{summary}</p>
       </section>
+
+      {/* Engineering & Circuit Theory */}
+      {theory && (
+        <section
+          data-testid="guide-theory-section"
+          style={{
+            padding: '8px 10px',
+            borderRadius: 'var(--radius-md)',
+            border: '1px solid var(--border-hairline)',
+            background: 'var(--bg-surface)',
+          }}
+        >
+          <div
+            style={{
+              fontWeight: 700,
+              fontSize: 11.5,
+              color: 'var(--accent-cyan)',
+              marginBottom: 4,
+            }}
+          >
+            {tr ? 'Mühendislik & Devre Çalışma Mantığı' : 'Engineering & Circuit Theory'}
+          </div>
+          <p style={{ margin: 0, color: 'var(--ink-primary)', maxWidth: '72ch' }}>{theory}</p>
+        </section>
+      )}
+
+      {/* How the Code Works */}
+      {codeWalkthrough.length > 0 && (
+        <section data-testid="guide-code-walkthrough">
+          <div
+            style={{
+              fontWeight: 700,
+              fontSize: 11.5,
+              color: 'var(--accent-signal)',
+              marginBottom: 4,
+            }}
+          >
+            {tr ? 'Kod Nasıl Çalışır?' : 'How the Code Works'}
+          </div>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              color: 'var(--ink-primary)',
+            }}
+          >
+            {codeWalkthrough.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Step-by-Step Test Instructions */}
       {steps.length > 0 && (
@@ -193,6 +263,44 @@ export const ProjectGuidePanel: React.FC<ProjectGuidePanelProps> = ({
         </section>
       )}
 
+      {/* Try Modifying / Student Lab Challenges */}
+      {experiments.length > 0 && (
+        <section
+          data-testid="guide-experiments"
+          style={{
+            padding: '8px 10px',
+            borderRadius: 'var(--radius-md)',
+            border: '1px dashed var(--accent-copper)',
+            background: 'var(--bg-surface)',
+          }}
+        >
+          <div
+            style={{
+              fontWeight: 700,
+              fontSize: 11.5,
+              color: 'var(--accent-copper)',
+              marginBottom: 4,
+            }}
+          >
+            {tr ? 'Kendin Dene (Mühendislik Görevi)' : 'Try Modifying (Lab Challenge)'}
+          </div>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              color: 'var(--ink-primary)',
+            }}
+          >
+            {experiments.map((exp, i) => (
+              <li key={i}>{exp}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Live Pin-to-Pin Wiring Table */}
       <section>
         <div
@@ -214,8 +322,9 @@ export const ProjectGuidePanel: React.FC<ProjectGuidePanelProps> = ({
             className="mono"
             style={{
               display: 'grid',
-              gridTemplateColumns: '1fr auto 1fr',
+              gridTemplateColumns: 'auto 1fr auto 1fr',
               gap: '3px 8px',
+              alignItems: 'center',
               fontSize: 10.5,
               padding: '6px 8px',
               background: 'var(--bg-surface)',
@@ -228,8 +337,22 @@ export const ProjectGuidePanel: React.FC<ProjectGuidePanelProps> = ({
               const toPart = parts.find((p) => p.id === w.to.partId);
               const fromName = fromPart?.label || CATALOG_MAP[fromPart?.type ?? '']?.shortName || w.from.partId;
               const toName = toPart?.label || CATALOG_MAP[toPart?.type ?? '']?.shortName || w.to.partId;
+              const role = classifyWireRole(w.from.pinId, w.to.pinId);
               return (
                 <React.Fragment key={w.id}>
+                  <span
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      color: role.color,
+                      border: `1px solid ${role.color}`,
+                      borderRadius: 3,
+                      padding: '0 4px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {role.label}
+                  </span>
                   <span style={{ color: 'var(--ink-primary)' }}>
                     {fromName}:{w.from.pinId}
                   </span>

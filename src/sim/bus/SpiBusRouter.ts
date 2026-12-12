@@ -159,15 +159,157 @@ class MicroSdModel extends BaseSpiDevice {
   }
 }
 
+// Shared 2.4 GHz nRF24L01+ air channel queues (channel -> queued payloads)
+const nrf24AirChannel = new Map<number, Array<{ senderPartId: string; payload: number[] }>>();
+
 class Nrf24Model extends BaseSpiDevice {
+  private readonly regs = new Uint8Array(32);
+  private readonly rxQueue: number[][] = [];
+  private activeCmd = 0xff;
+  private byteIdx = 0;
+  private txBuf: number[] = [];
+  private lastPacket = '';
+
+  constructor(part: PlacedComponent, env: BusEnvironment) {
+    super(part, env);
+    this.regs[0x00] = 0x08; // CONFIG
+    this.regs[0x05] = 0x02; // RF_CH = 2 (2402 MHz)
+    this.regs[0x06] = 0x0f; // RF_SETUP
+    this.regs[0x07] = 0x0e; // STATUS (RX_P_NO=7 empty)
+  }
+
   get kind(): string {
     return 'nrf24l01';
   }
-  transfer(_byte: number, _ctx: SpiDeviceContext): number {
+
+  private pullAir(): void {
+    const ch = this.regs[0x05] & 0x7f;
+    const air = nrf24AirChannel.get(ch);
+    if (!air || air.length === 0) return;
+    for (let i = air.length - 1; i >= 0; i -= 1) {
+      if (air[i]!.senderPartId !== this.part.id) {
+        const pkt = air.splice(i, 1)[0]!;
+        this.rxQueue.push(pkt.payload);
+        this.regs[0x07] = (this.regs[0x07] & 0xf1) | 0x40; // RX_DR=1, pipe 0
+        this.lastPacket = `RX ${pkt.payload.length}B ch${ch}`;
+      }
+    }
+  }
+
+  beginTransaction(): void {
+    this.activeCmd = 0xff;
+    this.byteIdx = 0;
+    this.txBuf = [];
+    this.pullAir();
+  }
+
+  transfer(byte: number, _ctx: SpiDeviceContext): number {
+    const b = byte & 0xff;
+    if (this.byteIdx === 0) {
+      this.activeCmd = b;
+      this.byteIdx = 1;
+      if (b === 0xe1) {
+        this.txBuf = [];
+      } else if (b === 0xe2) {
+        this.rxQueue.length = 0;
+      }
+      return this.regs[0x07]; // Always shift out STATUS on command byte
+    }
+    const idx = this.byteIdx - 1;
+    this.byteIdx += 1;
+    // R_REGISTER (0x00..0x1F)
+    if (this.activeCmd <= 0x1f) {
+      return this.regs[this.activeCmd & 0x1f];
+    }
+    // W_REGISTER (0x20..0x3F)
+    if (this.activeCmd >= 0x20 && this.activeCmd <= 0x3f) {
+      const reg = this.activeCmd & 0x1f;
+      if (reg === 0x07) {
+        // Writing 1 clears interrupt flags
+        this.regs[0x07] &= ~(b & 0x70);
+      } else {
+        this.regs[reg] = b;
+      }
+      return 0;
+    }
+    // W_TX_PAYLOAD (0xA0)
+    if (this.activeCmd === 0xa0) {
+      this.txBuf.push(b);
+      return 0;
+    }
+    // R_RX_PAYLOAD (0x61)
+    if (this.activeCmd === 0x61) {
+      const head = this.rxQueue[0];
+      return head && idx < head.length ? head[idx]! : 0;
+    }
     return 0;
   }
+
+  endTransaction(): void {
+    if (this.activeCmd === 0xa0 && this.txBuf.length > 0) {
+      const ch = this.regs[0x05] & 0x7f;
+      const list = nrf24AirChannel.get(ch) ?? [];
+      list.push({ senderPartId: this.part.id, payload: [...this.txBuf] });
+      if (list.length > 32) list.shift();
+      nrf24AirChannel.set(ch, list);
+      this.regs[0x07] |= 0x20; // TX_DS
+      this.lastPacket = `TX ${this.txBuf.length}B ch${ch}`;
+    } else if (this.activeCmd === 0x61 && this.rxQueue.length > 0) {
+      this.rxQueue.shift();
+      if (this.rxQueue.length === 0) {
+        this.regs[0x07] = (this.regs[0x07] & 0xbf) | 0x0e;
+      }
+    }
+  }
+
   visual(): ComponentRuntimeVisual {
-    return { partId: this.part.id, textOverlay: 'nRF24' };
+    const ch = this.regs[0x05] & 0x7f;
+    return {
+      partId: this.part.id,
+      lastRfPacket: this.lastPacket || undefined,
+      textOverlay: this.lastPacket ? `nRF24 ${this.lastPacket}` : `nRF24 ch${ch}`,
+    };
+  }
+}
+
+class EPaperModel extends BaseSpiDevice {
+  private readonly fb = new Uint8Array(128 * 8).fill(0xff); // 128x64 monochrome preview RAM
+  private writePtr = 0;
+  private ramMode = false;
+  private refreshCount = 0;
+
+  get kind(): string {
+    return 'epaper-29';
+  }
+
+  transfer(byte: number, _ctx: SpiDeviceContext): number {
+    const b = byte & 0xff;
+    if (b === 0x24) {
+      // Write RAM (B/W)
+      this.ramMode = true;
+      this.writePtr = 0;
+      return 0;
+    }
+    if (b === 0x20) {
+      // Master Activation (Display Update)
+      this.ramMode = false;
+      this.refreshCount += 1;
+      return 0;
+    }
+    if (this.ramMode && this.writePtr < this.fb.length) {
+      this.fb[this.writePtr] = b;
+      this.writePtr += 1;
+    }
+    return 0;
+  }
+
+  visual(): ComponentRuntimeVisual {
+    return {
+      partId: this.part.id,
+      pixelWidth: 128,
+      pixelHeight: 64,
+      textOverlay: this.refreshCount > 0 ? `ePaper 2.9" (#${this.refreshCount})` : 'ePaper 2.9" Ready',
+    };
   }
 }
 
@@ -198,6 +340,7 @@ export function classifySpiDevice(type: string): string | null {
   if (t.includes('st7789') || t.includes('ili9341') || t.includes('tft')) return t.includes('st7789') ? 'tft-st7789' : 'tft-ili9341';
   if (t.includes('max7219')) return 'max7219-matrix';
   if (t.includes('mfrc522') || t.includes('rfid')) return 'mfrc522-rfid';
+  if (t.includes('epaper') || t.includes('e-paper')) return 'epaper-29';
   if (t.includes('microsd') || t.includes('sd-card') || t.includes('sdcard')) return 'microsd-card';
   if (t.includes('nrf24')) return 'nrf24l01';
   if (t.includes('mcp2515') || t.includes('can')) return 'can-mcp2515';
@@ -218,6 +361,8 @@ function createModel(kind: string, part: PlacedComponent, env: BusEnvironment): 
       return new MicroSdModel(part, env);
     case 'nrf24l01':
       return new Nrf24Model(part, env);
+    case 'epaper-29':
+      return new EPaperModel(part, env);
     case 'can-mcp2515':
       return new CanMcp2515Model(part, env);
     default:
@@ -323,10 +468,8 @@ export class SpiBusRouter {
       if (this.sckNet !== undefined && sck !== undefined) {
         connected = connected && netlist.netOf(part.id, sck) === this.sckNet;
       }
-      const powered = isPowered(this.env, part.id);
-
       const model = createModel(kind, part, this.env);
-      model.reachable = connected && powered;
+      model.reachable = connected;
       this.models.push(model);
       const csNet = netlist.netOf(part.id, cs);
       if (csNet !== undefined) this.byCsNet.set(csNet, model);
@@ -363,6 +506,7 @@ export class SpiBusRouter {
     }
     const model = csNet !== undefined ? this.byCsNet.get(csNet) : undefined;
     if (!model || !model.reachable) return null;
+    if (!isPowered(this.env, model.partId)) return null;
     return model;
   }
 

@@ -213,6 +213,12 @@ export class SimulationEngine {
             if (!usbOnly) hooks.onSerialTx(text);
             this.pushSerialEntry(mcuId, 'tx', text);
           },
+          registerSoftUartRx: (rxPin: string, onRx: (text: string) => void) => {
+            const list = (this.softUartRxRegistry.get(mcuId) ?? []).filter((h) => h.rxPin !== rxPin);
+            list.push({ rxPin, onRx });
+            this.softUartRxRegistry.set(mcuId, list);
+            this.peripherals?.uart.registerSoftUartRx(mcuId, rxPin, onRx);
+          },
         };
         mcu.stepTimeNs(sliceNs, externalPins, wrappedHooks);
       }
@@ -342,6 +348,7 @@ export class SimulationEngine {
   }
 
   private lastStepperStepPin = new Map<string, boolean>();
+  private softUartRxRegistry = new Map<string, Array<{ rxPin: string; onRx: (text: string) => void }>>();
 
   private detectStepperStepPulses(pinVoltages: Map<string, number>): void {
     if (!this.peripherals) return;
@@ -370,7 +377,26 @@ export class SimulationEngine {
       const enaNetId = this.netlist.pinToNet.get(pinKey(part.id, 'ENA'));
       const enaNode = enaNetId ? this.lastNodes.get(enaNetId) : undefined;
       const ioRef = Math.max(3.3, this.peripherals.env.ioVoltage || 5);
-      const duty = enaNode && !enaNode.isFloating ? Math.min(1, Math.max(0, enaNode.voltage / ioRef)) : 1;
+      // Mechanical motor inertia averages PWM duty cycle; check if an MCU PWM pin drives ENA
+      let pwmDutyFromMcu: number | undefined;
+      if (enaNetId) {
+        const netPins = this.netlist.nets.get(enaNetId) ?? [];
+        for (const ep of netPins) {
+          const rt = this.mcus.get(ep.partId);
+          if (!rt) continue;
+          const ps = rt.getTelemetry().pinStates[ep.pinId];
+          if (ps?.mode === 'PWM' && typeof ps.pwmDuty === 'number') {
+            pwmDutyFromMcu = ps.pwmDuty;
+            break;
+          }
+        }
+      }
+      const duty =
+        pwmDutyFromMcu !== undefined
+          ? Math.min(1, Math.max(0, pwmDutyFromMcu))
+          : enaNode && !enaNode.isFloating
+            ? Math.min(1, Math.max(0, enaNode.voltage / ioRef))
+            : 1;
       let dir: -1 | 0 | 1 = 0;
       let rpm = 0;
       if (vcc - gnd >= 3.0) {
@@ -388,6 +414,7 @@ export class SimulationEngine {
 
   private resetInternalState(): void {
     this.lastStepperStepPin.clear();
+    this.softUartRxRegistry.clear();
     this.simTimeNs = 0;
     this.sampleCounter = 0;
     this.serialLines = [];
@@ -479,6 +506,12 @@ export class SimulationEngine {
       runtimes,
     });
     this.peripherals.rebuild();
+    // Replay SoftwareSerial RX handlers so live wire edits never kill SoftwareSerial reception
+    for (const [mcuId, list] of this.softUartRxRegistry) {
+      for (const h of list) {
+        this.peripherals.uart.registerSoftUartRx(mcuId, h.rxPin, h.onRx);
+      }
+    }
   }
 
   private solveOneElectricalSlice(dtSec: number): void {
@@ -591,6 +624,42 @@ export class SimulationEngine {
       const def = CATALOG_BY_TYPE.get(part.type);
       if (!def) continue;
       const ioV = def.electrical?.nominalVoltage ?? 5;
+
+      // Require valid VCC & GND power for active sensor modules before driving analog/digital outputs
+      if (this.lastNodes.size > 0) {
+        const vccPin = def.pins.find((p) => /^(vcc|vdd|5v|3v3|vin)$/i.test(p.id));
+        if (vccPin) {
+          const vccKey = pinKey(part.id, vccPin.id);
+          const vccNet = this.netlist.pinToNet.get(vccKey);
+          const vccNode = vccNet ? this.lastNodes.get(vccNet) : undefined;
+          const vVcc = this.lastPinVoltages.get(vccKey) ?? 0;
+          if (!vccNode || vccNode.isFloating) continue;
+          const gndPin = def.pins.find((p) => p.type === 'gnd' || /^(gnd|vss|0v)$/i.test(p.id));
+          if (gndPin) {
+            const gndKey = pinKey(part.id, gndPin.id);
+            const gndNet = this.netlist.pinToNet.get(gndKey);
+            const gndNode = gndNet ? this.lastNodes.get(gndNet) : undefined;
+            const gndPinCount = gndNet ? (this.netlist.nets.get(gndNet)?.length ?? 0) : 0;
+            const vGnd = this.lastPinVoltages.get(gndKey) ?? 0;
+            if (!gndNode || gndNode.isFloating || gndPinCount <= 1 || vVcc - vGnd <= 2.0) continue;
+          } else if (vVcc <= 2.0) {
+            continue;
+          }
+        }
+      }
+
+      if (t.includes('mcp4725')) {
+        const dacV = this.peripherals.dacVoltage(part.id);
+        if (dacV !== undefined) {
+          drives.set(pinKey(part.id, 'VOUT'), {
+            voltage: dacV,
+            resistanceOhm: 100,
+            mode: 'voltage',
+            label: `${part.id}.VOUT`,
+          });
+        }
+        continue;
+      }
 
       if (t.includes('joystick')) {
         const rawX = Number(part.attrs.x ?? 512);
@@ -780,30 +849,51 @@ export class SimulationEngine {
           tempC: branch?.tempC ?? this.ambientTempC,
           smoke: burned || (branch?.stressed ?? false),
         });
-      } else if (part.type === 'seven-seg-1') {
+      } else if (part.type === 'seven-seg-1' || part.type === 'seven-seg-4') {
         const burned = branch?.burnedOut ?? false;
         const commonAnode = Boolean(part.attrs.commonAnode);
-        const comNetId = this.netlist.pinToNet.get(pinKey(part.id, 'COM'));
-        const comNode = comNetId ? this.lastNodes.get(comNetId) : undefined;
-        const vCom = comNode?.voltage ?? 0;
-        let mask = 0;
         const segIds = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP'];
-        for (let idx = 0; idx < segIds.length; idx++) {
-          const pNetId = this.netlist.pinToNet.get(pinKey(part.id, segIds[idx]));
-          const pNode = pNetId ? this.lastNodes.get(pNetId) : undefined;
-          if (!burned && comNode && !comNode.isFloating && pNode && !pNode.isFloating) {
-            const dv = commonAnode ? vCom - pNode.voltage : pNode.voltage - vCom;
-            if (dv > 1.4) mask |= 1 << idx;
-          }
-        }
         const cur = visuals.get(part.id) ?? { partId: part.id };
-        visuals.set(part.id, {
-          ...cur,
-          partId: part.id,
-          segments: [mask],
-          tempC: branch?.tempC ?? this.ambientTempC,
-          smoke: burned || (branch?.stressed ?? false),
-        });
+        if (part.type === 'seven-seg-1') {
+          const comNetId = this.netlist.pinToNet.get(pinKey(part.id, 'COM'));
+          const comNode = comNetId ? this.lastNodes.get(comNetId) : undefined;
+          const vCom = comNode?.voltage ?? 0;
+          let mask = 0;
+          for (let idx = 0; idx < segIds.length; idx++) {
+            const pNetId = this.netlist.pinToNet.get(pinKey(part.id, segIds[idx]));
+            const pNode = pNetId ? this.lastNodes.get(pNetId) : undefined;
+            if (!burned && comNode && !comNode.isFloating && pNode && !pNode.isFloating) {
+              const dv = commonAnode ? vCom - pNode.voltage : pNode.voltage - vCom;
+              if (dv > 1.4) mask |= 1 << idx;
+            }
+          }
+          visuals.set(part.id, { ...cur, partId: part.id, segments: [mask] });
+        } else {
+          const digitMasks = [0, 0, 0, 0];
+          for (let d = 0; d < 4; d++) {
+            const dNetId = this.netlist.pinToNet.get(pinKey(part.id, `D${d + 1}`));
+            const dNode = dNetId ? this.lastNodes.get(dNetId) : undefined;
+            if (burned || !dNode || dNode.isFloating) continue;
+            const vDig = dNode.voltage;
+            let mask = 0;
+            for (let idx = 0; idx < segIds.length; idx++) {
+              const pNetId = this.netlist.pinToNet.get(pinKey(part.id, segIds[idx]));
+              const pNode = pNetId ? this.lastNodes.get(pNetId) : undefined;
+              if (pNode && !pNode.isFloating) {
+                const dv = commonAnode ? vDig - pNode.voltage : pNode.voltage - vDig;
+                if (dv > 1.4) mask |= 1 << idx;
+              }
+            }
+            digitMasks[d] = mask;
+          }
+          visuals.set(part.id, {
+            ...cur,
+            partId: part.id,
+            segments: digitMasks,
+            tempC: branch?.tempC ?? this.ambientTempC,
+            smoke: burned || (branch?.stressed ?? false),
+          });
+        }
       } else if (part.type === 'laser-ky008') {
         const vs = this.lastPinVoltages.get(pinKey(part.id, 'S')) ?? 0;
         const vg = this.lastPinVoltages.get(pinKey(part.id, 'GND')) ?? 0;
@@ -842,6 +932,21 @@ export class SimulationEngine {
           partId: part.id,
           textOverlay: vin > 4.25 ? 'CHRG 4.2V' : 'BAT OUT',
           tempC: branch?.tempC ?? this.ambientTempC,
+        });
+      } else if (part.type === 'logic-probe') {
+        const inNetId = this.netlist.pinToNet.get(pinKey(part.id, 'IN'));
+        const inNode = inNetId ? this.lastNodes.get(inNetId) : undefined;
+        const gndNetId = this.netlist.pinToNet.get(pinKey(part.id, 'GND'));
+        const gndNode = gndNetId ? this.lastNodes.get(gndNetId) : undefined;
+        const vGnd = gndNode && !gndNode.isFloating ? gndNode.voltage : 0;
+        const floating = !inNode || inNode.isFloating;
+        const dv = floating ? 0 : inNode.voltage - vGnd;
+        const stateText = floating ? 'Hi-Z' : dv >= 2.0 ? `HIGH (${dv.toFixed(1)}V)` : dv <= 0.8 ? `LOW (${dv.toFixed(1)}V)` : `MID (${dv.toFixed(1)}V)`;
+        const color = floating ? '#94a3b8' : dv >= 2.0 ? '#22c55e' : dv <= 0.8 ? '#38bdf8' : '#eab308';
+        visuals.set(part.id, {
+          partId: part.id,
+          leds: [{ color, brightness: floating ? 0.15 : 1 }],
+          textOverlay: stateText,
         });
       } else if (part.type === 'relay-1ch' || part.type === 'relay-4ch') {
         const relayClosed = Boolean(

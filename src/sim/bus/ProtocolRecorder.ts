@@ -193,11 +193,30 @@ export const PIN_CANDIDATES = {
   out: ['OUT', 'AO', 'SIG', 'SIGNAL', 'VOUT', 'AOUT'],
 } as const;
 
-/** True when the component is powered from the netlist (VCC above threshold). */
+/**
+ * True when the component is powered from the netlist:
+ * - VCC pin (if present) must be > 2.0 V above GND.
+ * - GND pin (if present in netlist) must be non-floating (wired to a return path).
+ */
 export function isPowered(env: BusEnvironment, partId: string): boolean {
   const vcc = resolvePin(env.netlist, partId, [...PIN_CANDIDATES.vcc]);
   if (vcc === undefined) return true; // cannot determine -> do not block
-  return env.netlist.voltageOf(partId, vcc) > 2.0;
+  const vccNet = env.netlist.netOf(partId, vcc);
+  const vccNode = vccNet ? env.netlist.nodes.get(vccNet) : undefined;
+  if (vccNode?.isFloating) return false;
+  const vVcc = env.netlist.voltageOf(partId, vcc);
+
+  const gnd = resolvePin(env.netlist, partId, [...PIN_CANDIDATES.gnd]);
+  if (gnd !== undefined) {
+    const gndNet = env.netlist.netOf(partId, gnd);
+    const gndNode = gndNet ? env.netlist.nodes.get(gndNet) : undefined;
+    if (!gndNet || !gndNode || gndNode.isFloating || env.netlist.pinsOnNet(gndNet).length <= 1) {
+      return false;
+    }
+    const vGnd = env.netlist.voltageOf(partId, gnd);
+    return vVcc - vGnd > 2.0;
+  }
+  return vVcc > 2.0;
 }
 
 /** Parse a numeric attribute that may be a number, a "0x3C" string, etc. */

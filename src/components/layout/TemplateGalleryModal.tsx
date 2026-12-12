@@ -22,7 +22,7 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
 }) => {
   const t = UI_TEXT[lang];
   const [query, setQuery] = useState('');
-  const [diffFilter, setDiffFilter] = useState<'all' | 'beginner' | 'intermediate' | 'advanced'>('all');
+  const [diffFilter, setDiffFilter] = useState<'all' | 'beginner' | 'intermediate' | 'advanced' | 'bare-metal'>('all');
 
   useEffect(() => {
     if (!open) {
@@ -54,12 +54,21 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
 
   if (!open) return null;
 
-  const diffPills: { value: 'all' | 'beginner' | 'intermediate' | 'advanced'; label: string }[] = [
+  const diffPills: { value: 'all' | 'beginner' | 'intermediate' | 'advanced' | 'bare-metal'; label: string }[] = [
     { value: 'all', label: lang === 'tr' ? 'Tümü' : 'All' },
     { value: 'beginner', label: lang === 'tr' ? 'Başlangıç' : 'Beginner' },
     { value: 'intermediate', label: lang === 'tr' ? 'Orta' : 'Intermediate' },
     { value: 'advanced', label: lang === 'tr' ? 'İleri' : 'Advanced' },
+    { value: 'bare-metal', label: 'Bare-Metal' },
   ];
+
+  const diffLabel = (d: ProjectTemplate['difficulty']): string => {
+    if (lang !== 'tr') return d === 'bare-metal' ? 'Bare-Metal' : d.charAt(0).toUpperCase() + d.slice(1);
+    if (d === 'beginner') return 'Başlangıç';
+    if (d === 'intermediate') return 'Orta';
+    if (d === 'advanced') return 'İleri';
+    return 'Bare-Metal';
+  };
 
   return (
     <div className="wb-modal-backdrop" onClick={onClose}>
@@ -149,7 +158,7 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
                     <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent-cyan)' }}>
                       {lang === 'tr' ? tpl.categoryTr : tpl.categoryEn} · {tpl.language.toUpperCase()}
                     </span>
-                    <span className="wb-pill">{tpl.difficulty}</span>
+                    <span className="wb-pill">{diffLabel(tpl.difficulty)}</span>
                   </div>
                   <strong style={{ fontSize: 13 }}>
                     {lang === 'tr' ? tpl.titleTr : tpl.titleEn}
@@ -173,7 +182,7 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
                       onClose();
                     }}
                   >
-                    {t.loadTemplate} ({tpl.parts.length} parts)
+                    {t.loadTemplate} ({tpl.parts.length} {lang === 'tr' ? 'parça' : 'parts'})
                   </button>
                 </div>
               );

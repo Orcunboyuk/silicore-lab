@@ -19,6 +19,11 @@ import type {
 } from './types/simulator';
 import { fromWokwiDiagramJson, toWokwiDiagramJson } from './utils/diagramConverter';
 import { pruneFilesForDeletedMcus } from './utils/mcuFileCleanup';
+import { loadStoredAuth, saveStoredAuth, type StoredAuthSession } from './utils/backendApi';
+import { checkCanAddParts, checkCanExportOrSave, type AccessGateReason } from './utils/authPolicy';
+import { AuthModal } from './components/layout/AuthModal';
+import { LegalKvkkModal } from './components/layout/LegalKvkkModal';
+import { UserGuideModal } from './components/layout/UserGuideModal';
 import { getPartBounds, WorkbenchCanvas } from './components/canvas/WorkbenchCanvas';
 import { CodeEditorPanel } from './components/editor/CodeEditorPanel';
 import { DiagramJsonPanel } from './components/editor/DiagramJsonPanel';
@@ -263,6 +268,31 @@ export const App: React.FC = () => {
   const [graderOpen, setGraderOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [datasheetPartType, setDatasheetPartType] = useState<string | null>(null);
+  const [userGuideOpen, setUserGuideOpen] = useState(false);
+  const [legalKvkkOpen, setLegalKvkkOpen] = useState(false);
+  const [consentDismissed, setConsentDismissed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem('silicore_lab_consent_v1') === '1';
+    } catch {
+      return true;
+    }
+  });
+  const acknowledgeConsent = useCallback(() => {
+    setConsentDismissed(true);
+    try {
+      window.localStorage?.setItem('silicore_lab_consent_v1', '1');
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const [authSession, setAuthSession] = useState<StoredAuthSession | null>(() => loadStoredAuth());
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authGateReason, setAuthGateReason] = useState<AccessGateReason | null>(null);
+
+  const openAuthGate = useCallback((reason: AccessGateReason | null = null) => {
+    setAuthGateReason(reason);
+    setAuthModalOpen(true);
+  }, []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [muted, setMuted] = useState(true);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
@@ -343,18 +373,21 @@ export const App: React.FC = () => {
   }, [theme]);
 
   useEffect(() => {
-    if (!templatesOpen && !graderOpen && !datasheetPartType && !shortcutsOpen) return;
+    if (!templatesOpen && !graderOpen && !datasheetPartType && !shortcutsOpen && !userGuideOpen && !authModalOpen && !legalKvkkOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setTemplatesOpen(false);
-        setGraderOpen(false);
-        setDatasheetPartType(null);
-        setShortcutsOpen(false);
-      }
+      if (e.key !== 'Escape') return;
+      // Close only the top-most stacked modal so closing KVKK never aborts AuthModal underneath
+      if (legalKvkkOpen) { setLegalKvkkOpen(false); return; }
+      if (authModalOpen) { setAuthModalOpen(false); setAuthGateReason(null); return; }
+      if (userGuideOpen) { setUserGuideOpen(false); return; }
+      if (shortcutsOpen) { setShortcutsOpen(false); return; }
+      if (datasheetPartType) { setDatasheetPartType(null); return; }
+      if (graderOpen) { setGraderOpen(false); return; }
+      if (templatesOpen) { setTemplatesOpen(false); return; }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [templatesOpen, graderOpen, datasheetPartType, shortcutsOpen]);
+  }, [templatesOpen, graderOpen, datasheetPartType, shortcutsOpen, userGuideOpen, authModalOpen, legalKvkkOpen]);
 
   useEffect(() => {
     const client = new SimWorkerClient();
@@ -776,6 +809,11 @@ function findFreePlacement(
 
   const handleAddComponent = useCallback(
     (def: ComponentDefinition, atX?: number, atY?: number) => {
+      const access = checkCanAddParts(authSession?.user ?? null, parts, [def.type]);
+      if (!access.allowed) {
+        openAuthGate(access.reason ?? 'part_limit');
+        return;
+      }
       recordHistorySnapshot(parts, wires);
       const existingNums = parts
         .filter((p) => p.type === def.type)
@@ -848,7 +886,7 @@ function findFreePlacement(
         setMobileView('canvas');
       }
     },
-    [parts, wires, files, scopeProbes, snapshot?.running, snapshot?.paused, pushCircuitUpdate, recordHistorySnapshot],
+    [authSession?.user, openAuthGate, parts, wires, files, scopeProbes, snapshot?.running, snapshot?.paused, pushCircuitUpdate, recordHistorySnapshot],
   );
 
   const handleDropNewPart = useCallback(
@@ -866,6 +904,15 @@ function findFreePlacement(
       .map((id) => parts.find((p) => p.id === id))
       .filter((p): p is PlacedComponent => Boolean(p));
     if (originals.length === 0) return;
+    const access = checkCanAddParts(
+      authSession?.user ?? null,
+      parts,
+      originals.map((o) => o.type),
+    );
+    if (!access.allowed) {
+      openAuthGate(access.reason ?? 'part_limit');
+      return;
+    }
     recordHistorySnapshot(parts, wires);
     const idMap = new Map<string, string>();
     const workingParts = [...parts];
@@ -903,7 +950,7 @@ function findFreePlacement(
     pushCircuitUpdate(workingParts, [...wires, ...dupWires]);
     setSelectedPartIds(newDups.map((d) => d.id));
     setSelectedWireId(null);
-  }, [selectedPartIds, selectedPartId, parts, wires, pushCircuitUpdate, recordHistorySnapshot]);
+  }, [authSession?.user, openAuthGate, selectedPartIds, selectedPartId, parts, wires, pushCircuitUpdate, recordHistorySnapshot]);
 
   const handleSetPartLabel = useCallback(
     (partId: string, label: string) => {
@@ -1222,6 +1269,11 @@ function findFreePlacement(
   );
 
   const handleExportJson = useCallback(() => {
+    const access = checkCanExportOrSave(authSession?.user ?? null, 'export');
+    if (!access.allowed) {
+      openAuthGate(access.reason ?? 'export_locked');
+      return;
+    }
     const jsonText = JSON.stringify(toWokwiDiagramJson(parts, wires), null, 2);
     const blob = new Blob([jsonText], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1230,9 +1282,14 @@ function findFreePlacement(
     a.download = `${activeTemplateId}-diagram.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [parts, wires, activeTemplateId]);
+  }, [authSession?.user, openAuthGate, parts, wires, activeTemplateId]);
 
   const handleExportSvg = useCallback(() => {
+    const access = checkCanExportOrSave(authSession?.user ?? null, 'export');
+    if (!access.allowed) {
+      openAuthGate(access.reason ?? 'export_locked');
+      return;
+    }
     const svgEl = document.querySelector('[data-testid="workbench-svg"]') as SVGSVGElement | null;
     if (!svgEl) return;
     const rect = svgEl.getBoundingClientRect();
@@ -1259,7 +1316,7 @@ function findFreePlacement(
     a.download = `${activeTemplateId}-schematic.svg`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [activeTemplateId, theme]);
+  }, [authSession?.user, openAuthGate, activeTemplateId, theme]);
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1390,6 +1447,10 @@ function findFreePlacement(
         onNewEmptyWorkbench={handleNewEmptyWorkbench}
         onOpenGrader={() => setGraderOpen(true)}
         onOpenDatasheets={() => setDatasheetPartType(selectedPart?.type ?? 'arduino-uno')}
+        onOpenUserGuide={() => setUserGuideOpen(true)}
+        onOpenKvkk={() => setLegalKvkkOpen(true)}
+        onOpenAuth={() => openAuthGate(null)}
+        authUser={authSession?.user ?? null}
         onExportJson={handleExportJson}
         onExportSvg={handleExportSvg}
         onImportJsonClick={() => fileInputRef.current?.click()}
@@ -1885,7 +1946,41 @@ function findFreePlacement(
           >
             {t.ercIssues}: {errCount} err / {warnCount} warn
           </button>
-          <span className="wb-hide-sm">{parts.length} parts · {wires.length} wires · Ctrl+K</span>
+          <span className="wb-hide-sm">
+            {parts.length} {lang === 'tr' ? 'parça' : 'parts'} · {wires.length} {lang === 'tr' ? 'kablo' : 'wires'} · Ctrl+K
+          </span>
+          <button
+            type="button"
+            className="wb-mini-btn wb-hide-sm"
+            data-testid="btn-kvkk-footer"
+            title={lang === 'tr' ? 'KVKK Aydınlatma & Çerez Politikası' : 'KVKK Privacy & Cookies'}
+            style={{
+              height: 18,
+              padding: '0 6px',
+              fontSize: 10.5,
+              borderColor: !consentDismissed ? 'var(--accent-copper)' : undefined,
+              color: !consentDismissed ? 'var(--accent-copper)' : undefined,
+            }}
+            onClick={() => setLegalKvkkOpen(true)}
+          >
+            {!consentDismissed
+              ? lang === 'tr'
+                ? 'KVKK · Sıfır İzleyici Çerez'
+                : 'Privacy · Zero Trackers'
+              : 'KVKK'}
+          </button>
+          {!consentDismissed && (
+            <button
+              type="button"
+              className="wb-mini-btn wb-hide-sm"
+              data-testid="btn-dismiss-kvkk-notice"
+              title={lang === 'tr' ? 'Bilgilendirmeyi onayla' : 'Acknowledge notice'}
+              style={{ height: 18, padding: '0 5px', fontSize: 10 }}
+              onClick={acknowledgeConsent}
+            >
+              ✓
+            </button>
+          )}
           <button
             type="button"
             className="wb-mini-btn wb-hide-sm"
@@ -2071,6 +2166,73 @@ function findFreePlacement(
         initialPartType={datasheetPartType}
         lang={lang}
         onClose={() => setDatasheetPartType(null)}
+      />
+
+      <UserGuideModal
+        open={userGuideOpen}
+        lang={lang}
+        onClose={() => setUserGuideOpen(false)}
+        onOpenTemplates={() => setTemplatesOpen(true)}
+        onOpenAuth={!authSession ? () => openAuthGate(null) : undefined}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        lang={lang}
+        session={authSession}
+        gateReason={authGateReason}
+        currentParts={parts}
+        currentWires={wires}
+        currentFiles={files}
+        currentMcuType={parts.find((p) => Boolean(CATALOG_MAP[p.type]?.mcu))?.type ?? 'custom'}
+        defaultProjectTitle={
+          activeTemplate ? (lang === 'tr' ? activeTemplate.titleTr : activeTemplate.titleEn) : 'SILICORE Proje'
+        }
+        onAuthSuccess={(sess) => {
+          setAuthSession(sess);
+          setAuthGateReason(null);
+        }}
+        onLogout={() => {
+          saveStoredAuth(null);
+          setAuthSession(null);
+          setAuthGateReason(null);
+        }}
+        onLoadProject={(_title, loadedParts, loadedWires, loadedFiles) => {
+          setActiveTemplateId('custom');
+          setParts(loadedParts);
+          setWires(loadedWires);
+          setFiles(loadedFiles);
+          setActiveFileName(loadedFiles[0]?.name ?? '');
+          setSelectedPartIds([]);
+          setSelectedWireId(null);
+          const nextProbes = pickInitialProbes(loadedParts, loadedWires);
+          setLogicProbes(nextProbes.logic);
+          setScopeProbes(nextProbes.scope);
+          workerRef.current?.send({
+            type: 'load',
+            parts: loadedParts,
+            wires: loadedWires,
+            files: loadedFiles,
+            autoStart: false,
+          });
+          workerRef.current?.send({
+            type: 'setProbes',
+            logicProbes: nextProbes.logic,
+            scopeProbes: nextProbes.scope,
+          });
+        }}
+        onOpenKvkk={() => setLegalKvkkOpen(true)}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthGateReason(null);
+        }}
+      />
+
+      <LegalKvkkModal
+        open={legalKvkkOpen}
+        lang={lang}
+        onAcceptAll={acknowledgeConsent}
+        onClose={() => setLegalKvkkOpen(false)}
       />
     </div>
   );

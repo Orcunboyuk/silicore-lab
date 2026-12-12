@@ -148,7 +148,7 @@ describe('Wave 25 — All 16 Templates Have Guides & Real Live Serial Telemetry'
       const ercErrors = (snap.erc ?? []).filter((e) => e.severity === 'error');
       expect(ercErrors, `ERC error in ${tpl.id}`).toEqual([]);
 
-      if (!nonSerialTemplates.has(tpl.id)) {
+      if (!nonSerialTemplates.has(tpl.id) && tpl.mcuType !== 'none') {
         const byPart: Record<string, string> = {};
         for (const s of snap.serialLines) {
           byPart[s.partId] = (byPart[s.partId] ?? '') + s.text;

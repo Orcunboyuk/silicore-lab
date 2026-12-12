@@ -139,7 +139,7 @@ describe('Wave 26 — Exhaustive Matrix: ALL 19 Templates & EVERY Interactive Se
       const ercErrors = snap.erc.filter((e) => e.severity === 'error');
       expect(ercErrors, `ERC error in ${tpl.id}: ${ercErrors.map((e) => e.messageEn).join('; ')}`).toEqual([]);
 
-      if (!nonSerial.has(tpl.id)) {
+      if (!nonSerial.has(tpl.id) && tpl.mcuType !== 'none') {
         const text = snap.serialLines.map((s) => s.text).join('');
         expect(text.trim().length, `No serial output on ${tpl.id}`).toBeGreaterThan(10);
       }

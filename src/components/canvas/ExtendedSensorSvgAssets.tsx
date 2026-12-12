@@ -1206,5 +1206,96 @@ export function renderExtendedHardwareSvg(
     );
   }
 
+  if (t === 'ic-74hc02' || t === 'ic-74hc74' || t === 'ic-cd4017' || t === 'ic-74hc138') {
+    const chipLabel =
+      t === 'ic-74hc02' ? 'SN74HC02N' : t === 'ic-74hc74' ? 'SN74HC74N' : t === 'ic-cd4017' ? 'CD4017BE' : 'SN74HC138N';
+    const subLabel =
+      t === 'ic-74hc02' ? 'QUAD NOR' : t === 'ic-74hc74' ? 'DUAL D-FF' : t === 'ic-cd4017' ? 'DECADE CTR' : '3-TO-8 DEC';
+    return (
+      <g>
+        <rect x={4} y={6} width={w - 8} height={h - 12} rx={3} fill="#18181b" stroke="#52525b" strokeWidth={1.4} />
+        <path d={`M4,${cy - 7} a7,7 0 0,1 0,14`} fill="#09090b" stroke="#52525b" strokeWidth={1} />
+        <circle cx={15} cy={16} r={2.2} fill="#71717a" />
+        <text x={cx} y={cy - 2} textAnchor="middle" fontSize={8} fontWeight="700" fill="#e4e4e7" fontFamily="var(--font-mono)">
+          {chipLabel}
+        </text>
+        <text x={cx} y={cy + 10} textAnchor="middle" fontSize={6} fill="#94a3b8" fontFamily="var(--font-mono)">
+          {subLabel}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'diode-1n4007') {
+    return (
+      <g>
+        <line x1={8} y1={cy} x2={w - 8} y2={cy} stroke="#cbd5e1" strokeWidth={2} />
+        <rect x={22} y={5} width={w - 44} height={h - 10} rx={3} fill="#18181b" stroke="#52525b" strokeWidth={1.2} />
+        <rect x={w - 30} y={5} width={6} height={h - 10} fill="#e2e8f0" />
+        <text x={cx - 4} y={cy + 3} textAnchor="middle" fontSize={6.5} fontWeight="700" fill="#f8fafc" fontFamily="var(--font-mono)">
+          1N4007
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'bridge-rectifier') {
+    return (
+      <g>
+        <rect x={4} y={6} width={w - 8} height={h - 12} rx={4} fill="#18181b" stroke="#52525b" strokeWidth={1.4} />
+        <polygon points={`${cx},${16} ${cx + 16},${cy} ${cx},${h - 16} ${cx - 16},${cy}`} fill="none" stroke="#94a3b8" strokeWidth={1.2} />
+        <text x={20} y={17} textAnchor="middle" fontSize={7} fontWeight="700" fill="#fbbf24" fontFamily="var(--font-mono)">~</text>
+        <text x={w - 20} y={17} textAnchor="middle" fontSize={7} fontWeight="700" fill="#fbbf24" fontFamily="var(--font-mono)">~</text>
+        <text x={20} y={h - 11} textAnchor="middle" fontSize={8} fontWeight="700" fill="#ef4444" fontFamily="var(--font-mono)">+</text>
+        <text x={w - 20} y={h - 11} textAnchor="middle" fontSize={8} fontWeight="700" fill="#38bdf8" fontFamily="var(--font-mono)">−</text>
+        <text x={cx} y={cy + 2.5} textAnchor="middle" fontSize={6.2} fontWeight="700" fill="#e2e8f0" fontFamily="var(--font-mono)">MB6S</text>
+      </g>
+    );
+  }
+
+  if (t === 'clock-gen') {
+    const freq = Number(part.attrs?.freqHz ?? 2);
+    return (
+      <g>
+        <rect x={2} y={2} width={w - 4} height={h - 6} rx={5} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.4} />
+        <path d="M12,24 h8 v-10 h12 v10 h12 v-10 h12 v10 h12" fill="none" stroke="#38bdf8" strokeWidth={1.8} />
+        <text x={cx} y={h - 9} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#e0f2fe" fontFamily="var(--font-mono)">
+          CLK {freq}Hz
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'logic-probe') {
+    const led = visual?.leds?.[0];
+    const color = led?.color ?? '#94a3b8';
+    const label = visual?.textOverlay ?? 'Hi-Z';
+    return (
+      <g>
+        <rect x={2} y={2} width={w - 4} height={h - 6} rx={5} fill="#0f172a" stroke={color} strokeWidth={1.5} />
+        <circle cx={cx} cy={17} r={7} fill={color} opacity={led?.brightness ?? 0.3} stroke="#e2e8f0" strokeWidth={1} />
+        <text x={cx} y={h - 9} textAnchor="middle" fontSize={6.5} fontWeight="700" fill={color} fontFamily="var(--font-mono)">
+          {label}
+        </text>
+      </g>
+    );
+  }
+
+  if (t === 'ac-source') {
+    const freq = Number(part.attrs?.freqHz ?? 10);
+    const vpk = Number(part.attrs?.vPeak ?? 5);
+    const wf = String(part.attrs?.waveform ?? 'sine').toUpperCase().slice(0, 3);
+    return (
+      <g>
+        <rect x={2} y={2} width={w - 4} height={h - 6} rx={5} fill="#0f172a" stroke="#f59e0b" strokeWidth={1.4} />
+        <rect x={10} y={9} width={w - 20} height={32} rx={3} fill="#020617" stroke="#334155" strokeWidth={1} />
+        <path d={`M18,25 Q32,8 46,25 T74,25 T102,25`} fill="none" stroke="#f59e0b" strokeWidth={1.8} />
+        <text x={cx} y={h - 10} textAnchor="middle" fontSize={6.8} fontWeight="700" fill="#fef3c7" fontFamily="var(--font-mono)">
+          {wf} {freq}Hz ±{vpk}V
+        </text>
+      </g>
+    );
+  }
+
   return null;
 }

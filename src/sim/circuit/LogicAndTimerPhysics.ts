@@ -42,7 +42,7 @@ interface GateChannel {
   a: string[];
   b?: string[];
   y: string[];
-  op: 'AND' | 'OR' | 'XOR' | 'NAND' | 'NOT';
+  op: 'AND' | 'OR' | 'XOR' | 'NAND' | 'NOR' | 'NOT';
 }
 
 const GATE_LAYOUT: Record<string, GateChannel[]> = {
@@ -69,6 +69,12 @@ const GATE_LAYOUT: Record<string, GateChannel[]> = {
     { a: ['2A', '4'], b: ['2B', '5'], y: ['2Y', '6'], op: 'NAND' },
     { a: ['3A', '9'], b: ['3B', '10'], y: ['3Y', '8'], op: 'NAND' },
     { a: ['4A', '12'], b: ['4B', '13'], y: ['4Y', '11'], op: 'NAND' },
+  ],
+  'ic-74hc02': [
+    { a: ['1A', '2'], b: ['1B', '3'], y: ['1Y', '1'], op: 'NOR' },
+    { a: ['2A', '5'], b: ['2B', '6'], y: ['2Y', '4'], op: 'NOR' },
+    { a: ['3A', '8'], b: ['3B', '9'], y: ['3Y', '10'], op: 'NOR' },
+    { a: ['4A', '11'], b: ['4B', '12'], y: ['4Y', '13'], op: 'NOR' },
   ],
   'ic-74hc04': [
     { a: ['1A', 'A1', '1'], y: ['1Y', 'Y1', '2'], op: 'NOT' },
@@ -156,17 +162,125 @@ export function stepDiscreteLogicAndTimers(
     /* ---------------------------- logic gates ---------------------------- */
     if (GATE_LAYOUT[type]) {
       const vcc = voltageOf(part, pins, ['VCC', 'VDD', '14', '8'], attrNumber(attrs, 'vcc', GATE_VCC));
-      if (vcc < 1) continue;
+      const vgnd = voltageOf(part, pins, ['GND', 'VSS', '7'], 0);
+      if (vcc - vgnd < 1.5) continue;
       for (const channel of GATE_LAYOUT[type]) {
         const aPin = pinOf(pins, channel.a);
         const bPin = channel.b ? pinOf(pins, channel.b) : undefined;
         const yPin = pinOf(pins, channel.y);
         if (!yPin) continue;
-        const a = toLogic(readV(part.id, aPin?.id), vcc);
-        const b = channel.b ? toLogic(readV(part.id, bPin?.id), vcc) : undefined;
+        const a = toLogic(readV(part.id, aPin?.id) - vgnd, vcc - vgnd);
+        const b = channel.b ? toLogic(readV(part.id, bPin?.id) - vgnd, vcc - vgnd) : undefined;
         const y = evalGate(channel.op, a, b);
-        drive(part.id, yPin, y === 1 ? vcc : 0, GATE_ROUT, 'voltage', `${part.id}.${yPin.id}`);
+        drive(part.id, yPin, y === 1 ? vcc : vgnd, GATE_ROUT, 'voltage', `${part.id}.${yPin.id}`);
       }
+      continue;
+    }
+
+    /* ------------------------------ 74HC74 Dual D Flip-Flop --------------- */
+    if (type === 'ic-74hc74' || type === '74hc74') {
+      const vcc = voltageOf(part, pins, ['VCC', '14'], attrNumber(attrs, 'vcc', GATE_VCC));
+      const vgnd = voltageOf(part, pins, ['GND', '7'], 0);
+      const vSupply = vcc - vgnd;
+      if (vSupply < 1.5) continue;
+      for (const ch of [1, 2]) {
+        const clrPin = pinOf(pins, [`${ch}CLR`]);
+        const prePin = pinOf(pins, [`${ch}PRE`]);
+        const dPin = pinOf(pins, [`${ch}D`]);
+        const clkPin = pinOf(pins, [`${ch}CLK`]);
+        const qPin = pinOf(pins, [`${ch}Q`]);
+        const qnPin = pinOf(pins, [`${ch}Qn`]);
+
+        const clrWired = Boolean(clrPin && (netlist.nets.get(netlist.pinToNet.get(pinKey(part.id, clrPin.id)) ?? '')?.length ?? 0) > 1);
+        const preWired = Boolean(prePin && (netlist.nets.get(netlist.pinToNet.get(pinKey(part.id, prePin.id)) ?? '')?.length ?? 0) > 1);
+        const clrLow = clrWired && readV(part.id, clrPin?.id) - vgnd < vSupply * 0.35;
+        const preLow = preWired && readV(part.id, prePin?.id) - vgnd < vSupply * 0.35;
+        const clk = readV(part.id, clkPin?.id) - vgnd > vSupply * 0.5 ? 1 : 0;
+        const lastClk = numState(`${part.id}:clk${ch}`, clk);
+        let q = numState(`${part.id}:q${ch}`, 0) ? 1 : 0;
+        let qn = q ? 0 : 1;
+
+        if (clrLow && preLow) {
+          // Per 74HC74 datasheet: both active-low CLR and PRE asserted forces both Q=HIGH and Qn=HIGH
+          q = 1;
+          qn = 1;
+        } else if (clrLow) {
+          q = 0;
+          qn = 1;
+        } else if (preLow) {
+          q = 1;
+          qn = 0;
+        } else if (lastClk === 0 && clk === 1) {
+          q = readV(part.id, dPin?.id) - vgnd > vSupply * 0.5 ? 1 : 0;
+          qn = q ? 0 : 1;
+        }
+        state.logicStates.set(`${part.id}:clk${ch}`, clk);
+        state.logicStates.set(`${part.id}:q${ch}`, q);
+        drive(part.id, qPin, q ? vcc : vgnd, GATE_ROUT, 'voltage', `${part.id}.${ch}Q`);
+        drive(part.id, qnPin, qn ? vcc : vgnd, GATE_ROUT, 'voltage', `${part.id}.${ch}Qn`);
+      }
+      continue;
+    }
+
+    /* ------------------------------ CD4017 Decade Counter ----------------- */
+    if (type === 'ic-cd4017' || type === 'cd4017') {
+      const vcc = voltageOf(part, pins, ['VCC', '16'], attrNumber(attrs, 'vcc', GATE_VCC));
+      const vgnd = voltageOf(part, pins, ['GND', '8'], 0);
+      const vSupply = vcc - vgnd;
+      if (vSupply < 1.5) continue;
+      const rst = readV(part.id, pinOf(pins, ['RST', 'MR', '15'])?.id) - vgnd > vSupply * 0.5;
+      const en = readV(part.id, pinOf(pins, ['EN', 'CE', '13'])?.id) - vgnd > vSupply * 0.5;
+      const clk = readV(part.id, pinOf(pins, ['CLK', 'CP', '14'])?.id) - vgnd > vSupply * 0.5 ? 1 : 0;
+      const lastClk = numState(`${part.id}:clk`, clk);
+      let count = numState(`${part.id}:count`, 0) % 10;
+      if (rst) {
+        count = 0;
+      } else if (!en && lastClk === 0 && clk === 1) {
+        count = (count + 1) % 10;
+      }
+      state.logicStates.set(`${part.id}:clk`, clk);
+      state.logicStates.set(`${part.id}:count`, count);
+      for (let i = 0; i < 10; i++) {
+        const qp = pinOf(pins, [`Q${i}`]);
+        drive(part.id, qp, i === count ? vcc : vgnd, GATE_ROUT, 'voltage', `${part.id}.Q${i}`);
+      }
+      const co = pinOf(pins, ['CO', '12']);
+      drive(part.id, co, count < 5 ? vcc : vgnd, GATE_ROUT, 'voltage', `${part.id}.CO`);
+      continue;
+    }
+
+    /* ------------------------------ 74HC138 3-to-8 Decoder ---------------- */
+    if (type === 'ic-74hc138' || type === '74hc138') {
+      const vcc = voltageOf(part, pins, ['VCC', '16'], attrNumber(attrs, 'vcc', GATE_VCC));
+      const vgnd = voltageOf(part, pins, ['GND', '8'], 0);
+      const vSupply = vcc - vgnd;
+      if (vSupply < 1.5) continue;
+      const e1 = readV(part.id, pinOf(pins, ['E1', '4'])?.id) - vgnd > vSupply * 0.5;
+      const e2 = readV(part.id, pinOf(pins, ['E2', '5'])?.id) - vgnd > vSupply * 0.5;
+      const e3Pin = pinOf(pins, ['E3', '6']);
+      const e3Wired = Boolean(e3Pin && (netlist.nets.get(netlist.pinToNet.get(pinKey(part.id, e3Pin.id)) ?? '')?.length ?? 0) > 1);
+      const e3 = e3Wired ? readV(part.id, e3Pin?.id) - vgnd > vSupply * 0.5 : true;
+      const enabled = !e1 && !e2 && e3;
+      const a0 = readV(part.id, pinOf(pins, ['A0', '1'])?.id) - vgnd > vSupply * 0.5 ? 1 : 0;
+      const a1 = readV(part.id, pinOf(pins, ['A1', '2'])?.id) - vgnd > vSupply * 0.5 ? 1 : 0;
+      const a2 = readV(part.id, pinOf(pins, ['A2', '3'])?.id) - vgnd > vSupply * 0.5 ? 1 : 0;
+      const sel = a0 | (a1 << 1) | (a2 << 2);
+      for (let i = 0; i < 8; i++) {
+        const yp = pinOf(pins, [`Y${i}`]);
+        const activeLow = enabled && i === sel;
+        drive(part.id, yp, activeLow ? vgnd : vcc, GATE_ROUT, 'voltage', `${part.id}.Y${i}`);
+      }
+      continue;
+    }
+
+    /* ------------------------------ Clock Generator ----------------------- */
+    if (type === 'clock-gen') {
+      const freqHz = Math.max(0.1, attrNumber(attrs, 'freqHz', 2));
+      const amp = Math.max(1.2, attrNumber(attrs, 'voltage', 5));
+      const periodNs = 1e9 / freqHz;
+      const phase = (((simTimeNs % periodNs) + periodNs) % periodNs) / periodNs;
+      const outPin = pinOf(pins, ['OUT', 'CLK']);
+      drive(part.id, outPin, phase < 0.5 ? amp : 0, 25, 'voltage', `${part.id}.OUT`);
       continue;
     }
 
@@ -255,11 +369,13 @@ export function stepDiscreteLogicAndTimers(
     }
 
     /* ------------------------------ LM358N ------------------------------- */
+    // Note: CircuitSolver solves opamp-lm358 directly inside Newton-Raphson for exact closed-loop feedback;
+    // we also emit open-loop comparator drives here for standalone LogicAndTimerPhysics unit checks.
     if (type === 'opamp-lm358') {
       const vcc = voltageOf(part, pins, ['VCC', 'V+', '8'], attrNumber(attrs, 'vcc', GATE_VCC));
       const vgnd = voltageOf(part, pins, ['GND', 'V-', '4'], 0);
       if (vcc - vgnd < 2.0) continue;
-      const vHigh = Math.max(vgnd, vcc - 1.2); // real LM358 single-supply rail swing (Vcc - 1.2V)
+      const vHigh = Math.max(vgnd, vcc - 1.2);
       for (const ch of [1, 2]) {
         const vpPin = pinOf(pins, [`IN${ch}+`]);
         const vmPin = pinOf(pins, [`IN${ch}-`]);
@@ -491,6 +607,8 @@ function evalGate(op: GateChannel['op'], a: Logic, b?: Logic): Logic {
       return (av ^ bv) as Logic;
     case 'NAND':
       return ((av & bv) ^ 1) as Logic;
+    case 'NOR':
+      return ((av | bv) ^ 1) as Logic;
     case 'NOT':
       return (av ^ 1) as Logic;
     default:

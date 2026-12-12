@@ -239,3 +239,36 @@ export async function saveCloudProject(
     },
   });
 }
+
+export async function listCloudProjects(
+  baseUrl: string,
+  token: string,
+): Promise<ApiResponse<{ projects: BackendProjectSummary[] }>> {
+  return requestJson(baseUrl, 'projects.php', { token });
+}
+
+export async function getCloudProject(
+  baseUrl: string,
+  token: string,
+  slug: string,
+): Promise<
+  ApiResponse<{
+    project: BackendProjectSummary & {
+      diagram_json: string;
+      files_json: string;
+    };
+  }>
+> {
+  return requestJson(baseUrl, `projects.php?slug=${encodeURIComponent(slug)}`, { token });
+}
+
+export async function deleteCloudProject(
+  baseUrl: string,
+  token: string,
+  slug: string,
+): Promise<ApiResponse<{ deleted: boolean }>> {
+  return requestJson(baseUrl, `projects.php?slug=${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+    token,
+  });
+}

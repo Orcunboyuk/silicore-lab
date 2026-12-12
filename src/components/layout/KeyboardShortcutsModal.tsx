@@ -84,7 +84,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
     },
     {
       keys: <kbd style={kbdStyle}>Right-Click Pin</kbd>,
-      actionTr: 'Pini hızlıca Oskiloskop veya Lojik kanalına bağla',
+      actionTr: 'Pini hızlıca Osiloskop veya Lojik kanalına bağla',
       actionEn: 'Quick-probe pin to Scope or Logic Analyzer',
     },
     {
@@ -110,7 +110,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
         <div className="wb-modal-head">
           <span>{lang === 'tr' ? 'Klavye Kısayolları' : 'Keyboard Shortcuts'}</span>
           <button type="button" className="wb-mini-btn" onClick={onClose}>
-            Close
+            {lang === 'tr' ? 'Kapat' : 'Close'}
           </button>
         </div>
         <div style={{ overflowY: 'auto', padding: '6px 10px' }}>

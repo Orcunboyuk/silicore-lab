@@ -146,7 +146,15 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
     { key: 'closed', labelTr: 'Kapalı', labelEn: 'Closed', kind: 'toggle', defaultValue: false },
   ], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 70 }),
 
-  mk('relay-4ch', 'Relay 4-Channel', 'Relay 4ch', 'actuator', 160, 80, [pin('VCC','VCC', 10, 0, 'power'), pin('GND','GND', 40, 0, 'gnd'), pin('IN1','IN1', 70, 0, 'gpio'), pin('IN2','IN2', 90, 0, 'gpio'), pin('IN3','IN3', 110, 0, 'gpio'), pin('IN4','IN4', 130, 0, 'gpio')], [], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 280 }),
+  mk('relay-4ch', 'Relay 4-Channel', 'Relay 4ch', 'actuator', 240, 80, [
+    pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 60, 0, 'gnd'),
+    pin('IN1','IN1', 100, 0, 'gpio'), pin('IN2','IN2', 140, 0, 'gpio'),
+    pin('IN3','IN3', 180, 0, 'gpio'), pin('IN4','IN4', 220, 0, 'gpio'),
+    pin('COM1','COM1', 12, 80, 'passive'), pin('NO1','NO1', 30, 80, 'passive'), pin('NC1','NC1', 48, 80, 'passive'),
+    pin('COM2','COM2', 72, 80, 'passive'), pin('NO2','NO2', 90, 80, 'passive'), pin('NC2','NC2', 108, 80, 'passive'),
+    pin('COM3','COM3', 132, 80, 'passive'), pin('NO3','NO3', 150, 80, 'passive'), pin('NC3','NC3', 168, 80, 'passive'),
+    pin('COM4','COM4', 192, 80, 'passive'), pin('NO4','NO4', 210, 80, 'passive'), pin('NC4','NC4', 228, 80, 'passive'),
+  ], [], ['actuator', 'relay'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 280 }),
 
   // Comms
   mk('gps-neo6m', 'NEO-6M GPS', 'GPS', 'comm', 120, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('TX','TX', 80, 0, 'uart_tx'), pin('RX','RX', 110, 0, 'uart_rx'), pin('PPS','PPS', 20, 80, 'gpio')], [
@@ -175,9 +183,14 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
 
   mk('ads1115', 'ADS1115 16-bit ADC', 'ADS1115', 'comm', 190, 90, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('ADDR','ADDR', 20, 90, 'gpio'), pin('ALRT','ALRT', 50, 90, 'gpio'), pin('A0','A0', 80, 90, 'analog'), pin('A1','A1', 110, 90, 'analog'), pin('A2','A2', 140, 90, 'analog'), pin('A3','A3', 170, 90, 'analog')], [], ['comm', 'adc', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.2, i2cDefaultAddr: 0x48 }),
 
-  mk('mcp4725', 'MCP4725 DAC', 'MCP4725', 'comm', 130, 70, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl')], [], ['comm', 'dac', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.4, i2cDefaultAddr: 0x62 }),
+  mk('mcp4725', 'MCP4725 DAC', 'MCP4725', 'comm', 130, 70, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('VOUT','VOUT', 65, 70, 'analog')], [], ['comm', 'dac', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 0.4, i2cDefaultAddr: 0x62 }),
 
-  mk('pca9685', 'PCA9685 16-ch PWM', 'PCA9685', 'comm', 140, 80, [pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 50, 0, 'gnd'), pin('SDA','SDA', 80, 0, 'i2c_sda'), pin('SCL','SCL', 110, 0, 'i2c_scl'), pin('V+','V+', 20, 80, 'power'), pin('OE','OE', 50, 80, 'gpio')], [], ['comm', 'pwm', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 10, i2cDefaultAddr: 0x40 }),
+  mk('pca9685', 'PCA9685 16-ch PWM', 'PCA9685', 'comm', 220, 80, [
+    pin('VCC','VCC', 20, 0, 'power'), pin('GND','GND', 55, 0, 'gnd'), pin('SDA','SDA', 90, 0, 'i2c_sda'),
+    pin('SCL','SCL', 125, 0, 'i2c_scl'), pin('V+','V+', 160, 0, 'power'), pin('OE','OE', 195, 0, 'gpio'),
+    pin('CH0','CH0', 18, 80, 'pwm'), pin('CH1','CH1', 44, 80, 'pwm'), pin('CH2','CH2', 70, 80, 'pwm'), pin('CH3','CH3', 96, 80, 'pwm'),
+    pin('CH4','CH4', 122, 80, 'pwm'), pin('CH5','CH5', 148, 80, 'pwm'), pin('CH6','CH6', 174, 80, 'pwm'), pin('CH7','CH7', 200, 80, 'pwm'),
+  ], [], ['comm', 'pwm', 'i2c'], { nominalVoltage: 3.3, maxVoltage: 5.5, typicalCurrentMa: 10, i2cDefaultAddr: 0x40 }),
 
   // Logic / Passives / Power
   mk('breadboard-400', 'Breadboard 400', 'Breadboard 400', 'passive', 320, 120, makeBreadboardPins(30, 320, 120), [], ['passive', 'breadboard'], { nominalVoltage: 5, maxVoltage: 50, typicalCurrentMa: 0 }),
@@ -428,6 +441,65 @@ export const DISPLAYS_AND_ACTUATORS: ComponentDefinition[] = [
   ], [
     { key: 'paired', labelTr: 'BLE Bağlı', labelEn: 'BLE Connected', kind: 'toggle', defaultValue: true },
   ], ['comm', 'ble', 'bluetooth', 'uart', 'hm10'], { nominalVoltage: 3.3, maxVoltage: 6, typicalCurrentMa: 15, baudRate: 9600 }),
+
+  // Wave 40 — Extended Digital Logic & Power Analog Library
+  mk('ic-74hc02', '74HC02 Quad 2-Input NOR', '74HC02', 'logic', 140, 70, [
+    pin('1Y','1Y', 10, 0, 'gpio'), pin('1A','1A', 30, 0, 'gpio'), pin('1B','1B', 50, 0, 'gpio'),
+    pin('2Y','2Y', 70, 0, 'gpio'), pin('2A','2A', 90, 0, 'gpio'), pin('2B','2B', 110, 0, 'gpio'), pin('GND','GND', 130, 0, 'gnd'),
+    pin('VCC','VCC', 10, 70, 'power'), pin('4B','4B', 30, 70, 'gpio'), pin('4A','4A', 50, 70, 'gpio'),
+    pin('4Y','4Y', 70, 70, 'gpio'), pin('3B','3B', 90, 70, 'gpio'), pin('3A','3A', 110, 70, 'gpio'), pin('3Y','3Y', 130, 70, 'gpio'),
+  ], [], ['logic', 'ic', 'nor', 'gate', '74hc02'], { nominalVoltage: 5, maxVoltage: 5.5, typicalCurrentMa: 2 }),
+
+  mk('ic-74hc74', '74HC74 Dual D Flip-Flop', '74HC74', 'logic', 160, 70, [
+    pin('1CLR','1CLR', 15, 0, 'gpio'), pin('1D','1D', 38, 0, 'gpio'), pin('1CLK','1CLK', 61, 0, 'gpio'),
+    pin('1PRE','1PRE', 84, 0, 'gpio'), pin('1Q','1Q', 107, 0, 'gpio'), pin('1Qn','1Q̄', 130, 0, 'gpio'), pin('GND','GND', 150, 0, 'gnd'),
+    pin('VCC','VCC', 15, 70, 'power'), pin('2CLR','2CLR', 38, 70, 'gpio'), pin('2D','2D', 61, 70, 'gpio'),
+    pin('2CLK','2CLK', 84, 70, 'gpio'), pin('2PRE','2PRE', 107, 70, 'gpio'), pin('2Q','2Q', 130, 70, 'gpio'), pin('2Qn','2Q̄', 150, 70, 'gpio'),
+  ], [], ['logic', 'ic', 'flipflop', 'dff', '74hc74'], { nominalVoltage: 5, maxVoltage: 5.5, typicalCurrentMa: 3 }),
+
+  mk('ic-cd4017', 'CD4017 Decade Counter (1-of-10)', 'CD4017', 'logic', 180, 70, [
+    pin('Q0','Q0', 12, 0, 'gpio'), pin('Q1','Q1', 34, 0, 'gpio'), pin('Q2','Q2', 56, 0, 'gpio'), pin('Q3','Q3', 78, 0, 'gpio'),
+    pin('Q4','Q4', 100, 0, 'gpio'), pin('Q5','Q5', 122, 0, 'gpio'), pin('Q6','Q6', 144, 0, 'gpio'), pin('GND','GND', 166, 0, 'gnd'),
+    pin('VCC','VCC', 12, 70, 'power'), pin('RST','RST', 34, 70, 'gpio'), pin('CLK','CLK', 56, 70, 'gpio'), pin('EN','EN', 78, 70, 'gpio'),
+    pin('CO','CO', 100, 70, 'gpio'), pin('Q9','Q9', 122, 70, 'gpio'), pin('Q8','Q8', 144, 70, 'gpio'), pin('Q7','Q7', 166, 70, 'gpio'),
+  ], [], ['logic', 'ic', 'counter', 'decade', 'cd4017'], { nominalVoltage: 5, maxVoltage: 15, typicalCurrentMa: 2 }),
+
+  mk('ic-74hc138', '74HC138 3-to-8 Line Decoder', '74HC138', 'logic', 180, 70, [
+    pin('A0','A0', 12, 0, 'gpio'), pin('A1','A1', 34, 0, 'gpio'), pin('A2','A2', 56, 0, 'gpio'),
+    pin('E1','E1', 78, 0, 'gpio'), pin('E2','E2', 100, 0, 'gpio'), pin('E3','E3', 122, 0, 'gpio'),
+    pin('Y7','Y7', 144, 0, 'gpio'), pin('GND','GND', 166, 0, 'gnd'),
+    pin('VCC','VCC', 12, 70, 'power'), pin('Y0','Y0', 34, 70, 'gpio'), pin('Y1','Y1', 56, 70, 'gpio'), pin('Y2','Y2', 78, 70, 'gpio'),
+    pin('Y3','Y3', 100, 70, 'gpio'), pin('Y4','Y4', 122, 70, 'gpio'), pin('Y5','Y5', 144, 70, 'gpio'), pin('Y6','Y6', 166, 70, 'gpio'),
+  ], [], ['logic', 'ic', 'decoder', 'demux', '74hc138'], { nominalVoltage: 5, maxVoltage: 5.5, typicalCurrentMa: 2 }),
+
+  mk('diode-1n4007', '1N4007 1A 1000V Rectifier Diode', '1N4007', 'passive', 80, 30, [
+    pin('A','A', 10, 15, 'passive'), pin('K','K', 70, 15, 'passive'),
+  ], [], ['passive', 'diode', 'rectifier', '1n4007'], { nominalVoltage: 5, maxVoltage: 1000, typicalCurrentMa: 0 }),
+
+  mk('bridge-rectifier', 'Full-Wave Bridge Rectifier (MB6S)', 'Bridge Rect', 'passive', 100, 60, [
+    pin('AC1','~1', 20, 0, 'passive'), pin('AC2','~2', 80, 0, 'passive'),
+    pin('+','+', 20, 60, 'power'), pin('-','-', 80, 60, 'gnd'),
+  ], [], ['passive', 'diode', 'rectifier', 'bridge'], { nominalVoltage: 12, maxVoltage: 600, typicalCurrentMa: 0 }),
+
+  mk('clock-gen', 'Digital Clock Generator', 'Clock Gen', 'logic', 90, 50, [
+    pin('OUT','OUT', 70, 50, 'gpio'), pin('GND','GND', 20, 50, 'gnd'),
+  ], [
+    { key: 'freqHz', labelTr: 'Frekans', labelEn: 'Frequency', kind: 'slider', min: 0.5, max: 100, step: 0.5, unit: 'Hz', defaultValue: 2 },
+    { key: 'voltage', labelTr: 'Genlik', labelEn: 'Amplitude', kind: 'slider', min: 1.8, max: 12, step: 0.1, unit: 'V', defaultValue: 5 },
+  ], ['logic', 'clock', 'generator', 'square'], { nominalVoltage: 5, maxVoltage: 12, typicalCurrentMa: 1 }),
+
+  mk('logic-probe', 'Digital Logic Probe (H/L/Z)', 'Logic Probe', 'logic', 80, 50, [
+    pin('IN','IN', 20, 50, 'gpio'), pin('GND','GND', 60, 50, 'gnd'),
+  ], [], ['logic', 'probe', 'indicator', 'debug'], { nominalVoltage: 5, maxVoltage: 12, typicalCurrentMa: 0.1 }),
+
+  mk('ac-source', 'AC Function Generator (Sine/Sq/Tri)', 'Func Gen', 'power', 130, 70, [
+    pin('+','+', 35, 70, 'passive'), pin('-','-', 95, 70, 'passive'),
+  ], [
+    { key: 'waveform', labelTr: 'Dalga Tipi', labelEn: 'Waveform', kind: 'select', options: [{ label: 'Sine', value: 'sine' }, { label: 'Square', value: 'square' }, { label: 'Triangle', value: 'triangle' }, { label: 'Sawtooth', value: 'sawtooth' }], defaultValue: 'sine' },
+    { key: 'freqHz', labelTr: 'Frekans', labelEn: 'Frequency', kind: 'slider', min: 1, max: 500, step: 1, unit: 'Hz', defaultValue: 10 },
+    { key: 'vPeak', labelTr: 'Tepe (Vpk)', labelEn: 'Peak (Vpk)', kind: 'slider', min: 0.5, max: 24, step: 0.5, unit: 'V', defaultValue: 5 },
+    { key: 'dcOffset', labelTr: 'DC Ofset', labelEn: 'DC Offset', kind: 'slider', min: -12, max: 12, step: 0.5, unit: 'V', defaultValue: 0 },
+  ], ['power', 'ac', 'sine', 'function', 'generator'], { nominalVoltage: 5, maxVoltage: 24, typicalCurrentMa: 0 }),
 ];
 
 const DISPLAY_SPONSORS: Record<string, ComponentDefinition['sponsor']> = {

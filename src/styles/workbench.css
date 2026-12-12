@@ -659,7 +659,8 @@
   text-overflow: ellipsis;
 }
 
-.wb-show-sm {
+.wb-show-sm,
+.wb-show-md {
   display: none;
 }
 
@@ -668,9 +669,12 @@
 }
 
 /* TABLET (900px - 1180px): compact TopBar & slide-over left palette drawer */
-@media (max-width: 1120px) {
+@media (max-width: 1180px) {
   .wb-hide-md {
     display: none !important;
+  }
+  .wb-show-md {
+    display: flex;
   }
 }
 

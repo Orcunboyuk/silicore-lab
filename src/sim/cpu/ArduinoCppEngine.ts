@@ -1226,7 +1226,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
   private lastOutputPin: string | null = null;
   private pwmDuty = new Map<string, number>();
   private pwmFreq = new Map<string, number>();
-  private ledcChannels = new Map<number, { freq: number; res: number; pin: string | null }>();
+  private avrShadow = { DDRB: 0, PORTB: 0, DDRD: 0, PORTD: 0, DDRC: 0, PORTC: 0 };
+  private ledcChannels = new Map<number | string, { freq: number; res: number; pin: string | null }>();
 
   private serialRx: number[] = [];
   private serialTxBuffer = '';
@@ -1460,6 +1461,43 @@ export class ArduinoCppEngine implements IMcuRuntime {
     const g = this.globalEnv;
     const resolvePin = (raw: any) => self.resolvePin(raw);
 
+    // Helper to mirror Arduino pinMode/digitalWrite into AVR port registers (supports hybrid pinMode + PORTB sketches)
+    const mirrorPinToAvrRegs = (pinName: string, mode?: string, val?: number) => {
+      const isTiny = /attiny85/i.test(self.specs.familyLabel);
+      const portB = isTiny ? ['PB0', 'PB1', 'PB2', 'PB3', 'PB4', 'PB5'] : ['D8', 'D9', 'D10', 'D11', 'D12', 'D13'];
+      const portD = ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'];
+      const portC = ['A0', 'A1', 'A2', 'A3', 'A4', 'A5'];
+      const updateReg = (list: string[], ddrKey: string, portKey: string) => {
+        const idx = list.indexOf(pinName);
+        if (idx < 0) return;
+        const bit = 1 << idx;
+        if (mode !== undefined) {
+          const ddr = Number(g[ddrKey] ?? 0);
+          const nextDdr = mode === 'OUTPUT' ? (ddr | bit) : (ddr & ~bit);
+          g[ddrKey] = nextDdr;
+          (self.avrShadow as Record<string, number>)[ddrKey] = nextDdr;
+          if (mode === 'INPUT_PULLUP') {
+            const nextP = Number(g[portKey] ?? 0) | bit;
+            g[portKey] = nextP;
+            (self.avrShadow as Record<string, number>)[portKey] = nextP;
+          } else if (mode === 'INPUT') {
+            const nextP = Number(g[portKey] ?? 0) & ~bit;
+            g[portKey] = nextP;
+            (self.avrShadow as Record<string, number>)[portKey] = nextP;
+          }
+        }
+        if (val !== undefined) {
+          const port = Number(g[portKey] ?? 0);
+          const nextP = val ? (port | bit) : (port & ~bit);
+          g[portKey] = nextP;
+          (self.avrShadow as Record<string, number>)[portKey] = nextP;
+        }
+      };
+      updateReg(portB, 'DDRB', 'PORTB');
+      updateReg(portD, 'DDRD', 'PORTD');
+      updateReg(portC, 'DDRC', 'PORTC');
+    };
+
     // global functions
     g['pinMode'] = (pin: any, mode: any) => {
       const p = resolvePin(pin);
@@ -1479,12 +1517,14 @@ export class ArduinoCppEngine implements IMcuRuntime {
         self.pwmDuty.delete(p);
       }
       self.pinModes.set(p, norm);
+      mirrorPinToAvrRegs(p, norm, undefined);
     };
     g['digitalWrite'] = (pin: any, val: any) => {
       const p = resolvePin(pin);
       self.pwmDuty.delete(p);
       self.pinValues.set(p, val ? 1 : 0);
       self.lastOutputPin = p;
+      mirrorPinToAvrRegs(p, undefined, val ? 1 : 0);
     };
     g['digitalRead'] = (pin: any) => {
       const p = resolvePin(pin);
@@ -1494,12 +1534,22 @@ export class ArduinoCppEngine implements IMcuRuntime {
       if (mode === 'INPUT_PULLUP' || mode === '2') return 1;
       return self.pinValues.get(p) ?? 0;
     };
+    g['analogReadResolution'] = (bits: any) => {
+      const b = Math.trunc(Number(bits));
+      if (b >= 1 && b <= 16) self.specs = { ...self.specs, adcBits: b };
+    };
     g['analogRead'] = (pin: any) => {
       const p = resolvePin(pin);
       const ext = self.externalVoltages.get(p);
       const v = (ext !== undefined) ? ext : 0;
       const max = (1 << self.specs.adcBits) - 1;
       return Math.max(0, Math.min(max, Math.round((v / self.specs.adcVref) * max)));
+    };
+    g['analogReadMilliVolts'] = (pin: any) => {
+      const p = resolvePin(pin);
+      const ext = self.externalVoltages.get(p);
+      const v = (ext !== undefined) ? ext : 0;
+      return Math.max(0, Math.min(Math.round(self.specs.adcVref * 1000), Math.round(v * 1000)));
     };
     g['analogWriteResolution'] = (bits: any) => {
       const b = Math.trunc(Number(bits));
@@ -1594,24 +1644,42 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['LSBFIRST'] = 0; g['MSBFIRST'] = 1;
     g['PI'] = Math.PI;
     g['LED_BUILTIN'] = self.specs?.pinAliases?.['LED_BUILTIN'] ?? 13;
-    for (let i = 0; i <= 15; i++) g[`A${i}`] = `A${i}`;
-    for (let i = 0; i <= 15; i++) g[`D${i}`] = `D${i}`;
+    for (let i = 0; i <= 17; i++) g[`A${i}`] = `A${i}`;
+    for (let i = 0; i <= 53; i++) g[`D${i}`] = `D${i}`;
+    for (let i = 0; i <= 48; i++) g[`GPIO${i}`] = `GPIO${i}`;
+    for (let i = 0; i <= 28; i++) g[`GP${i}`] = `GP${i}`;
+    for (let i = 0; i <= 3; i++) g[`P${i}`] = `P${i}`;
+    g['RA'] = 'RA'; g['RB'] = 'RB'; g['RC'] = 'RC'; g['RD'] = 'RD';
     g['SDA'] = 'SDA'; g['SCL'] = 'SCL';
     g['MOSI'] = 'MOSI'; g['MISO'] = 'MISO'; g['SCK'] = 'SCK'; g['SS'] = 'SS';
+    // Direct AVR port registers (DDRB/PORTB/PINB, DDRD/PORTD/PIND, DDRC/PORTC/PINC) for real GitHub sketches
+    this.avrShadow = { DDRB: 0, PORTB: 0, DDRD: 0, PORTD: 0, DDRC: 0, PORTC: 0 };
+    g['DDRB'] = 0; g['PORTB'] = 0; g['PINB'] = 0;
+    g['DDRD'] = 0; g['PORTD'] = 0; g['PIND'] = 0;
+    g['DDRC'] = 0; g['PORTC'] = 0; g['PINC'] = 0;
 
-    // LEDC
+    // LEDC (ESP32 Core v2.x + Core v3.x ledcAttach)
     g['ledcSetup'] = (ch: any, freq: any, res: any) => { self.ledcChannels.set(ch, { freq, res, pin: null }); };
     g['ledcAttachPin'] = (pin: any, ch: any) => {
       const c = self.ledcChannels.get(ch); if (c) c.pin = resolvePin(pin);
     };
-    g['ledcWrite'] = (ch: any, duty: any) => {
-      const c = self.ledcChannels.get(ch); if (!c || !c.pin) return;
+    g['ledcAttach'] = (pin: any, freq: any, res: any) => {
+      const rp = resolvePin(pin);
+      self.ledcChannels.set(rp, { freq: Number(freq) || 5000, res: Number(res) || 8, pin: rp });
+      return true;
+    };
+    g['ledcWrite'] = (chOrPin: any, duty: any) => {
+      const c = self.ledcChannels.get(chOrPin) ?? self.ledcChannels.get(resolvePin(chOrPin));
+      if (!c || !c.pin) return;
       const max = (1 << c.res) - 1;
       self.pwmDuty.set(c.pin, Math.min(1, Math.max(0, duty / max)));
       self.pwmFreq.set(c.pin, c.freq);
       self.pinModes.set(c.pin, 'PWM');
     };
-    g['ledcDetachPin'] = (pin: any) => {};
+    g['ledcDetachPin'] = (pin: any) => {
+      const rp = resolvePin(pin);
+      self.pwmDuty.delete(rp);
+    };
 
     // FreeRTOS
     g['xTaskCreate'] = (fn: any, name: any, stack: any, param: any, prio: any, handle: any) => {
@@ -1632,17 +1700,88 @@ export class ArduinoCppEngine implements IMcuRuntime {
     };
     g['portTICK_PERIOD_MS'] = 1;
 
-    // EEPROM
+    // EEPROM (with real get/put persistence)
+    const eepromObjStore = new Map<number, any>();
     const eeprom = {
       read: (addr: any) => self.eeprom[addr & 0xfff] ?? 0,
       write: (addr: any, val: any) => { self.eeprom[addr & 0xfff] = val & 0xff; },
       update: (addr: any, val: any) => { self.eeprom[addr & 0xfff] = val & 0xff; },
-      get: (addr: any, obj: any) => {},
-      put: (addr: any, val: any) => {},
-      commit: () => {},
-      begin: (size: any) => {},
+      get: (addr: any, outRef: any) => {
+        const a = Number(addr) & 0xfff;
+        const stored = eepromObjStore.has(a) ? eepromObjStore.get(a) : (self.eeprom[a] ?? 0);
+        if (outRef && typeof outRef === 'object' && typeof outRef.set === 'function') outRef.set(stored);
+        return stored;
+      },
+      put: (addr: any, val: any) => {
+        const a = Number(addr) & 0xfff;
+        eepromObjStore.set(a, val);
+        if (typeof val === 'number') self.eeprom[a] = Math.trunc(val) & 0xff;
+      },
+      commit: () => true,
+      begin: (_size: any) => true,
+      length: () => self.eeprom.length,
     };
     g['EEPROM'] = eeprom;
+
+    // ESP32 Preferences (NVS key-value store)
+    const nvsStore = new Map<string, Map<string, any>>();
+    function Preferences(this: any) { this._ns = 'default'; }
+    Preferences.prototype.begin = function(ns?: any) {
+      this._ns = String(ns ?? 'default');
+      if (!nvsStore.has(this._ns)) nvsStore.set(this._ns, new Map());
+      return true;
+    };
+    Preferences.prototype.end = function() {};
+    Preferences.prototype.clear = function() { nvsStore.get(this._ns)?.clear(); return true; };
+    Preferences.prototype.remove = function(k: any) { return nvsStore.get(this._ns)?.delete(String(k)) ?? false; };
+    Preferences.prototype.putInt = function(k: any, v: any) { nvsStore.get(this._ns)?.set(String(k), Math.trunc(Number(v) || 0)); return 4; };
+    Preferences.prototype.getInt = function(k: any, def = 0) { const m = nvsStore.get(this._ns); return m?.has(String(k)) ? m.get(String(k)) : def; };
+    Preferences.prototype.putFloat = function(k: any, v: any) { nvsStore.get(this._ns)?.set(String(k), Number(v) || 0); return 4; };
+    Preferences.prototype.getFloat = function(k: any, def = 0) { const m = nvsStore.get(this._ns); return m?.has(String(k)) ? m.get(String(k)) : def; };
+    Preferences.prototype.putBool = function(k: any, v: any) { nvsStore.get(this._ns)?.set(String(k), Boolean(v)); return 1; };
+    Preferences.prototype.getBool = function(k: any, def = false) { const m = nvsStore.get(this._ns); return m?.has(String(k)) ? m.get(String(k)) : def; };
+    Preferences.prototype.putString = function(k: any, v: any) { const s = String(v ?? ''); nvsStore.get(this._ns)?.set(String(k), s); return s.length; };
+    Preferences.prototype.getString = function(k: any, def = '') { const m = nvsStore.get(this._ns); return m?.has(String(k)) ? m.get(String(k)) : String(def); };
+    g['Preferences'] = Preferences;
+
+    // ESP helper object (ESP32 / ESP8266 GitHub sketches)
+    g['ESP'] = {
+      getFreeHeap: () => self.specs.sramBytes ? Math.round(self.specs.sramBytes * 0.65) : 200000,
+      getChipModel: () => self.specs.familyLabel || 'ESP32',
+      getCpuFreqMHz: () => Math.round((self.specs.clockHz || 240_000_000) / 1e6),
+      getFlashChipSize: () => self.specs.flashBytes || 4_194_304,
+      restart: () => { self.setupDone = false; self.gen = null; },
+    };
+
+    // ESP8266 / Pico analogWrite frequency & range helpers
+    g['analogWriteFreq'] = (hz: any) => {
+      const f = Math.max(10, Number(hz) || 1000);
+      for (const p of self.pwmFreq.keys()) self.pwmFreq.set(p, f);
+    };
+    g['analogWriteRange'] = (range: any) => {
+      const r = Math.max(2, Number(range) || 255);
+      self.analogWriteBits = Math.max(1, Math.min(16, Math.round(Math.log2(r + 1))));
+    };
+
+    // Leonardo USB HID (Keyboard / Mouse)
+    g['Keyboard'] = {
+      begin: () => {},
+      end: () => {},
+      print: (v: any) => { self.serialTxBuffer += `[HID:KEY] ${String(v ?? '')}`; },
+      println: (v?: any) => { self.serialTxBuffer += `[HID:KEY] ${String(v ?? '')}\n`; },
+      write: (k: any) => { self.serialTxBuffer += `[HID:KEY] 0x${(Number(k) & 0xff).toString(16)}\n`; return 1; },
+      press: (_k: any) => 1,
+      release: (_k: any) => 1,
+      releaseAll: () => {},
+    };
+    g['Mouse'] = {
+      begin: () => {},
+      end: () => {},
+      move: (_x: any, _y: any, _w?: any) => {},
+      click: (_b?: any) => {},
+      press: (_b?: any) => {},
+      release: (_b?: any) => {},
+    };
 
     // Wire
     const wire = self.wireState;
@@ -1830,6 +1969,71 @@ export class ArduinoCppEngine implements IMcuRuntime {
     g['Serial'] = makeSerial(true, 0);
     g['Serial1'] = makeSerial(false, 1);
     g['Serial2'] = makeSerial(false, 2);
+    g['Serial3'] = makeSerial(false, 3);
+
+    // SoftwareSerial(rxPin, txPin) — real wire-matched pin-level UART for GitHub sketches & MCU-to-MCU links
+    function SoftwareSerial(this: any, rxPin: any, txPin: any) {
+      this._rxPin = resolvePin(rxPin);
+      this._txPin = resolvePin(txPin);
+      this._rxBuf = [] as number[];
+      this._lineBuf = '';
+      this._started = false;
+    }
+    SoftwareSerial.prototype.begin = function(_baud?: any) {
+      this._started = true;
+      self.pinModes.set(this._rxPin, 'INPUT');
+      self.pinModes.set(this._txPin, 'OUTPUT');
+      const rxBuf = this._rxBuf;
+      self.hooks?.registerSoftUartRx?.(this._rxPin, (text: string) => {
+        for (let i = 0; i < text.length; i += 1) rxBuf.push(text.charCodeAt(i) & 0xff);
+      });
+    };
+    SoftwareSerial.prototype.listen = function() { return true; };
+    SoftwareSerial.prototype.isListening = function() { return this._started; };
+    SoftwareSerial.prototype.available = function() { return this._rxBuf.length; };
+    SoftwareSerial.prototype.read = function() { return this._rxBuf.length ? this._rxBuf.shift()! : -1; };
+    SoftwareSerial.prototype.peek = function() { return this._rxBuf.length ? this._rxBuf[0]! : -1; };
+    SoftwareSerial.prototype.readStringUntil = function(term: any) {
+      const code = typeof term === 'string' ? term.charCodeAt(0) : Number(term);
+      let s = '';
+      while (this._rxBuf.length) {
+        const c = this._rxBuf.shift()!;
+        if (c === code) break;
+        s += String.fromCharCode(c);
+      }
+      return s;
+    };
+    SoftwareSerial.prototype.readString = function() {
+      let s = '';
+      while (this._rxBuf.length) s += String.fromCharCode(this._rxBuf.shift()!);
+      return s;
+    };
+    const fmtSoftVal = (v: any, fmt?: any): string => {
+      if (v === undefined || v === null) return '';
+      if (typeof v === 'number' && fmt !== undefined) {
+        if (fmt === 16) return Math.trunc(v).toString(16).toUpperCase();
+        if (fmt === 2) return Math.trunc(v).toString(2);
+        if (fmt === 8) return Math.trunc(v).toString(8);
+        if (typeof fmt === 'number' && fmt >= 0 && fmt <= 10 && !Number.isInteger(v)) return v.toFixed(fmt);
+      }
+      return String(v);
+    };
+    SoftwareSerial.prototype.print = function(v: any, fmt?: any) {
+      const s = fmtSoftVal(v, fmt);
+      if (s.length > 0) self.hooks?.onSoftUartTx?.(this._txPin, s);
+      return s.length;
+    };
+    SoftwareSerial.prototype.println = function(v?: any, fmt?: any) {
+      const s = v === undefined ? '\n' : `${fmtSoftVal(v, fmt)}\n`;
+      self.hooks?.onSoftUartTx?.(this._txPin, s);
+      return s.length;
+    };
+    SoftwareSerial.prototype.write = function(v: any) {
+      const s = typeof v === 'number' ? String.fromCharCode(v & 0xff) : String(v ?? '');
+      self.hooks?.onSoftUartTx?.(this._txPin, s);
+      return s.length;
+    };
+    g['SoftwareSerial'] = SoftwareSerial;
 
     // Servo
     function Servo(this: any) { this._pin = null; this._angle = 0; }
@@ -2196,6 +2400,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
     WebServer.prototype.uri = function() { return this._uri; };
     WebServer.prototype.arg = function() { return ''; };
     g['WebServer'] = WebServer;
+    g['ESP8266WebServer'] = WebServer;
 
     // BluetoothSerial (ESP32 Classic SPP — supports both Slave & Master connect/setPin/connected)
     function BluetoothSerial(this: any) {
@@ -2870,6 +3075,75 @@ export class ArduinoCppEngine implements IMcuRuntime {
     }
     this.externalVoltages = norm;
 
+    // Sync live external voltages into AVR input registers (PINB/PIND/PINC) before stepping code
+    const syncAvrInputs = () => {
+      const env = this.globalEnv;
+      if (!env) return;
+      const thresh = this.specs.ioVoltage * 0.45;
+      const isTiny = /attiny85/i.test(this.specs.familyLabel);
+      const readBit = (pinName: string): number => {
+        const p = this.resolvePin(pinName);
+        const v = norm.get(p);
+        if (v !== undefined) return v > thresh ? 1 : 0;
+        return this.pinValues.get(p) ? 1 : 0;
+      };
+      let pinb = 0;
+      for (let b = 0; b < 6; b++) {
+        if (readBit(isTiny ? `PB${b}` : `D${8 + b}`)) pinb |= 1 << b;
+      }
+      let pind = 0;
+      for (let b = 0; b < 8; b++) {
+        if (readBit(`D${b}`)) pind |= 1 << b;
+      }
+      let pinc = 0;
+      for (let b = 0; b < 6; b++) {
+        if (readBit(`A${b}`)) pinc |= 1 << b;
+      }
+      env['PINB'] = pinb;
+      env['PIND'] = pind;
+      env['PINC'] = pinc;
+    };
+    syncAvrInputs();
+
+    const syncAvrOutputs = () => {
+      if (!this.globalEnv) return;
+      const isTiny = /attiny85/i.test(this.specs.familyLabel);
+      const applyPort = (
+        ddrNow: number,
+        ddrPrev: number,
+        portNow: number,
+        portPrev: number,
+        pins: string[],
+      ) => {
+        if (ddrNow === ddrPrev && portNow === portPrev) return;
+        for (let b = 0; b < pins.length; b++) {
+          const bit = 1 << b;
+          const p = this.resolvePin(pins[b]!);
+          if ((ddrNow & bit) !== (ddrPrev & bit) || (portNow & bit) !== (portPrev & bit)) {
+            this.pwmDuty.delete(p);
+            if (ddrNow & bit) {
+              this.pinModes.set(p, 'OUTPUT');
+              this.pinValues.set(p, (portNow & bit) ? 1 : 0);
+            } else {
+              this.pinModes.set(p, (portNow & bit) ? 'INPUT_PULLUP' : 'INPUT');
+            }
+          }
+        }
+      };
+      const curDdrB = Number(this.globalEnv['DDRB'] ?? 0);
+      const curPortB = Number(this.globalEnv['PORTB'] ?? 0);
+      const curDdrD = Number(this.globalEnv['DDRD'] ?? 0);
+      const curPortD = Number(this.globalEnv['PORTD'] ?? 0);
+      const curDdrC = Number(this.globalEnv['DDRC'] ?? 0);
+      const curPortC = Number(this.globalEnv['PORTC'] ?? 0);
+      applyPort(curDdrB, this.avrShadow.DDRB, curPortB, this.avrShadow.PORTB, isTiny ? ['PB0', 'PB1', 'PB2', 'PB3', 'PB4', 'PB5'] : ['D8', 'D9', 'D10', 'D11', 'D12', 'D13']);
+      applyPort(curDdrD, this.avrShadow.DDRD, curPortD, this.avrShadow.PORTD, ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7']);
+      applyPort(curDdrC, this.avrShadow.DDRC, curPortC, this.avrShadow.PORTC, ['A0', 'A1', 'A2', 'A3', 'A4', 'A5']);
+      this.avrShadow.DDRB = curDdrB; this.avrShadow.PORTB = curPortB;
+      this.avrShadow.DDRD = curDdrD; this.avrShadow.PORTD = curPortD;
+      this.avrShadow.DDRC = curDdrC; this.avrShadow.PORTC = curPortC;
+    };
+
     // interrupt edge detection
     for (const it of this.interrupts) {
       const v = norm.get(it.pin);
@@ -2910,7 +3184,8 @@ export class ArduinoCppEngine implements IMcuRuntime {
           /* ignore ISR runtime error */
         }
       }
-      this.flushSerial();
+      syncAvrOutputs();
+    this.flushSerial();
     }
 
     if (this.suspended) {
@@ -2949,6 +3224,7 @@ export class ArduinoCppEngine implements IMcuRuntime {
       }
     }
 
+    syncAvrOutputs();
     this.flushSerial();
     // telemetry ips
     const telDt = this.simTimeNs - this.lastTelemetryNs;

@@ -31,10 +31,16 @@ export interface WokwiDiagramJson {
 export interface ProjectGuide {
   summaryTr: string;
   summaryEn: string;
+  theoryTr?: string;
+  theoryEn?: string;
+  codeWalkthroughTr?: string[];
+  codeWalkthroughEn?: string[];
   howToTestTr: string[];
   howToTestEn: string[];
   expectedTr: string;
   expectedEn: string;
+  experimentsTr?: string[];
+  experimentsEn?: string[];
   serialCommands?: { cmd: string; labelTr: string; labelEn: string }[];
 }
 

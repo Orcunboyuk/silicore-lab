@@ -88,6 +88,8 @@ export interface McuBusHooks {
   btRead?(): number;
   bleNotify?(name: string, charUuid: string, value: string): void;
   onUartTx?(text: string, port?: number): void;
+  onSoftUartTx?(txPin: string, text: string): void;
+  registerSoftUartRx?(rxPin: string, onRx: (text: string) => void): void;
 }
 
 export interface McuPinOutput {

@@ -732,9 +732,24 @@ class Ina219Model extends BaseI2CDevice {
 
   private ensureData(): void {
     const attrs = this.attrs();
-    const busV = numericAttr(attrs, 'busVoltage', 5);
-    const currentMa = this.getCurrentMa();
     const shuntOhm = numericAttr(attrs, 'shuntOhm', 0.1);
+    const vinPNet = this.env.netlist.netOf(this.part.id, 'VIN+');
+    const vinMNet = this.env.netlist.netOf(this.part.id, 'VIN-');
+    const shuntWired =
+      vinPNet !== undefined &&
+      vinMNet !== undefined &&
+      this.env.netlist.pinsOnNet(vinPNet).length > 1 &&
+      this.env.netlist.pinsOnNet(vinMNet).length > 1;
+
+    let busV = numericAttr(attrs, 'busVoltage', 5);
+    let currentMa = this.getCurrentMa();
+    if (shuntWired) {
+      const vPlus = this.env.netlist.voltageOf(this.part.id, 'VIN+');
+      const vMinus = this.env.netlist.voltageOf(this.part.id, 'VIN-');
+      const vGnd = this.env.netlist.voltageOf(this.part.id, 'GND');
+      busV = Math.max(0, vMinus - vGnd);
+      currentMa = ((vPlus - vMinus) / Math.max(0.01, shuntOhm)) * 1000;
+    }
 
     // TI INA219 datasheet: Bus Voltage Register (0x02) holds 13-bit voltage in bits [15:3] (4mV LSB) + CNVR bit1
     const busCounts = clampInt(Math.round(busV / 0.004), 0, 0x1fff);
@@ -855,7 +870,12 @@ class Ads1115Model extends RegDevice {
     const gain = (config >> 9) & 0x07;
     const fsr = [6.144, 4.096, 2.048, 1.024, 0.512, 0.256, 0.256, 0.256][gain];
     const channel = mux <= 3 ? mux : mux - 4;
-    const voltage = numericAttr(attrs, `a${channel}`, [1.0, 0.5, 2.0, 3.0][channel] ?? 0);
+    const chPin = `A${channel}`;
+    const chNet = this.env.netlist.netOf(this.part.id, chPin);
+    const chWired = chNet !== undefined && this.env.netlist.pinsOnNet(chNet).length > 1;
+    const voltage = chWired
+      ? this.env.netlist.voltageOf(this.part.id, chPin) - this.env.netlist.voltageOf(this.part.id, 'GND')
+      : numericAttr(attrs, `a${channel}`, [1.0, 0.5, 2.0, 3.0][channel] ?? 0);
     const raw = clampInt((voltage / fsr) * 32767, -32768, 32767);
     u16be(this.regs, 0x00, raw & 0xffff);
   }
@@ -1253,7 +1273,7 @@ export function classifyI2cDevice(type: string): I2CDeviceKind | null {
   const t = type.toLowerCase();
   if (t.includes('ssd1306') || t.includes('oled')) return 'oled-ssd1306';
   if (t.includes('lcd')) return 'lcd-hd44780';
-  if (t.includes('bme280')) return 'bme280';
+  if (t.includes('bme280') || t.includes('bmp280')) return 'bme280';
   if (t.includes('mpu6050') || t.includes('mpu-6050')) return 'mpu6050';
   if (t.includes('ds3231')) return 'ds3231';
   if (t.includes('vl53l0x') || t.includes('vl53')) return 'vl53l0x';
@@ -1437,8 +1457,10 @@ export class I2CBusRouter {
     if (this.mcuPartId) {
       if (this.explicitSdaPin !== undefined) {
         this.sdaPin = this.explicitSdaPin;
-        const n = netlist.netOf(this.mcuPartId, this.explicitSdaPin);
-        if (n) mcuSdaNets.add(n);
+        for (const p of [this.explicitSdaPin, 'SDA', 'A4', 'D20']) {
+          const n = netlist.netOf(this.mcuPartId, p);
+          if (n) mcuSdaNets.add(n);
+        }
       } else {
         this.sdaPin = resolvePin(netlist, this.mcuPartId, [...PIN_CANDIDATES.sda]);
         for (const cand of PIN_CANDIDATES.sda) {
@@ -1448,8 +1470,10 @@ export class I2CBusRouter {
       }
       if (this.explicitSclPin !== undefined) {
         this.sclPin = this.explicitSclPin;
-        const n = netlist.netOf(this.mcuPartId, this.explicitSclPin);
-        if (n) mcuSclNets.add(n);
+        for (const p of [this.explicitSclPin, 'SCL', 'A5', 'D21']) {
+          const n = netlist.netOf(this.mcuPartId, p);
+          if (n) mcuSclNets.add(n);
+        }
       } else {
         this.sclPin = resolvePin(netlist, this.mcuPartId, [...PIN_CANDIDATES.scl]);
         for (const cand of PIN_CANDIDATES.scl) {
@@ -1483,8 +1507,6 @@ export class I2CBusRouter {
           mcuSclNets.has(pSclNet);
       }
 
-      const powered = isPowered(this.env, part.id);
-
       const explicit = parseAddress(part.attrs.address, -1);
       const candidates =
         explicit >= 0 ? [explicit, ...defaultAddresses(kind)] : defaultAddresses(kind);
@@ -1501,7 +1523,7 @@ export class I2CBusRouter {
       }
 
       const model = createModel(kind, part, address, this.env);
-      model.reachable = connected && powered;
+      model.reachable = connected;
       this.models.push(model);
       this.byAddress.set(address, model);
     }
@@ -1527,7 +1549,8 @@ export class I2CBusRouter {
 
   private resolve(address: number): I2CSlaveModel | null {
     const model = this.byAddress.get(address & 0x7f);
-    return model && model.reachable ? model : null;
+    if (!model || !model.reachable) return null;
+    return isPowered(this.env, model.partId) ? model : null;
   }
 
   beginTransmission(address: number): void {

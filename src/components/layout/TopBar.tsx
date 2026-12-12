@@ -40,6 +40,10 @@ export interface TopBarProps {
   onNewEmptyWorkbench?: () => void;
   onOpenGrader: () => void;
   onOpenDatasheets?: () => void;
+  onOpenUserGuide?: () => void;
+  onOpenKvkk?: () => void;
+  onOpenAuth?: () => void;
+  authUser?: { full_name: string; email: string; role: string } | null;
   onExportJson: () => void;
   onExportSvg: () => void;
   onImportJsonClick: () => void;
@@ -145,7 +149,7 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           data-testid="btn-autograder"
           onClick={props.onOpenGrader}
         >
-          Grader
+          {lang === 'tr' ? 'Ödev' : 'Grader'}
         </button>
 
         <div className="wb-popover-wrap wb-hide-sm">
@@ -403,6 +407,37 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
           Del
         </button>
 
+        <button
+          type="button"
+          className={`wb-btn wb-hide-md ${!muted ? 'wb-btn-active' : ''}`}
+          data-testid="btn-audio-toggle"
+          title={muted ? (lang === 'tr' ? 'Sesi Aç (Piezo/Hoparlör)' : 'Unmute Audio') : (lang === 'tr' ? 'Sesi Kapat' : 'Mute Audio')}
+          onClick={props.onToggleMute}
+          style={{ padding: '0 6px' }}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2,6 H5 L9,2.5 V13.5 L5,10 H2 Z" fill="currentColor" />
+            {muted ? (
+              <path d="M11.5,5.5 L15,10.5 M15,5.5 L11.5,10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            ) : (
+              <path d="M11.5,5.2 C12.8,6.5 12.8,9.5 11.5,10.8 M13.4,3.5 C15.4,5.8 15.4,10.2 13.4,12.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            )}
+          </svg>
+        </button>
+
+        {props.onOpenUserGuide && (
+          <button
+            type="button"
+            className="wb-btn wb-hide-md"
+            data-testid="btn-user-guide"
+            title={lang === 'tr' ? 'Kullanım Rehberi ve Tanıtım' : 'User Guide & Walkthrough'}
+            onClick={props.onOpenUserGuide}
+            style={{ padding: '0 7px' }}
+          >
+            {lang === 'tr' ? '? Rehber' : '? Guide'}
+          </button>
+        )}
+
         <div className="wb-popover-wrap">
           <button
             type="button"
@@ -443,8 +478,50 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
                   props.onOpenGrader();
                 }}
               >
-                <span>Grader</span>
+                <span>{lang === 'tr' ? 'Ödev / Grader' : 'Grader'}</span>
               </button>
+              {props.onOpenAuth && (
+                <button
+                  type="button"
+                  className="wb-popover-item wb-show-sm"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    props.onOpenAuth?.();
+                  }}
+                >
+                  <span>
+                    {props.authUser
+                      ? props.authUser.full_name
+                      : lang === 'tr'
+                        ? 'Giriş Yap / Ücretsiz Üye Ol'
+                        : 'Sign In / Free Account'}
+                  </span>
+                </button>
+              )}
+              {props.onOpenUserGuide && (
+                <button
+                  type="button"
+                  className="wb-popover-item wb-show-md"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    props.onOpenUserGuide?.();
+                  }}
+                >
+                  <span>{lang === 'tr' ? 'Kullanım Rehberi' : 'User Guide'}</span>
+                </button>
+              )}
+              {props.onOpenKvkk && (
+                <button
+                  type="button"
+                  className="wb-popover-item wb-show-sm"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    props.onOpenKvkk?.();
+                  }}
+                >
+                  <span>{lang === 'tr' ? 'KVKK & Çerezler' : 'Privacy & Cookies'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="wb-popover-item wb-show-sm"
@@ -511,6 +588,30 @@ export const TopBar: React.FC<TopBarProps> = (props) => {
             </div>
           )}
         </div>
+
+        {props.onOpenAuth && (
+          <button
+            type="button"
+            className={`wb-btn wb-hide-sm ${props.authUser ? 'wb-btn-active' : ''}`}
+            data-testid="btn-auth-account"
+            title={props.authUser ? `${props.authUser.full_name} (${props.authUser.email})` : (lang === 'tr' ? 'Ücretsiz Üye Ol / Giriş Yap' : 'Sign Up / Log In')}
+            onClick={props.onOpenAuth}
+            style={{
+              maxWidth: 112,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              borderColor: props.authUser ? 'var(--accent-signal)' : 'var(--accent-copper)',
+              color: props.authUser ? 'var(--accent-signal)' : 'var(--accent-copper)',
+            }}
+          >
+            {props.authUser
+              ? props.authUser.full_name.split(' ')[0]
+              : lang === 'tr'
+                ? 'Giriş / Üye'
+                : 'Sign In'}
+          </button>
+        )}
 
         <button
           type="button"

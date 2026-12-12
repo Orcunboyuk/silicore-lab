@@ -668,6 +668,7 @@ export class SensorBank {
   private readonly encoders = new Map<string, number>();
   private readonly keypads = new Map<string, Keypad4x4>();
   private readonly irReceivers = new Map<string, IrReceiver>();
+  private readonly lastRemoteKey = new Map<string, string>();
   private readonly pirHold = new Map<string, number>();
   private elapsedSec = 0;
 
@@ -680,6 +681,7 @@ export class SensorBank {
     this.encoders.clear();
     this.keypads.clear();
     this.irReceivers.clear();
+    this.lastRemoteKey.clear();
     this.pirHold.clear();
     for (const part of this.env.components) {
       const kind = classifySensor(part.type);
@@ -695,9 +697,15 @@ export class SensorBank {
 
   update(nowNs: number, dtSec: number): void {
     this.elapsedSec += Math.max(0, dtSec);
+    // Process ir-remote transmitters before ir-receiver parts so receivers see frames on the same tick
     for (const part of this.env.components) {
       const kind = classifySensor(part.type);
-      if (kind === null) continue;
+      if (kind !== 'ir-remote') continue;
+      this.readings.set(part.id, this.computeReading(part, kind, nowNs));
+    }
+    for (const part of this.env.components) {
+      const kind = classifySensor(part.type);
+      if (kind === null || kind === 'ir-remote') continue;
       const reading = this.computeReading(part, kind, nowNs);
       this.readings.set(part.id, reading);
     }
@@ -778,15 +786,25 @@ export class SensorBank {
         };
       }
       case 'acs712': {
-        const current =
-          attrs.currentA !== undefined
+        const ipPNet = this.env.netlist.netOf(part.id, 'IP+');
+        const ipMNet = this.env.netlist.netOf(part.id, 'IP-');
+        const senseWired =
+          ipPNet !== undefined &&
+          ipMNet !== undefined &&
+          this.env.netlist.pinsOnNet(ipPNet).length > 1 &&
+          this.env.netlist.pinsOnNet(ipMNet).length > 1;
+        const current = senseWired
+          ? (this.env.netlist.voltageOf(part.id, 'IP+') - this.env.netlist.voltageOf(part.id, 'IP-')) / 0.01
+          : attrs.currentA !== undefined
             ? numericAttr(attrs, 'currentA', 0)
             : numericAttr(attrs, 'currentAmps', 0);
         const variant = stringAttr(attrs, 'variant', '20A');
+        const vSupply = this.env.netlist.voltageOf(part.id, 'VCC') - this.env.netlist.voltageOf(part.id, 'GND');
+        const acsVcc = vSupply > 2.5 ? vSupply : this.env.ioVoltage;
         return {
           ...base,
           currentAmps: current,
-          analogVoltage: acs712Voltage(current, variant, this.env.ioVoltage),
+          analogVoltage: acs712Voltage(current, variant, acsVcc),
           visual: { partId: part.id, textOverlay: `${current.toFixed(2)} A` },
         };
       }
@@ -827,8 +845,30 @@ export class SensorBank {
           visual: { partId: part.id, textOverlay: key ?? '—' },
         };
       }
-      case 'ir-receiver':
       case 'ir-remote': {
+        const rawCode = String(attrs.code ?? '').trim();
+        const prev = this.lastRemoteKey.get(part.id) ?? '';
+        let frame = 0;
+        if (rawCode && (rawCode !== prev || Boolean(attrs.send))) {
+          this.lastRemoteKey.set(part.id, rawCode);
+          const parsed = rawCode.toLowerCase().startsWith('0x')
+            ? parseInt(rawCode, 16)
+            : (NEC_REMOTE_CODES[rawCode.toLowerCase()] ?? parseInt(rawCode, 16)) || 0;
+          frame = parsed > 0xff ? (parsed >>> 0) : necFrame(0x00, parsed & 0xff);
+          for (const rx of this.irReceivers.values()) {
+            rx.push(frame, nowNs);
+          }
+        }
+        return {
+          ...base,
+          irFrame: frame,
+          visual: {
+            partId: part.id,
+            textOverlay: rawCode ? `IR TX ${rawCode}` : 'IR Remote',
+          },
+        };
+      }
+      case 'ir-receiver': {
         const receiver = this.irReceivers.get(part.id);
         const frame = receiver?.lastFrame ?? 0;
         const decoded = necDecode(frame);

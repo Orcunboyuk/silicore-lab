@@ -287,6 +287,7 @@ export class UartBusRouter {
   private readonly modules: UartModuleModel[] = [];
   private readonly mcuPartIds: string[];
   private readonly rxBuffers = new Map<string, string>();
+  private readonly softRxHandlers = new Map<string, Array<{ rxPin: string; onRx: (text: string) => void }>>();
   private readonly runtimes = new Map<string, { pushSerialRx(text: string): void; getTelemetry?: () => { uartBaud?: number } }>();
   private lastGpsEmitNs = new Map<string, number>();
   private onBluetoothModuleTx?: (hc05PartId: string, srcMcuId: string, text: string) => boolean;
@@ -344,6 +345,15 @@ export class UartBusRouter {
         this.rxBuffers.set(mcuId, buf + text);
         delivered = true;
       }
+      const soft = this.softRxHandlers.get(mcuId);
+      if (soft) {
+        for (const h of soft) {
+          if (this.mcuRxNet(mcuId, h.rxPin) === modTxNet) {
+            h.onRx(text);
+            delivered = true;
+          }
+        }
+      }
     }
     return delivered;
   }
@@ -382,7 +392,39 @@ export class UartBusRouter {
     return this.env.netlist.netOf(mcuPartId, rxPin);
   }
 
-  /** Resolve ALL UART RX nets for an MCU (prioritizing catalog defaultUart so I2C pins like Teensy D19 never shadow D0). */
+  registerSoftUartRx(mcuPartId: string, rxPin: string, onRx: (text: string) => void): void {
+    const list = this.softRxHandlers.get(mcuPartId) ?? [];
+    const filtered = list.filter((h) => h.rxPin !== rxPin);
+    filtered.push({ rxPin, onRx });
+    this.softRxHandlers.set(mcuPartId, filtered);
+  }
+
+  /** True when two MCUs share at least one GND net (required for real single-ended UART). */
+  private shareCommonGround(mcuA: string, mcuB: string): boolean {
+    const gndNetsOf = (id: string): Set<string> => {
+      const s = new Set<string>();
+      const part = this.env.components.find((p) => p.id === id);
+      const def = part ? CATALOG_MAP[part.type] : undefined;
+      if (def) {
+        for (const p of def.pins) {
+          if (p.type === 'gnd' || /gnd|vss/i.test(p.id)) {
+            const net = this.env.netlist.netOf(id, p.id);
+            if (net) s.add(net);
+          }
+        }
+      }
+      return s;
+    };
+    const ga = gndNetsOf(mcuA);
+    const gb = gndNetsOf(mcuB);
+    if (ga.size === 0 || gb.size === 0) return true;
+    for (const n of ga) {
+      if (gb.has(n)) return true;
+    }
+    return false;
+  }
+
+  /** Resolve ALL UART RX nets for an MCU (strictly RX pins only, never TX pins). */
   private rxNetsOf(mcuPartId: string): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
@@ -399,7 +441,9 @@ export class UartBusRouter {
     if (def?.mcu?.defaultUart?.rx) addPin(def.mcu.defaultUart.rx);
     if (def) {
       for (const p of def.pins) {
-        if (p.uartBus !== undefined || p.type === 'uart_rx') addPin(p.id);
+        if (p.type === 'uart_rx' || (p.uartBus !== undefined && /\brx/i.test(`${p.id} ${p.name}`))) {
+          addPin(p.id);
+        }
       }
     }
     const fallback = resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.rx]);
@@ -407,7 +451,7 @@ export class UartBusRouter {
     return out;
   }
 
-  /** Resolve ALL UART TX nets for an MCU (prioritizing catalog defaultUart so I2C pins like Teensy D18 never shadow D1). */
+  /** Resolve ALL UART TX nets for an MCU (strictly TX pins only, never RX pins). */
   private txNetsOf(mcuPartId: string): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
@@ -424,7 +468,9 @@ export class UartBusRouter {
     if (def?.mcu?.defaultUart?.tx) addPin(def.mcu.defaultUart.tx);
     if (def) {
       for (const p of def.pins) {
-        if (p.uartBus !== undefined || p.type === 'uart_tx') addPin(p.id);
+        if (p.type === 'uart_tx' || (p.uartBus !== undefined && /\btx/i.test(`${p.id} ${p.name}`))) {
+          addPin(p.id);
+        }
       }
     }
     const fallback = resolvePin(this.env.netlist, mcuPartId, [...PIN_CANDIDATES.tx]);
@@ -432,10 +478,21 @@ export class UartBusRouter {
     return out;
   }
 
+  /** Called when an MCU transmits via SoftwareSerial on a specific TX pin. */
+  sendFromMcuPin(mcuPartId: string, txPin: string, text: string): void {
+    const txNet = this.mcuTxNet(mcuPartId, txPin);
+    if (!txNet) return;
+    this.routeUartPayload(mcuPartId, [txNet], text);
+  }
+
   /** Called when an MCU transmits serial text. Routes to connected MCUs/modules. */
   sendFromMcu(mcuPartId: string, text: string): void {
-    const now = this.env.nowNs();
     const txNets = this.txNetsOf(mcuPartId);
+    this.routeUartPayload(mcuPartId, txNets, text);
+  }
+
+  private routeUartPayload(mcuPartId: string, txNets: string[], text: string): void {
+    const now = this.env.nowNs();
 
     // Log UART frame with actual MCU configured baud rate (10 bits/byte for 8N1)
     const baud = this.runtimes.get(mcuPartId)?.getTelemetry?.().uartBaud || 9600;
@@ -448,15 +505,25 @@ export class UartBusRouter {
       baud,
     });
 
-    // Route to other MCUs whose RX net matches any txNet
+    // Route to other MCUs whose hardware RX or SoftwareSerial RX net matches any txNet (requiring common GND!)
     for (const otherId of this.mcuPartIds) {
       if (otherId === mcuPartId) continue;
+      if (!this.shareCommonGround(mcuPartId, otherId)) continue;
       const otherRxNets = this.rxNetsOf(otherId);
       if (txNets.some((n) => otherRxNets.includes(n))) {
         const rt = this.runtimes.get(otherId);
         if (rt) rt.pushSerialRx(text);
         const buf = this.rxBuffers.get(otherId) ?? '';
         this.rxBuffers.set(otherId, buf + text);
+      }
+      const softHandlers = this.softRxHandlers.get(otherId);
+      if (softHandlers) {
+        for (const h of softHandlers) {
+          const softNet = this.mcuRxNet(otherId, h.rxPin);
+          if (softNet && txNets.includes(softNet)) {
+            h.onRx(text);
+          }
+        }
       }
     }
 
@@ -495,9 +562,22 @@ export class UartBusRouter {
 
       const response = mod.receive(text, ctx);
       if (response.length > 0) {
-        // route response back to mcuPartId RX
-        const rt = this.runtimes.get(mcuPartId);
-        if (rt) rt.pushSerialRx(response);
+        // route response back to mcuPartId hardware RX or wired SoftwareSerial RX
+        const modTxNet = modTxPin !== undefined ? this.env.netlist.netOf(mod.partId, modTxPin) : undefined;
+        let deliveredToSoft = false;
+        const soft = this.softRxHandlers.get(mcuPartId);
+        if (soft && modTxNet) {
+          for (const h of soft) {
+            if (this.mcuRxNet(mcuPartId, h.rxPin) === modTxNet) {
+              h.onRx(response);
+              deliveredToSoft = true;
+            }
+          }
+        }
+        if (!deliveredToSoft) {
+          const rt = this.runtimes.get(mcuPartId);
+          if (rt) rt.pushSerialRx(response);
+        }
         const buf = this.rxBuffers.get(mcuPartId) ?? '';
         this.rxBuffers.set(mcuPartId, buf + response);
         const rxDurNs = Math.max(1000, Math.round((response.length * 10 * 1e9) / Math.max(300, baud)));
@@ -534,6 +614,12 @@ export class UartBusRouter {
           if (rt) rt.pushSerialRx(sentence);
           const buf = this.rxBuffers.get(mcuId) ?? '';
           this.rxBuffers.set(mcuId, buf + sentence);
+        }
+        const soft = this.softRxHandlers.get(mcuId);
+        if (soft && modTxNet !== undefined) {
+          for (const h of soft) {
+            if (this.mcuRxNet(mcuId, h.rxPin) === modTxNet) h.onRx(sentence);
+          }
         }
       }
     }

@@ -1,5 +1,6 @@
 import type { PlacedComponent, WireConnection, ProjectFile } from '../types/simulator';
 import type { ProjectTemplate } from '../types/diagram';
+import { TEMPLATE_GUIDE_ENRICHMENT } from './guideEnrichment';
 
 const W = (id: string, fromPart: string, fromPin: string, toPart: string, toPin: string, color = '#ff4d4d'): WireConnection => ({
   id,
@@ -8,7 +9,7 @@ const W = (id: string, fromPart: string, fromPin: string, toPart: string, toPin:
   color,
 });
 
-export const PROJECT_TEMPLATES: ProjectTemplate[] = [
+const RAW_PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: 'uno-traffic-blink',
     titleTr: 'Trafik Işığı',
@@ -1965,6 +1966,293 @@ void loop() {
       ],
     },
   },
+  {
+    id: 'multi-mcu-uart-bridge',
+    titleTr: 'İki MCU UART Köprüsü (Uno ↔ Nano)',
+    titleEn: 'Dual-MCU UART Bridge (Uno ↔ Nano)',
+    categoryTr: 'Çoklu MCU',
+    categoryEn: 'Multi-MCU',
+    difficulty: 'intermediate',
+    descriptionTr: 'Arduino Uno ve Nano arasında ortak GND + çapraz SoftwareSerial (TX→RX) çift yönlü UART haberleşmesi.',
+    descriptionEn: 'Bidirectional SoftwareSerial UART communication between Arduino Uno and Nano with shared GND.',
+    mcuType: 'arduino-uno',
+    language: 'cpp',
+    parts: [
+      { id: 'uno', type: 'arduino-uno', x: 40, y: 40, rotation: 0, attrs: { powered: true, mcuRunning: true } },
+      { id: 'nano', type: 'arduino-nano', x: 740, y: 40, rotation: 0, attrs: { powered: true, mcuRunning: true } },
+      { id: 'r1', type: 'resistor', x: 740, y: 340, rotation: 0, attrs: { resistanceOhm: 220 } },
+      { id: 'led1', type: 'led', x: 900, y: 330, rotation: 0, attrs: { color: 'green' } },
+    ],
+    wires: [
+      W('u_tx_n_rx', 'uno', 'D11', 'nano', 'D10', '#22c55e'),
+      W('n_tx_u_rx', 'nano', 'D11', 'uno', 'D10', '#38bdf8'),
+      W('u_gnd_n_gnd', 'uno', 'GND1', 'nano', 'GND1', '#64748b'),
+      W('n_d13_r1', 'nano', 'D13', 'r1', 'P1', '#eab308'),
+      W('r1_led', 'r1', 'P2', 'led1', 'A', '#eab308'),
+      W('led_gnd', 'led1', 'K', 'nano', 'GND2', '#64748b'),
+    ],
+    files: [
+      {
+        name: 'uno/main.cpp',
+        language: 'cpp',
+        content: `#include <SoftwareSerial.h>
+SoftwareSerial link(10, 11); // RX=D10, TX=D11
+
+void setup() {
+  Serial.begin(115200);
+  link.begin(9600);
+  Serial.println("[UNO-TX] Dual-MCU UART Bridge Ready (cmds: PING, LED_ON, LED_OFF)");
+  delay(40);
+  link.println("PING");
+}
+
+void loop() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();
+    if (cmd.length() > 0) {
+      Serial.print("[UNO -> NANO] "); Serial.println(cmd);
+      link.println(cmd);
+    }
+  }
+  if (link.available()) {
+    String reply = link.readStringUntil('\\n');
+    reply.trim();
+    if (reply.length() > 0) {
+      Serial.print("[UNO <- NANO] "); Serial.println(reply);
+    }
+  }
+  static unsigned long lastPing = 0;
+  if (millis() - lastPing >= 250) {
+    lastPing = millis();
+    link.println("PING");
+  }
+  delay(20);
+}
+`,
+      },
+      {
+        name: 'nano/main.cpp',
+        language: 'cpp',
+        content: `#include <SoftwareSerial.h>
+SoftwareSerial link(10, 11); // RX=D10, TX=D11
+
+void setup() {
+  Serial.begin(115200);
+  link.begin(9600);
+  pinMode(13, OUTPUT);
+  digitalWrite(13, LOW);
+  Serial.println("[NANO-RX] Waiting for UART commands from Uno...");
+}
+
+void loop() {
+  if (link.available()) {
+    String msg = link.readStringUntil('\\n');
+    msg.trim();
+    if (msg == "PING") {
+      Serial.println("[NANO] RX=PING -> TX=PONG");
+      link.println("PONG");
+    } else if (msg == "LED_ON") {
+      digitalWrite(13, HIGH);
+      Serial.println("[NANO] LED ON");
+      link.println("ACK:LED_ON");
+    } else if (msg == "LED_OFF") {
+      digitalWrite(13, LOW);
+      Serial.println("[NANO] LED OFF");
+      link.println("ACK:LED_OFF");
+    }
+  }
+  delay(20);
+}
+`,
+      },
+    ],
+    highlights: ['Dual-MCU', 'SoftwareSerial', 'Common GND', 'Bidirectional UART'],
+    guide: {
+      summaryTr: 'Arduino Uno (verici/komut) ve Arduino Nano (alıcı/aktüatör) arasında D10/D11 üzerinden gerçek çapraz UART bağlantısı (TX→RX, RX→TX) ve ortak GND ile çift yönlü haberleşme kurar.',
+      summaryEn: 'Connects Arduino Uno and Arduino Nano over crossed SoftwareSerial pins (D11 TX → D10 RX) with a shared GND for bidirectional command/ACK telemetry.',
+      howToTestTr: [
+        'Başlat’a basın ve Seri Monitör’de "Tümü" seçerek her iki MCU’nun PING/PONG mesajlaşmasını izleyin.',
+        'Aşağıdaki LED_ON ve LED_OFF butonlarına basarak Uno’nun Nano üzerindeki yeşil LED’i UART üzerinden kontrol etmesini test edin.',
+        'Ortak GND kablosunu silip tekrar çalıştırın: ERC005 uyarısı çıktığını ve UART paketlerinin artık iletilmediğini gözlemleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and select All MCUs in Serial Monitor to observe live PING/PONG traffic.',
+        'Click LED_ON / LED_OFF below to remotely toggle Nano’s LED from Uno over UART.',
+        'Delete the shared GND wire to verify ERC005 triggers and UART stops delivering.',
+      ],
+      expectedTr: '[UNO <- NANO] PONG / [NANO] LED ON -> [UNO <- NANO] ACK:LED_ON',
+      expectedEn: '[UNO <- NANO] PONG / [NANO] LED ON -> [UNO <- NANO] ACK:LED_ON',
+      serialCommands: [
+        { cmd: 'PING', labelTr: 'Bağlantı Testi (PING)', labelEn: 'Link Test (PING)' },
+        { cmd: 'LED_ON', labelTr: 'Nano LED Yak (LED_ON)', labelEn: 'Turn Nano LED ON' },
+        { cmd: 'LED_OFF', labelTr: 'Nano LED Söndür (LED_OFF)', labelEn: 'Turn Nano LED OFF' },
+      ],
+    },
+  },
+  {
+    id: 'analog-opamp-rectifier-lab',
+    titleTr: 'AC Doğrultucu & Op-Amp 2× Yükselteç',
+    titleEn: 'AC Bridge Rectifier & 2× Op-Amp Lab',
+    categoryTr: 'Analog Elektronik',
+    categoryEn: 'Analog Electronics',
+    difficulty: 'intermediate',
+    descriptionTr: 'MCU olmadan AC Fonksiyon Jeneratörü, MB6S Köprü Doğrultucu, filtre kondansatörü ve kapalı çevrim LM358N 2× yükselteç laboratuvarı.',
+    descriptionEn: 'Pure analog bench (no MCU): AC Function Generator, MB6S full-wave bridge rectifier, filter cap, and closed-loop LM358N 2× non-inverting amplifier.',
+    mcuType: 'none',
+    language: 'cpp',
+    parts: [
+      { id: 'ac1', type: 'ac-source', x: 40, y: 40, rotation: 0, attrs: { waveform: 'sine', freqHz: 10, vPeak: 5, dcOffset: 0 } },
+      { id: 'br1', type: 'bridge-rectifier', x: 240, y: 40, rotation: 0, attrs: {} },
+      { id: 'cfilt', type: 'capacitor-electrolytic', x: 410, y: 40, rotation: 0, attrs: { capacitanceF: 470e-6 } },
+      { id: 'rbleed', type: 'resistor', x: 540, y: 50, rotation: 0, attrs: { resistanceOhm: 1000 } },
+      { id: 'vcc', type: 'bench-psu', x: 40, y: 200, rotation: 0, attrs: { voltage: 9, currentLimit: 1000 } },
+      { id: 'vin', type: 'bench-psu', x: 40, y: 340, rotation: 0, attrs: { voltage: 1.5, currentLimit: 500 } },
+      { id: 'oa1', type: 'opamp-lm358', x: 250, y: 210, rotation: 0, attrs: {} },
+      { id: 'rf', type: 'resistor', x: 430, y: 200, rotation: 0, attrs: { resistanceOhm: 10000 } },
+      { id: 'r1', type: 'resistor', x: 430, y: 290, rotation: 0, attrs: { resistanceOhm: 10000 } },
+    ],
+    wires: [
+      // Bridge Rectifier + Filter Cap
+      W('ac_br1', 'ac1', '+', 'br1', 'AC1', '#eab308'),
+      W('ac_br2', 'ac1', '-', 'br1', 'AC2', '#eab308'),
+      W('br_c1', 'br1', '+', 'cfilt', 'P1', '#ef4444'),
+      W('br_c2', 'br1', '-', 'cfilt', 'P2', '#64748b'),
+      W('c_rb1', 'cfilt', 'P1', 'rbleed', 'P1', '#ef4444'),
+      W('c_rb2', 'cfilt', 'P2', 'rbleed', 'P2', '#64748b'),
+      W('br_common_gnd', 'br1', '-', 'vcc', 'GND', '#64748b'),
+      // Closed-Loop LM358N 2x Non-Inverting Amplifier (Av = 1 + Rf/R1 = 2.0)
+      W('vcc_oa', 'vcc', 'V+', 'oa1', 'VCC', '#ef4444'),
+      W('gnd_oa', 'vcc', 'GND', 'oa1', 'GND', '#64748b'),
+      W('vin_gnd', 'vin', 'GND', 'oa1', 'GND', '#64748b'),
+      W('vin_inp', 'vin', 'V+', 'oa1', 'IN1+', '#38bdf8'),
+      W('out_rf', 'oa1', 'OUT1', 'rf', 'P1', '#22c55e'),
+      W('rf_inm', 'rf', 'P2', 'oa1', 'IN1-', '#22c55e'),
+      W('inm_r1', 'oa1', 'IN1-', 'r1', 'P1', '#a855f7'),
+      W('r1_gnd', 'r1', 'P2', 'oa1', 'GND', '#64748b'),
+    ],
+    files: [
+      {
+        name: 'README.txt',
+        language: 'cpp',
+        content: `// Pure Analog Lab (No MCU Required)
+// 1. AC 10Hz ±5V -> MB6S Bridge Rectifier -> 470uF Filter Cap (~3.6V DC output)
+// 2. LM358N Non-Inverting Amplifier: Av = 1 + (Rf / R1) = 1 + (10k / 10k) = 2.0
+//    With Vin = 1.5V -> Vout = 3.0V! Press 'V' on canvas to inspect live voltages.
+`,
+      },
+    ],
+    highlights: ['AC Function Gen', 'Bridge Rectifier', 'Closed-Loop LM358N', 'Zero MCU'],
+    guide: {
+      summaryTr: 'İki temel analog elektronik devresini tek tezgahta birleştirir: üstte AC sinüs kaynağından köprü doğrultucu + filtre kondansatörü ile DC eldesi, altta kapalı çevrim LM358N 2× evirmeyen yükselteç (1.5 V → 3.0 V).',
+      summaryEn: 'Combines two foundational analog circuits without any MCU: an AC full-wave bridge rectifier with capacitor smoothing, and a closed-loop LM358N 2× non-inverting amplifier (1.5 V → 3.0 V).',
+      howToTestTr: [
+        'Başlat’a basın ve tuvalde V tuşuna basarak tüm düğüm voltajlarını canlı görün.',
+        'LM358N’in IN1+ pininde 1.50 V, OUT1 pininde tam ~3.00 V (Av = 1 + Rf/R1 = 2) okunduğunu doğrulayın.',
+        'Osiloskop sekmesinde ac1:+ ve br1:+ pinlerine sağ tıklayıp bağlayarak sinüs dalgası ile doğrultulmuş gerilimi karşılaştırın.',
+      ],
+      howToTestEn: [
+        'Press Run and hit V on the canvas to view solved MNA voltages on every node.',
+        'Verify LM358N IN1+ = 1.50 V and OUT1 ≈ 3.00 V (gain Av = 1 + Rf/R1 = 2.0).',
+        'Right-click ac1:+ and br1:+ to compare the AC sine input against the rectified DC rail on the Oscilloscope.',
+      ],
+      expectedTr: 'oa1:IN1+ = 1.50V → oa1:OUT1 ≈ 3.00V | br1:+ ≈ 3.5V DC (2×Vf ≈ 1.4V diyot düşümü)',
+      expectedEn: 'oa1:IN1+ = 1.50V → oa1:OUT1 ≈ 3.00V | br1:+ ≈ 3.5V DC (after 2×Vf ≈ 1.4V bridge drop)',
+    },
+  },
+  {
+    id: 'digital-logic-counter-lab',
+    titleTr: 'MCU’suz Dijital Lojik & CD4017 Sayıcı',
+    titleEn: 'MCU-Free Digital Logic & CD4017 Counter',
+    categoryTr: 'Dijital Lojik',
+    categoryEn: 'Digital Logic',
+    difficulty: 'beginner',
+    descriptionTr: 'Saat üreteci, 74HC74 D Flip-Flop (frekans bölücü), CD4017 onluk sayıcı ve canlı Lojik Problar ile saf dijital elektronik deneyi.',
+    descriptionEn: 'Pure hardware digital logic lab: Clock Generator, 74HC74 D Flip-Flop toggle divider, CD4017 decade counter, and live Logic Probes.',
+    mcuType: 'none',
+    language: 'cpp',
+    parts: [
+      { id: 'vcc', type: 'usb-5v-rail', x: 40, y: 40, rotation: 0, attrs: {} },
+      { id: 'clk', type: 'clock-gen', x: 190, y: 40, rotation: 0, attrs: { freqHz: 2, voltage: 5 } },
+      { id: 'dff', type: 'ic-74hc74', x: 350, y: 40, rotation: 0, attrs: {} },
+      { id: 'ctr', type: 'ic-cd4017', x: 580, y: 40, rotation: 0, attrs: {} },
+      { id: 'p_clk', type: 'logic-probe', x: 190, y: 180, rotation: 0, attrs: {} },
+      { id: 'p_div2', type: 'logic-probe', x: 350, y: 180, rotation: 0, attrs: {} },
+      { id: 'p_q0', type: 'logic-probe', x: 540, y: 180, rotation: 0, attrs: {} },
+      { id: 'p_q1', type: 'logic-probe', x: 680, y: 180, rotation: 0, attrs: {} },
+    ],
+    wires: [
+      // Power & Ground
+      W('p1', 'vcc', '5V', 'dff', 'VCC', '#ef4444'),
+      W('p2', 'vcc', 'GND', 'dff', 'GND', '#64748b'),
+      W('p3', 'vcc', '5V', 'ctr', 'VCC', '#ef4444'),
+      W('p4', 'vcc', 'GND', 'ctr', 'GND', '#64748b'),
+      W('p5', 'vcc', 'GND', 'clk', 'GND', '#64748b'),
+      // 74HC74 Divide-by-2 Toggle: 1Qn fed back to 1D, 1CLR & 1PRE tied HIGH
+      W('d1', 'vcc', '5V', 'dff', '1CLR', '#ef4444'),
+      W('d2', 'vcc', '5V', 'dff', '1PRE', '#ef4444'),
+      W('d3', 'dff', '1Qn', 'dff', '1D', '#a855f7'),
+      W('d4', 'clk', 'OUT', 'dff', '1CLK', '#38bdf8'),
+      // Tie unused 74HC74 channel 2 inputs to known rails (CMOS best practice -> 0 ERC004 warnings)
+      W('d5', 'vcc', '5V', 'dff', '2CLR', '#ef4444'),
+      W('d6', 'vcc', '5V', 'dff', '2PRE', '#ef4444'),
+      W('d7', 'vcc', 'GND', 'dff', '2D', '#64748b'),
+      W('d8', 'vcc', 'GND', 'dff', '2CLK', '#64748b'),
+      // Feed divided clock (1Q) into CD4017 Decade Counter
+      W('c1', 'dff', '1Q', 'ctr', 'CLK', '#22c55e'),
+      W('c2', 'vcc', 'GND', 'ctr', 'EN', '#64748b'),
+      W('c3', 'vcc', 'GND', 'ctr', 'RST', '#64748b'),
+      // Logic Probes
+      W('pr1', 'clk', 'OUT', 'p_clk', 'IN', '#38bdf8'),
+      W('pr2', 'vcc', 'GND', 'p_clk', 'GND', '#64748b'),
+      W('pr3', 'dff', '1Q', 'p_div2', 'IN', '#22c55e'),
+      W('pr4', 'vcc', 'GND', 'p_div2', 'GND', '#64748b'),
+      W('pr5', 'ctr', 'Q0', 'p_q0', 'IN', '#eab308'),
+      W('pr6', 'vcc', 'GND', 'p_q0', 'GND', '#64748b'),
+      W('pr7', 'ctr', 'Q1', 'p_q1', 'IN', '#f97316'),
+      W('pr8', 'vcc', 'GND', 'p_q1', 'GND', '#64748b'),
+    ],
+    files: [
+      {
+        name: 'README.txt',
+        language: 'cpp',
+        content: `// Pure Digital Logic Lab (No MCU, No Code!)
+// Clock (2 Hz) -> 74HC74 D Flip-Flop (1Qn -> 1D = Divide-by-2 = 1 Hz)
+// -> CD4017 Decade Counter (Q0..Q9 sequential outputs)
+// Watch the live Logic Probes toggle HIGH/LOW on the canvas!
+`,
+      },
+    ],
+    highlights: ['Clock Gen', '74HC74 D-FF', 'CD4017 Counter', 'Logic Probes'],
+    guide: {
+      summaryTr: 'Hiç mikrodenetleyici veya yazılım kullanmadan saf dijital lojik entegrelerle frekans bölücü ve onluk sayıcı kurar: 2 Hz saat sinyali 74HC74 D Flip-Flop ile 1 Hz’e bölünür ve CD4017 çıkışlarını sırayla yakar.',
+      summaryEn: 'Pure hardware digital logic with zero code: a 2 Hz clock drives a 74HC74 D flip-flop configured as a divide-by-2 toggle (1 Hz), stepping a CD4017 decade counter watched via live Logic Probes.',
+      howToTestTr: [
+        'Başlat’a basın: Lojik Probların (p_clk, p_div2, p_q0, p_q1) canlı HIGH/LOW yandığını izleyin.',
+        'p_div2 probunun p_clk’nin tam yarısı frekansta (f/2) değiştiğini Lojik Analizör sekmesinde doğrulayın.',
+        'Clock Gen bileşenine tıklayıp frekansı 2 Hz → 10 Hz artırarak sayıcının hızlandığını gözlemleyin.',
+      ],
+      howToTestEn: [
+        'Press Run and watch the four Logic Probes toggle live between HIGH (green) and LOW (blue).',
+        'Verify in the Logic Analyzer that 74HC74 1Q toggles at exactly half the clock frequency (f/2).',
+        'Click Clock Gen and increase frequency from 2 Hz to 10 Hz to speed up the CD4017 sequence.',
+      ],
+      expectedTr: 'p_clk = 2 Hz kare dalga → p_div2 = 1 Hz (74HC74 f/2) → CD4017 Q0, Q1, ..., Q9 sırayla HIGH',
+      expectedEn: 'p_clk = 2 Hz square wave → p_div2 = 1 Hz (74HC74 f/2) → CD4017 Q0..Q9 stepping sequentially',
+    },
+  },
 ];
+
+export const PROJECT_TEMPLATES: ProjectTemplate[] = RAW_PROJECT_TEMPLATES.map((tpl) => {
+  const extra = TEMPLATE_GUIDE_ENRICHMENT[tpl.id];
+  if (!extra || !tpl.guide) return tpl;
+  return {
+    ...tpl,
+    guide: {
+      ...tpl.guide,
+      ...extra,
+    },
+  };
+});
 
 export default PROJECT_TEMPLATES;

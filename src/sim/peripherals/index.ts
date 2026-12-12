@@ -1,3 +1,4 @@
+import { CATALOG_BY_TYPE } from '../../catalog';
 import type { ComponentRuntimeVisual, PlacedComponent, VirtualPacketEvent } from '../../types/simulator';
 import {
   type BusEnvironment,
@@ -66,6 +67,8 @@ export interface McuBusHooks {
   btRead?(): number;
   bleNotify?(name: string, charUuid: string, value: string): void;
   onUartTx?(text: string, port?: number): void;
+  onSoftUartTx?(txPin: string, text: string): void;
+  registerSoftUartRx?(rxPin: string, onRx: (text: string) => void): void;
 }
 
 export interface PeripheralCoordinatorOptions {
@@ -113,10 +116,28 @@ export class PeripheralCoordinator {
       pinLevel: (_partId: string, _pinId: string) => 'Z',
     };
 
-    // per-MCU routers
+    // per-MCU routers — bind each MCU's authentic catalog default I2C & SPI pins
     for (const mcuId of this.mcuPartIds) {
-      this.i2cRouters.set(mcuId, new I2CBusRouter(this.env, { mcuPartId: mcuId }));
-      this.spiRouters.set(mcuId, new SpiBusRouter(this.env, { mcuPartId: mcuId }));
+      const mcuPart = options.components.find((p) => p.id === mcuId);
+      const mcuSpecs = mcuPart ? CATALOG_BY_TYPE.get(mcuPart.type)?.mcu : undefined;
+      this.i2cRouters.set(
+        mcuId,
+        new I2CBusRouter(this.env, {
+          mcuPartId: mcuId,
+          sdaPin: mcuSpecs?.defaultI2c.sda,
+          sclPin: mcuSpecs?.defaultI2c.scl,
+        }),
+      );
+      this.spiRouters.set(
+        mcuId,
+        new SpiBusRouter(this.env, {
+          mcuPartId: mcuId,
+          mosiPin: mcuSpecs?.defaultSpi.mosi,
+          misoPin: mcuSpecs?.defaultSpi.miso,
+          sckPin: mcuSpecs?.defaultSpi.sck,
+          csPin: mcuSpecs?.defaultSpi.cs,
+        }),
+      );
     }
 
     this.uart = new UartBusRouter(this.env, { mcuPartIds: this.mcuPartIds });
@@ -229,6 +250,12 @@ export class PeripheralCoordinator {
       },
       onUartTx(text: string) {
         coord.uart.sendFromMcu(mcuId, text);
+      },
+      onSoftUartTx(txPin: string, text: string) {
+        coord.uart.sendFromMcuPin(mcuId, txPin, text);
+      },
+      registerSoftUartRx(rxPin: string, onRx: (text: string) => void) {
+        coord.uart.registerSoftUartRx(mcuId, rxPin, onRx);
       },
       i2cBeginTransmission(addr: number) {
         i2c?.beginTransmission(addr);
@@ -667,6 +694,13 @@ export class PeripheralCoordinator {
   }
   spi(mcuPartId: string): SpiBusRouter | undefined {
     return this.spiRouters.get(mcuPartId);
+  }
+  dacVoltage(partId: string): number | undefined {
+    for (const r of this.i2cRouters.values()) {
+      const v = r.analogOutputs().get(partId);
+      if (v !== undefined) return v;
+    }
+    return undefined;
   }
 }
 

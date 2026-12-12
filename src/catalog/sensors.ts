@@ -113,7 +113,7 @@ export const SENSORS: ComponentDefinition[] = [
     { key: 'grams', labelTr: 'Gram', labelEn: 'Grams', kind: 'slider', min: 0, max: 5000, step: 1, unit: 'g', defaultValue: 0 },
   ], ['sensor', 'loadcell'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 1.6 }),
 
-  mk('acs712-current', 'ACS712 Current Sensor', 'ACS712', 'sensor', 120, 90, [pin('VCC','VCC',20,0,'power'), pin('GND','GND',50,0,'gnd'), pin('OUT','OUT',80,0,'analog')], [
+  mk('acs712-current', 'ACS712 Current Sensor', 'ACS712', 'sensor', 120, 90, [pin('VCC','VCC',20,0,'power'), pin('GND','GND',50,0,'gnd'), pin('OUT','OUT',80,0,'analog'), pin('IP+','IP+',30,90,'passive'), pin('IP-','IP-',90,90,'passive')], [
     { key: 'currentA', labelTr: 'Akım', labelEn: 'Current', kind: 'slider', min: -20, max: 20, step: 0.1, unit: 'A', defaultValue: 0 },
   ], ['sensor', 'current'], { nominalVoltage: 5, maxVoltage: 5, typicalCurrentMa: 13 }),
 

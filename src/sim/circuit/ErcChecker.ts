@@ -212,7 +212,13 @@ function checkVoltageDomains(ctx: Ctx): void {
       if (voltage === undefined) continue;
       const limit =
         pin.maxVoltage ??
-        (pin.type === 'power' && /^(vin|vbus|5v|vsys|raw)$/i.test(pin.id) ? 12 : mcuLimit ?? partMaxV);
+        (pin.type === 'power' && /^(vin|vsys|raw)$/i.test(pin.id)
+          ? 12
+          : pin.type === 'power' && /^(5v|vbus)$/i.test(pin.id)
+            ? 5.5
+            : pin.type === 'power' && /^3v3$/i.test(pin.id)
+              ? 3.6
+              : mcuLimit ?? partMaxV);
       if (limit === undefined) continue;
       if (voltage <= limit + 0.2) continue;
       emit(
@@ -320,6 +326,70 @@ function checkCommonGround(ctx: Ctx, partMap: Map<string, PlacedComponent>): voi
       [part.id, ...mcuParts.map((m) => m.id)],
       gndNet,
     );
+  }
+
+  // Multi-MCU single-ended signal common ground check:
+  // If two MCUs share a direct signal net (UART/I2C/SPI/GPIO), their GND nets must be tied together.
+  if (mcuParts.length >= 2) {
+    const mcuGndByPart = new Map<string, Set<string>>();
+    const mcuSignalNetsByPart = new Map<string, Set<string>>();
+    for (const mcu of mcuParts) {
+      const gnds = new Set<string>();
+      const sigs = new Set<string>();
+      const pins = getPartPins(mcu, ctx.netlist, ctx.catalogMap);
+      for (const pin of pins) {
+        const netId = ctx.netlist.pinToNet.get(pinKey(mcu.id, pin.id));
+        if (!netId) continue;
+        if (pin.type === 'gnd' || /gnd|vss/i.test(pin.id)) {
+          gnds.add(netId);
+        } else if (pin.type !== 'power') {
+          sigs.add(netId);
+        }
+      }
+      mcuGndByPart.set(mcu.id, gnds);
+      mcuSignalNetsByPart.set(mcu.id, sigs);
+    }
+
+    for (let i = 0; i < mcuParts.length; i += 1) {
+      for (let j = i + 1; j < mcuParts.length; j += 1) {
+        const a = mcuParts[i]!;
+        const b = mcuParts[j]!;
+        const sigA = mcuSignalNetsByPart.get(a.id);
+        const sigB = mcuSignalNetsByPart.get(b.id);
+        if (!sigA || !sigB) continue;
+        let sharedSignalNet: string | undefined;
+        for (const netId of sigA) {
+          if (sigB.has(netId)) {
+            sharedSignalNet = netId;
+            break;
+          }
+        }
+        if (!sharedSignalNet) continue;
+
+        const gndA = mcuGndByPart.get(a.id);
+        const gndB = mcuGndByPart.get(b.id);
+        let sharedGnd = false;
+        if (gndA && gndB) {
+          for (const g of gndA) {
+            if (gndB.has(g)) {
+              sharedGnd = true;
+              break;
+            }
+          }
+        }
+        if (!sharedGnd) {
+          emit(
+            ctx,
+            'ERC005',
+            'error',
+            `"${a.label ?? a.id}" ve "${b.label ?? b.id}" sinyal hattı paylaşıyor ancak ortak GND bağlantısı yok. Tek uçlu iletişim (UART/I2C/SPI/GPIO) için GND pinlerini birleştirin.`,
+            `"${a.label ?? a.id}" and "${b.label ?? b.id}" share a signal line without a common GND. Tie their GND pins together for single-ended communication.`,
+            [a.id, b.id],
+            sharedSignalNet,
+          );
+        }
+      }
+    }
   }
   void partMap;
 }
@@ -486,7 +556,16 @@ function checkOvercurrentAndThermal(ctx: Ctx, partMap: Map<string, PlacedCompone
 /* -------------------------------------------------------------------------- */
 
 function checkPowerBudgets(ctx: Ctx): void {
-  const hasExternalPsu = ctx.parts.some((p) => /^(bench-psu|power-supply|battery-9v|battery-12v|battery-lipo)/i.test(p.type));
+  const hasExternalPsu = ctx.parts.some((p) => {
+    if (!/^(bench-psu|power-supply|battery-9v|battery-12v|battery-lipo)/i.test(p.type)) return false;
+    const pins = getPartPins(p, ctx.netlist, ctx.catalogMap);
+    const wiredCount = pins.filter((pin) => {
+      const netId = ctx.netlist.pinToNet.get(pinKey(p.id, pin.id));
+      const netPins = netId ? ctx.netlist.nets.get(netId) : undefined;
+      return (netPins?.length ?? 0) > 1;
+    }).length;
+    return wiredCount >= 2;
+  });
   const mcuParts = ctx.parts.filter((p) => MCU_TYPE.test(p.type) && p.attrs?.powered !== false);
 
   // USB 5V rail budget check (500 mA per powered USB MCU board when powered solely via USB)

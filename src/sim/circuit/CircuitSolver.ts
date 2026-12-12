@@ -356,6 +356,17 @@ interface MosfetEl {
   type: 'nmos' | 'pmos';
 }
 
+interface OpAmpEl {
+  kind: 'opamp';
+  partId: string;
+  vpNet: string;
+  vmNet: string;
+  outNet: string;
+  vccNet: string;
+  gndNet: string;
+  gain: number;
+}
+
 type Element = ResistorEl | SourceEl | DiodeEl | CapEl;
 
 interface BuiltElements {
@@ -365,6 +376,7 @@ interface BuiltElements {
   capacitors: CapEl[];
   bjts: BjtEl[];
   mosfets: MosfetEl[];
+  opamps: OpAmpEl[];
   all: Element[];
   sourcePins: Set<string>;
   directShortNets: Set<string>;
@@ -513,7 +525,7 @@ export class CircuitSolver {
     const lastVoltages =
       (state.logicStates.get(NODE_V_KEY) as Map<string, number> | undefined) ?? new Map<string, number>();
 
-    const built = this.buildElements(parts, netlist, catalogMap, drives, lastVoltages, dt, refNet);
+    const built = this.buildElements(parts, netlist, catalogMap, drives, lastVoltages, dt, refNet, simTimeNs);
 
     /* ----------------------------- Newton loop ---------------------------- */
     let nodeVoltages = new Map<string, number>(lastVoltages);
@@ -642,8 +654,41 @@ export class CircuitSolver {
         }
       }
 
+      // Closed-loop Op-Amp companion models (LM358N: VCCS + 50 Ohm output impedance + rail clamp)
+      for (const oa of built.opamps) {
+        const vcc = nodeVoltages.get(oa.vccNet) ?? 0;
+        const vgnd = nodeVoltages.get(oa.gndNet) ?? 0;
+        if (iter > 0 && vcc - vgnd < 2.0) {
+          sys.addConductance(oa.outNet, oa.gndNet, 1e-6);
+          continue;
+        }
+        const vHigh = Math.max(vgnd, (iter === 0 && vcc <= 0 ? 5 : vcc) - 1.2);
+        const vOutCur = nodeVoltages.get(oa.outNet) ?? vgnd;
+        const gOut = 1 / 50; // 50 Ohm output resistance
+        const vMid = (vgnd + vHigh) * 0.5;
+        sys.addConductance(oa.outNet, oa.gndNet, gOut);
+        if (iter <= 1) {
+          // Always solve the linear closed-loop operating point first (SPICE convergence)
+          // addConductance(out, gnd, gOut) enforces gOut*(V_out - V_gnd) = I_src => V_out = V_gnd + I_src/gOut
+          sys.addVCCS(oa.gndNet, oa.outNet, oa.vpNet, oa.vmNet, gOut * oa.gain);
+          sys.addCurrent(oa.gndNet, oa.outNet, gOut * (vMid - vgnd));
+        } else if (vOutCur > vHigh + 0.05) {
+          sys.addCurrent(oa.gndNet, oa.outNet, gOut * (vHigh - vgnd));
+        } else if (vOutCur < vgnd - 0.05) {
+          sys.addCurrent(oa.gndNet, oa.outNet, 0);
+        } else {
+          // Linear closed-loop region: V_out = vMid + A*(Vp - Vm)
+          sys.addVCCS(oa.gndNet, oa.outNet, oa.vpNet, oa.vmNet, gOut * oa.gain);
+          sys.addCurrent(oa.gndNet, oa.outNet, gOut * (vMid - vgnd));
+        }
+      }
+
       const solution = sys.solve();
-      const hasNonlinear = built.diodes.length > 0 || built.bjts.length > 0 || built.mosfets.length > 0;
+      const hasNonlinear =
+        built.diodes.length > 0 ||
+        built.bjts.length > 0 ||
+        built.mosfets.length > 0 ||
+        built.opamps.length > 0;
       if (!hasNonlinear) {
         nodeVoltages = solution;
         break;
@@ -673,7 +718,7 @@ export class CircuitSolver {
     state.logicStates.set(NODE_V_KEY, new Map(nodeVoltages));
 
     /* --------------------------- Connectivity ---------------------------- */
-    const connectivity = buildConnectivity(built, refNet, nodeVoltages);
+    const connectivity = buildConnectivity(built, refNet, nodeVoltages, state.capVoltages);
     const floatingNets = new Set<string>();
     const railVoltage = Math.max(5, ...built.sources.map((s) => s.v), 0);
     const timeSec = simTimeNs / 1e9;
@@ -768,7 +813,11 @@ export class CircuitSolver {
         mcuGpioTotalMa.set(el.partId, (mcuGpioTotalMa.get(el.partId) ?? 0) + ma);
       }
 
-      if (!(el.kind === 'source' && mcuOrPsuIds.has(el.partId))) {
+      const isInductorCompanion = el.kind === 'source' && el.label === `${el.partId}.L`;
+      const isRegulatorOutput =
+        el.kind === 'source' && (el.label === `${el.partId}.OUT` || el.label === `${el.partId}.OUT+`);
+
+      if (!(el.kind === 'source' && (mcuOrPsuIds.has(el.partId) || isRegulatorOutput))) {
         let stat = partStats.get(el.partId);
         if (!stat) {
           stat = { currentMa: 0, powerMw: 0, maxCurrentMa: 0, ledMa: 0 };
@@ -780,7 +829,21 @@ export class CircuitSolver {
         if (el.kind === 'diode' && el.diodeKind === 'led') stat.ledMa += ma;
       }
 
-      if (el.kind === 'source' && current > 0) {
+      if (isInductorCompanion) {
+        // Persist Backward-Euler inductor branch current I_L = (Vp1 - Vp2 - Vhist) / Req
+        const iLNew = clamp((va - vk - el.v) / Math.max(1e-3, el.r), -50, 50);
+        this.state.logicStates.set(`${el.partId}:iL`, iLNew);
+      }
+      if (el.kind === 'source' && el.label === `${el.partId}.PSU`) {
+        this.state.logicStates.set(`${el.partId}:psuCurrentA`, Math.abs(current));
+        this.state.logicStates.set(`${el.partId}:psuOutV`, Math.max(0, va - vk));
+      }
+      if (isRegulatorOutput) {
+        this.state.logicStates.set(`${el.partId}:regOutA`, Math.max(0, current));
+        this.state.logicStates.set(`${el.partId}:regOutV`, Math.max(0, va - vk));
+      }
+
+      if (el.kind === 'source' && !isInductorCompanion && !isRegulatorOutput && current > 0) {
         totalCurrentMa += ma;
         totalPowerMw += el.v * current * 1000;
       }
@@ -1002,6 +1065,7 @@ export class CircuitSolver {
     };
 
     for (const s of built.sources) {
+      if (s.label === `${s.partId}.L`) continue; // Inductor companion is not an independent voltage driver
       for (const net of [s.a, s.k]) {
         let labels = sourceLabels.get(net);
         if (!labels) {
@@ -1093,6 +1157,7 @@ export class CircuitSolver {
     lastVoltages: Map<string, number>,
     dt: number,
     refNet: string,
+    simTimeNs = 0,
   ): BuiltElements {
     const resistors: ResistorEl[] = [];
     const sources: SourceEl[] = [];
@@ -1100,6 +1165,7 @@ export class CircuitSolver {
     const capacitors: CapEl[] = [];
     const bjts: BjtEl[] = [];
     const mosfets: MosfetEl[] = [];
+    const opamps: OpAmpEl[] = [];
     const sourcePins = new Set<string>();
     const directShortNets = new Set<string>();
     const mcuGndByPart = new Map<string, string>();
@@ -1210,8 +1276,26 @@ export class CircuitSolver {
         const v = attrNumber(attrs, 'voltage', powerVoltage);
         const plus = findPowerPin(pins, true);
         const minus = findPowerPin(pins, false);
-        const rInt = attrNumber(attrs, 'internalResistance', /battery/i.test(type) ? 0.3 : 0.05);
-        pushSource(part.id, n(plus), n(minus), v, rInt, `${part.id}.${plus?.id ?? '+'}`);
+        let rInt = attrNumber(attrs, 'internalResistance', /battery/i.test(type) ? 0.3 : 0.05);
+        let vEff = v;
+        if (type === 'bench-psu') {
+          // Catalog currentLimit slider is in mA (e.g. 500 = 500 mA = 0.5 A)
+          const iLimitMa = attrNumber(attrs, 'currentLimit', 0);
+          const iLimitA = iLimitMa > 0 ? iLimitMa / 1000 : 0;
+          const prevI = Number(state.logicStates.get(`${part.id}:psuCurrentA`) ?? 0);
+          const prevV = Number(state.logicStates.get(`${part.id}:psuOutV`) ?? v);
+          if (iLimitA > 0 && prevI > 1e-4) {
+            // Smooth CC/CV foldback with constant rInt so it never oscillates between CV and CC
+            const rLoad = Math.max(0.05, prevV / prevI);
+            const iUnclamped = v / (rLoad + rInt);
+            if (iUnclamped > iLimitA) {
+              vEff = Math.min(v, iLimitA * (rLoad + rInt));
+            }
+          }
+          pushSource(part.id, n(plus), n(minus), vEff, rInt, `${part.id}.PSU`);
+          continue;
+        }
+        pushSource(part.id, n(plus), n(minus), vEff, rInt, `${part.id}.${plus?.id ?? '+'}`);
         continue;
       }
 
@@ -1463,9 +1547,79 @@ export class CircuitSolver {
           const p1 = n(findPin(pins, 'p1', '1') ?? pins[0]);
           const p2 = n(findPin(pins, 'p2', '2') ?? pins[1]);
           const lH = Math.max(1e-7, attrNumber(attrs, 'inductanceUh', 100) * 1e-6);
-          // Backward-Euler companion impedance (DC resistance 0.35 Ohm + L/dt)
-          const rEq = 0.35 + Math.min(200, lH / Math.max(1e-4, 1e-3));
-          pushResistor(part.id, p1, p2, rEq);
+          const dtEff = Math.max(1e-6, dt);
+          const rL = lH / dtEff;
+          const rEq = 0.35 + rL;
+          const iPrev = Number(state.logicStates.get(`${part.id}:iL`) ?? 0);
+          // Backward-Euler companion Thevenin model: V_p1 - V_p2 = (R_dc + L/dt)*I_L - (L/dt)*I_prev
+          const vHist = -iPrev * rL;
+          pushSource(part.id, p1, p2, vHist, rEq, `${part.id}.L`);
+          continue;
+        }
+
+        case 'ac-source': {
+          const plus = n(findPowerPin(pins, true));
+          const minus = n(findPowerPin(pins, false));
+          const freqHz = Math.max(0.1, attrNumber(attrs, 'freqHz', 10));
+          const vPeak = attrNumber(attrs, 'vPeak', 5);
+          const dcOffset = attrNumber(attrs, 'dcOffset', 0);
+          const wave = String(attrs.waveform ?? 'sine').toLowerCase();
+          const tSec = simTimeNs * 1e-9;
+          const phase = ((tSec * freqHz) % 1 + 1) % 1;
+          let acVal = 0;
+          if (wave === 'square') {
+            acVal = phase < 0.5 ? vPeak : -vPeak;
+          } else if (wave === 'triangle') {
+            acVal = vPeak * (1 - 4 * Math.abs(phase - 0.5));
+          } else if (wave === 'sawtooth') {
+            acVal = vPeak * (2 * phase - 1);
+          } else {
+            acVal = vPeak * Math.sin(2 * Math.PI * phase);
+          }
+          pushSource(part.id, plus, minus, dcOffset + acVal, 0.5, `${part.id}.AC`);
+          continue;
+        }
+
+        case 'acs712-current': {
+          const ipP = n(findPin(pins, 'ip+'));
+          const ipM = n(findPin(pins, 'ip-'));
+          if (ipP && ipM) pushResistor(part.id, ipP, ipM, 0.01);
+          const vcc = n(findPin(pins, 'vcc', '+'));
+          const gnd = n(findPin(pins, 'gnd', '-'));
+          if (vcc && gnd) pushResistor(part.id, vcc, gnd, 385);
+          continue;
+        }
+
+        case 'ina219': {
+          const vinP = n(findPin(pins, 'vin+', 'in+'));
+          const vinM = n(findPin(pins, 'vin-', 'in-'));
+          const shuntOhm = Math.max(0.01, attrNumber(attrs, 'shuntOhm', 0.1));
+          if (vinP && vinM) pushResistor(part.id, vinP, vinM, shuntOhm);
+          const vcc = n(findPin(pins, 'vcc', '+'));
+          const gnd = n(findPin(pins, 'gnd', '-'));
+          if (vcc && gnd) pushResistor(part.id, vcc, gnd, 5000);
+          continue;
+        }
+
+        case 'keypad-4x4': {
+          const key = String(attrs.key ?? '').trim().toUpperCase();
+          const layout = [
+            ['1', '2', '3', 'A'],
+            ['4', '5', '6', 'B'],
+            ['7', '8', '9', 'C'],
+            ['*', '0', '#', 'D'],
+          ];
+          if (key) {
+            for (let r = 0; r < 4; r += 1) {
+              const c = layout[r]!.indexOf(key);
+              if (c >= 0) {
+                const rNet = n(findPin(pins, `r${r + 1}`));
+                const cNet = n(findPin(pins, `c${c + 1}`));
+                if (rNet && cNet) pushResistor(part.id, rNet, cNet, 5);
+                break;
+              }
+            }
+          }
           continue;
         }
 
@@ -1477,7 +1631,6 @@ export class CircuitSolver {
           const inNet = n(findPin(pins, 'in', 'vin') ?? pins[0]);
           const gndNet = n(findPin(pins, 'gnd', 'adj') ?? pins[1]);
           const outNet = n(findPin(pins, 'out', 'vout') ?? pins[2]);
-          if (inNet && gndNet) pushResistor(part.id, inNet, gndNet, 1000);
           let vIn = inNet ? lastVoltages.get(inNet) : undefined;
           let vGnd = gndNet ? lastVoltages.get(gndNet) : undefined;
           if (vIn === undefined && inNet) {
@@ -1485,6 +1638,10 @@ export class CircuitSolver {
             if (src) vIn = src.v;
           }
           const dv = (vIn ?? 0) - (vGnd ?? 0);
+          // Linear LDO current conservation: I_in = I_out + I_q (5 mA)
+          const iOutA = Number(state.logicStates.get(`${part.id}:regOutA`) ?? 0);
+          const rInEq = dv > 0.5 ? Math.max(1, dv / Math.max(0.005, iOutA + 0.005)) : 1000;
+          if (inNet && gndNet) pushResistor(part.id, inNet, gndNet, rInEq);
           if (outNet && gndNet && dv > dropout) {
             const vReg = Math.min(vTarget, dv - dropout);
             pushSource(part.id, outNet, gndNet, vReg, 0.08, `${part.id}.OUT`);
@@ -1500,13 +1657,19 @@ export class CircuitSolver {
           const outP = n(findPin(pins, 'out+', 'vout') ?? pins[2]);
           const outM = n(findPin(pins, 'out-', 'gnd2') ?? pins[3]);
           if (inM && outM) pushResistor(part.id, inM, outM, 0.02);
-          if (inP && inM) pushResistor(part.id, inP, inM, 1000);
           let vIn = inP ? lastVoltages.get(inP) : undefined;
           const vInM = inM ? lastVoltages.get(inM) ?? 0 : 0;
           if (vIn === undefined && inP) {
             const src = sources.find((s) => s.a === inP);
             if (src) vIn = src.v;
           }
+          const dvIn = Math.max(0, (vIn ?? 0) - vInM);
+          const iOutA = Number(state.logicStates.get(`${part.id}:regOutA`) ?? 0);
+          const vOutPrev = Number(state.logicStates.get(`${part.id}:regOutV`) ?? attrNumber(attrs, 'vout', 5));
+          // Switching buck power conservation (~85% efficiency): I_in = (V_out * I_out) / (0.85 * V_in) + I_q
+          const iInA = dvIn > 1.5 ? (vOutPrev * iOutA) / (0.85 * dvIn) + 0.005 : 0.005;
+          const rInBuck = dvIn > 0.5 ? Math.max(1, dvIn / Math.max(0.005, iInA)) : 1000;
+          if (inP && inM) pushResistor(part.id, inP, inM, rInBuck);
           const dv = (vIn ?? 0) - vInM;
           const vSet = clamp(attrNumber(attrs, 'vout', 5.0), 1.25, 24);
           if (outP && outM && dv > 2.5) {
@@ -1667,26 +1830,41 @@ export class CircuitSolver {
         case 'relay-4ch': {
           const vcc = n(findPin(pins, 'vcc', '+'));
           const gnd = n(findPin(pins, 'gnd', '-'));
-          pushResistor(part.id, vcc, gnd, RELAY_COIL_OHM);
-
+          const vccWired = Boolean(vcc && (netlist.nets.get(vcc)?.length ?? 0) > 1);
+          const gndWired = Boolean(gnd && (netlist.nets.get(gnd)?.length ?? 0) > 1);
+          const vCoilSupply = vcc && gnd ? (lastVoltages.get(vcc) ?? 0) - (lastVoltages.get(gnd) ?? 0) : 0;
+          const relayPowered = vccWired && gndWired && (lastVoltages.size === 0 || vCoilSupply > 2.5);
           const channels = type === 'relay-4ch' ? [1, 2, 3, 4] : [1];
+          let energizedCount = 0;
           for (const ch of channels) {
             const suffix = type === 'relay-4ch' ? String(ch) : '';
             const com = n(findPin(pins, `com${suffix}`, 'com', 'common'));
             const no = n(findPin(pins, `no${suffix}`, 'no', 'normallyopen'));
             const nc = n(findPin(pins, `nc${suffix}`, 'nc', 'normallyclosed'));
             const inPin = n(findPin(pins, `in${suffix}`, 'in', 'sig'));
+            const inWired = Boolean(inPin && (netlist.nets.get(inPin)?.length ?? 0) > 1);
             const inVoltage = inPin ? lastVoltages.get(inPin) ?? 0 : 0;
             const stored = state.logicStates.get(`${part.id}:relayClosed${suffix}`);
-            const energized =
+            const rawEnergized =
               typeof stored === 'boolean'
                 ? stored
-                : attrBool(attrs, 'activeLow', false)
-                  ? inVoltage < 1.0
-                  : inVoltage > 2.0;
+                : inWired
+                  ? attrBool(attrs, 'activeLow', false)
+                    ? inVoltage < 1.0
+                    : inVoltage > 2.0
+                  : false;
+            const energized = relayPowered && rawEnergized;
+            if (energized) energizedCount += 1;
             pushResistor(part.id, com, energized ? no : nc, 0.05);
             pushResistor(part.id, com, energized ? nc : no, 1e9);
           }
+          // Only draw coil current (~71 mA per active relay coil) when energized; quiescent logic ~0.5 mA when idle.
+          pushResistor(
+            part.id,
+            vcc,
+            gnd,
+            energizedCount > 0 ? RELAY_COIL_OHM / energizedCount : 10_000,
+          );
           continue;
         }
 
@@ -1743,6 +1921,51 @@ export class CircuitSolver {
           continue;
         }
 
+        case 'opamp-lm358': {
+          const vcc = n(findPin(pins, 'vcc', 'v+', '8'));
+          const gnd = n(findPin(pins, 'gnd', 'v-', '4'));
+          if (vcc && gnd) {
+            pushResistor(part.id, vcc, gnd, 5000);
+            for (const ch of [1, 2]) {
+              const vp = n(findPin(pins, `in${ch}+`));
+              const vm = n(findPin(pins, `in${ch}-`));
+              const out = n(findPin(pins, `out${ch}`));
+              if (vp && vm && out) {
+                opamps.push({
+                  kind: 'opamp',
+                  partId: part.id,
+                  vpNet: vp,
+                  vmNet: vm,
+                  outNet: out,
+                  vccNet: vcc,
+                  gndNet: gnd,
+                  gain: 1000,
+                });
+              }
+            }
+          }
+          continue;
+        }
+
+        case 'diode-1n4007': {
+          const { anode, cathode } = diodeAnodeCathode(pins);
+          pushDiode(part.id, n(anode), n(cathode), 0.72, 0.8, 'diode');
+          continue;
+        }
+
+        case 'bridge-rectifier': {
+          const ac1 = n(findPin(pins, 'ac1', '~1'));
+          const ac2 = n(findPin(pins, 'ac2', '~2'));
+          const pos = n(findPin(pins, '+', 'pos', 'v+'));
+          const neg = n(findPin(pins, '-', 'neg', 'v-'));
+          // 4-diode full-wave bridge rectifier
+          pushDiode(part.id, ac1, pos, 0.7, 0.8, 'diode');
+          pushDiode(part.id, ac2, pos, 0.7, 0.8, 'diode');
+          pushDiode(part.id, neg, ac1, 0.7, 0.8, 'diode');
+          pushDiode(part.id, neg, ac2, 0.7, 0.8, 'diode');
+          continue;
+        }
+
         case 'servo-sg90':
         case 'servo-mg996r':
         case 'servo': {
@@ -1761,21 +1984,30 @@ export class CircuitSolver {
           const plus = findPowerPin(pins, true, false);
           const minus = findPowerPin(pins, false, false);
           const v = def.electrical.nominalVoltage || 5;
+          // High-peak devices (NeoPixel 8x8, L298N, SIM800L, NEMA17) draw modest quiescent current when idle
+          // rather than their stall/full-white peak, preventing false >1200 mA short-circuit flags.
+          const rawMa = def.electrical.typicalCurrentMa ?? 1;
+          const quiescentMa =
+            /^(neopixel-matrix8x8|dc-motor-l298n|sim800l|stepper-nema17-a4988)$/i.test(type)
+              ? Math.min(rawMa, 25)
+              : rawMa;
           pushResistor(
             part.id,
             n(plus),
             n(minus),
-            Math.max(10, v / ((def.electrical.typicalCurrentMa ?? 1) / 1000)),
+            Math.max(10, v / (quiescentMa / 1000)),
           );
         }
       }
     }
 
     /* --------------------------- explicit drives -------------------------- */
+    const opampPartIds = new Set(opamps.map((o) => o.partId));
     for (const [key, drive] of drives) {
       const i = key.indexOf(':');
       if (i < 0) continue;
       const partId = key.slice(0, i);
+      if (opampPartIds.has(partId)) continue;
       const pinId = key.slice(i + 1);
       const net = netlist.pinToNet.get(key);
       if (!net) continue;
@@ -1784,7 +2016,20 @@ export class CircuitSolver {
       const ref = mcuGndByPart.get(partId) ?? refNet;
       let voltage = drive.voltage;
       if (drive.mode === 'pwm' && typeof drive.duty === 'number') {
-        voltage = drive.voltage * clamp(drive.duty, 0, 1);
+        const duty = clamp(drive.duty, 0, 1);
+        if (duty <= 0) {
+          voltage = 0;
+        } else if (duty >= 1) {
+          voltage = drive.voltage;
+        } else {
+          const freqHz = Math.max(1, drive.freqHz ?? 490);
+          const periodNs = 1e9 / freqHz;
+          // Prevent harmonic aliasing when PWM frequency is an exact multiple of the 1 kHz (1 ms) sim slice
+          const sliceAliased = freqHz >= 500 && Math.abs((1_000_000 % periodNs) / periodNs) < 0.02;
+          const effNs = sliceAliased ? simTimeNs + Math.round((simTimeNs / 1_000_000) * periodNs * 0.381966) : simTimeNs;
+          const phase = (((effNs % periodNs) + periodNs) % periodNs) / periodNs;
+          voltage = phase < duty ? drive.voltage : 0;
+        }
       }
       pushSource(
         partId,
@@ -1806,6 +2051,7 @@ export class CircuitSolver {
       capacitors,
       bjts,
       mosfets,
+      opamps,
       all: [...resistors, ...sources, ...diodes, ...capacitors],
       sourcePins,
       directShortNets,
@@ -1822,6 +2068,7 @@ function buildConnectivity(
   built: BuiltElements,
   refNet: string,
   nodeVoltages: Map<string, number>,
+  capVoltages?: Map<string, number>,
 ): Set<string> {
   const adjacency = new Map<string, string[]>();
   const link = (a: string, b: string) => {
@@ -1867,14 +2114,30 @@ function buildConnectivity(
       link(m.sourceNet, m.drainNet);
     }
   }
+  for (const oa of built.opamps) {
+    const vcc = nodeVoltages.get(oa.vccNet) ?? 0;
+    const vgnd = nodeVoltages.get(oa.gndNet) ?? 0;
+    if (vcc - vgnd >= 2.0) {
+      link(oa.outNet, oa.gndNet);
+    }
+  }
 
   const seen = new Set<string>([refNet]);
   const queue = [refNet];
-  // Also preserve powered isolated subcircuits (components with their own voltage source)
+  // Also preserve powered isolated subcircuits and charged filter capacitors (e.g. bridge rectifier output)
   for (const s of built.sources) {
+    if (s.label === `${s.partId}.L`) continue;
     if (Math.abs(s.v) >= 0.5) {
       if (!seen.has(s.a)) { seen.add(s.a); queue.push(s.a); }
       if (!seen.has(s.k)) { seen.add(s.k); queue.push(s.k); }
+    }
+  }
+  if (capVoltages) {
+    for (const c of built.capacitors) {
+      if (Math.abs(capVoltages.get(c.partId) ?? 0) > 0.05) {
+        if (!seen.has(c.a)) { seen.add(c.a); queue.push(c.a); }
+        if (!seen.has(c.k)) { seen.add(c.k); queue.push(c.k); }
+      }
     }
   }
   while (queue.length > 0) {
